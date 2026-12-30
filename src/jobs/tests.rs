@@ -215,3 +215,63 @@ fn concurrent_workspaces_never_share_a_directory() {
     let unique: std::collections::HashSet<_> = dirs.iter().map(|d| &d.0).collect();
     assert_eq!(unique.len(), 800);
 }
+
+// Minimal NUP containing one package with an empty root and no file payload.
+// The command-line driver handles game-specific compatibility separately.
+fn inventory() -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut bytes = vec![0u8; 272];
+    bytes[..4].copy_from_slice(b"NUP\x01");
+    bytes[4] = 128;
+    bytes[6] = 1;
+    bytes[8] = 128;
+    bytes[16] = 136;
+    bytes[56..64].copy_from_slice(&272u64.to_le_bytes());
+    bytes[64..72].copy_from_slice(&272u64.to_le_bytes());
+    bytes[72] = 1;
+    let toc = &mut bytes[128..264];
+    toc[..4].copy_from_slice(b"TOC\x01");
+    toc[4] = 1;
+    toc[8] = 1;
+    toc[24] = 136;
+    toc[60..68].fill(255);
+    let digest = Sha256::digest(toc);
+    bytes[24..56].copy_from_slice(&digest);
+    bytes
+}
+
+#[test]
+fn select_one_nup_and_reject_ambiguous_folders() -> Result<()> {
+    let tmp = Temp::new();
+    let dir = &tmp.0;
+    let raw = inventory();
+    let extra = dir.join("extra.nup");
+    let alias = dir.join("alias.nup");
+    let resource = dir.join("._test.nup");
+    fs::write(&resource, b"metadata")?;
+    for i in 0..200 {
+        let name = format!("Synthetic [{i}]");
+        let package = dir.join(format!("{name}.NUP"));
+        fs::write(&package, &raw)?;
+        assert_eq!(input(dir)?, package);
+        assert_eq!(input(&package)?, package);
+        assert_eq!(output_name(&package), name);
+        symlink(&package, &alias)?;
+        assert!(input(&alias).is_err());
+        assert!(input(dir).is_err());
+        fs::remove_file(&alias)?;
+        fs::write(&extra, &raw)?;
+        assert!(input(dir).is_err());
+        assert_eq!(input(&package)?, package);
+        fs::remove_file(&extra)?;
+        fs::write(&package, &raw[..100])?;
+        assert!(input(dir).is_err());
+        fs::remove_file(&package)?;
+    }
+    sample(dir);
+    assert_eq!(input(dir)?, *dir);
+    fs::write(&extra, &raw)?;
+    assert!(input(dir).is_err());
+    assert_eq!(input(&extra)?, extra);
+    Ok(())
+}

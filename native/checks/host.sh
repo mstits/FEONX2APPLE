@@ -14,7 +14,7 @@ cpu=$(cat "$tree/.feo-cpu")
 run() {
     testname=$1
     shift
-    clang -mcpu="$cpu" -O2 -DFEO_HOST -Wno-unused-function "$@" "$lib" -o "$work/$testname"
+    clang -mcpu="$cpu" -O2 -DFEO_HOST -Wno-unused-function "$@" "$lib" -lobjc -framework CoreFoundation -o "$work/$testname"
     "$work/$testname" >"$work/log" 2>&1 || { tail -35 "$work/log"; exit 1; }
     tail -2 "$work/log"
 }

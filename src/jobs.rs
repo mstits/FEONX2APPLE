@@ -12,6 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod nup;
 const ENGINE: &str = include_str!("../native/engine-id");
 pub fn root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
@@ -46,6 +47,63 @@ fn dump(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+fn is_nup(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("nup"))
+}
+
+// A single selected file goes to the build driver as a literal path. Passing
+// its parent could silently include unrelated archives from the same folder.
+pub fn input(path: &Path) -> Result<PathBuf> {
+    let meta = path.symlink_metadata()?;
+    if meta.is_file() && is_nup(path) {
+        nup::validate(path)?;
+        return Ok(path.to_owned());
+    }
+    if !meta.is_dir() {
+        return Err(Error::other(
+            "Choose a regular .nup file or an extracted game folder.",
+        ));
+    }
+    let mut package = None;
+    for item in path.read_dir()? {
+        let item = item?;
+        let file = item.path();
+        if is_nup(&file) && !item.file_name().as_encoded_bytes().starts_with(b"._") {
+            if !item.file_type()?.is_file() {
+                return Err(Error::other("A .nup input must be a regular file."));
+            }
+            if package.replace(file).is_some() {
+                return Err(Error::other(
+                    "Select one complete .nup file. This folder contains several.",
+                ));
+            }
+        }
+    }
+    if let Some(file) = package {
+        if path.join("exefs").exists() || path.join("base/exefs").exists() {
+            return Err(Error::other(
+                "Both a NUP and an extracted game are present. Select the .nup file directly or a separate extracted folder.",
+            ));
+        }
+        nup::validate(&file)?;
+        Ok(file)
+    } else {
+        dump(path)?;
+        Ok(path.to_owned())
+    }
+}
+
+fn output_name(source: &Path) -> &str {
+    let leaf = if is_nup(source) && source.is_file() {
+        source.file_stem()
+    } else {
+        source.file_name()
+    };
+    leaf.and_then(|n| n.to_str())
+        .filter(|n| !n.starts_with('.') && n.len() <= 120 && !n.contains([':', '\n', '\r']))
+        .unwrap_or("Game")
 }
 fn installed(root: &Path) -> Result<PathBuf> {
     let error = || Error::other("Install the matching engine with setup.sh");
@@ -178,7 +236,7 @@ fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Resul
     Ok(cmd)
 }
 fn build(source: &Path, prebake: bool, cancel: Receiver<()>) -> Result<String> {
-    dump(source)?;
+    let source = input(source)?;
     let root = root()?;
     check_dir(&root)?;
     let games = root.join("Games");
@@ -204,18 +262,14 @@ fn build(source: &Path, prebake: bool, cancel: Receiver<()>) -> Result<String> {
             .to_string(),
     );
     DirBuilder::new().mode(0o700).create(&run)?;
-    let name = source
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|n| !n.starts_with('.') && n.len() <= 120 && !n.contains([':', '\n', '\r']))
-        .unwrap_or("Game");
+    let name = output_name(&source);
     let out = run.join(format!("{name}.app"));
     let log = OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(0o600)
         .open(run.join("build.log"))?;
-    let mut cmd = build_command(&root, source, &out, prebake)?;
+    let mut cmd = build_command(&root, &source, &out, prebake)?;
     cmd.stdout(log.try_clone()?)
         .stderr(log)
         .stdin(Stdio::null());

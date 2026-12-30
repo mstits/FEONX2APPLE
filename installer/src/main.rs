@@ -183,6 +183,7 @@ fn install(base: &Path) -> Result<()> {
         "-m",
         "pip",
         "install",
+        "--disable-pip-version-check",
         "--only-binary=:all:",
         "lz4==4.4.5",
         "capstone==5.0.9",
@@ -212,7 +213,6 @@ fn install(base: &Path) -> Result<()> {
         "Unrecognized host revision"
     );
     host::prepare(tree, cpu)?;
-    compiler::apply(tree, cpu)?;
     let host = tree.join("dm/host");
     let path = env::var_os("PATH").context("Missing PATH")?;
     let search = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?;
@@ -223,8 +223,20 @@ fn install(base: &Path) -> Result<()> {
     run(Command::new(host.join("gen/dmhost"))
         .current_dir(&host)
         .arg("--check-tables"))?;
-    let syms = read(Command::new("nm").arg("-gU").arg(host.join("gen/dmhost")))?;
+    let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
     for symbol in [
+        "dm_session_events_init",
+        "dm_session_events_start",
+        "dm_session_events_end_boot_failed",
+        "dm_session_events_end_crash_sig",
+        "dm_session_events_end_crash_exit",
+        "dm_session_events_end_quit",
+        "dm_session_events_end_gpu_lost",
+        "dm_session_events_teardown",
+        "ds_match_usb_hid",
+        "ds_usb_mic_state_report",
+        "host_msl_bytes",
+        "host_msl_lib",
         "nvn_geo_assemble",
         "nvn_expand_primitive",
         "key_state_event",
@@ -250,8 +262,10 @@ fn install(base: &Path) -> Result<()> {
         "feo_rows_plan",
     ] {
         ensure!(
-            syms.contains(&format!(" _{symbol}\n")),
-            "Unlinked Rust function {symbol}"
+            syms.lines()
+                .any(|line| line.ends_with(&format!(" external _{symbol}"))
+                    && !line.contains("weak")),
+            "Missing strong definition for {symbol}"
         );
     }
     run(Command::new(python)

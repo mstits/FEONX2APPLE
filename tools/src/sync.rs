@@ -8,6 +8,34 @@ pub fn install_hooks(root: &Path) -> Result<()> {
     if !root.join(".githooks/pre-push").is_file() {
         return Ok(());
     }
+    // Git walks up from an unpacked source archive. Never install this
+    // fork's hooks into a repository that happens to contain the archive.
+    let marker = root.join(".git");
+    let meta = match marker.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if meta.is_file() {
+        // A linked worktree's administrative directory points back to
+        // its .git file. A copied or redirected .git file does not.
+        let admin = query(root, &["rev-parse", "--absolute-git-dir"])?;
+        let back = Path::new(&admin).join("gitdir");
+        if !back.is_file()
+            || Path::new(&admin)
+                .join(regular(&back)?.trim_end())
+                .canonicalize()?
+                != marker.canonicalize()?
+        {
+            return Ok(());
+        }
+    } else if !meta.is_dir() {
+        return Ok(());
+    }
+    let top = query(root, &["rev-parse", "--show-toplevel"])?;
+    if Path::new(&top).canonicalize()? != root.canonicalize()? {
+        return Ok(());
+    }
     match query(root, &["config", "--get", "core.hooksPath"]) {
         Ok(s) if s.trim_end_matches('/') == ".githooks" => {}
         Ok(s) => eprintln!("Retaining configured hooks at {s}. This fork uses .githooks."),

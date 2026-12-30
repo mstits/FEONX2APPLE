@@ -117,20 +117,49 @@ impl Mac<'_> {
         }
         Ok(true)
     }
-    fn row(&self, line: &str) -> Result<Option<Value>> {
+    fn row(&self, line: &str, domains: &BTreeMap<&str, Vec<&str>>) -> Result<Option<Value>> {
         let mut cells = line.split('\t').collect::<Vec<_>>();
         ensure!((7..=9).contains(&cells.len()), "Invalid settings columns");
         cells.resize(9, "");
         let [var, kind, values, default, cond, section, label, note, meta]: [&str; 9] =
             cells.try_into().unwrap();
-        if !self.shown(cond)? {
-            return Ok(None);
-        }
         ensure!(
             matches!(section, "Game" | "Controls" | "Performance") && var.starts_with("DM_"),
             "Invalid setting"
         );
-        let default = default.split_once('|').map_or(default, |(_, mac)| mac);
+        let mut row = json!({"env":var,"kind":kind,"section":section,"label":label,"note":note});
+        for pair in meta.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let (k, v) = pair.split_once('=').context("Expected metadata field")?;
+            ensure!(row.get(k).is_none(), "Duplicate setting metadata {k}");
+            match k {
+                "level" => ensure!(v == "basic", "Unexpected setting level"),
+                "needs" => {
+                    let (name, want) = v.split_once('=').context("Missing dependency value")?;
+                    let choices = domains.get(name).context("Unknown setting dependency")?;
+                    ensure!(
+                        name.starts_with("DM_")
+                            && !want.is_empty()
+                            && !want.contains('=')
+                            && (choices.is_empty() || choices.contains(&want)),
+                        "Invalid requirement {v}"
+                    );
+                }
+                _ => bail!("Unexpected metadata field {k}"),
+            }
+            row[k] = json!(v);
+        }
+        if !self.shown(cond)? {
+            return Ok(None);
+        }
+        let default = if let Some((ios, mac)) = default.split_once('|') {
+            ensure!(
+                !ios.is_empty() && !mac.is_empty() && !mac.contains('|'),
+                "Invalid platform default"
+            );
+            mac
+        } else {
+            default
+        };
         let default = match default {
             "build:DM_LANG" => match self.language.as_str() {
                 "" | "NO" => "0",
@@ -141,24 +170,7 @@ impl Mac<'_> {
             s if s.starts_with("build:") => bail!("Unexpected build variable {s}"),
             s => s,
         };
-        let mut row = json!({"env":var,"kind":kind,"section":section,"label":label,"note":note,"default":default});
-        for pair in meta.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-            let (k, v) = pair.split_once('=').context("Expected metadata field")?;
-            ensure!(
-                row.get(k).is_none()
-                    && match k {
-                        "level" => v == "basic",
-                        "needs" => v
-                            .split_once('=')
-                            .is_some_and(|(name, want)| name.starts_with("DM_")
-                                && !want.is_empty()
-                                && !want.contains('=')),
-                        _ => false,
-                    },
-                "Invalid setting metadata {k}"
-            );
-            row[k] = json!(v);
-        }
+        row["default"] = json!(default);
         match kind {
             "choice" => {
                 let mut options = vec![];
@@ -192,7 +204,11 @@ impl Mac<'_> {
                     values.split_once('/').context("Missing toggle states")?
                 };
                 ensure!(
-                    !on.is_empty() && !off.is_empty() && on != off && matches!(default, "0" | "1"),
+                    !on.is_empty()
+                        && !off.is_empty()
+                        && !off.contains('/')
+                        && on != off
+                        && matches!(default, "0" | "1"),
                     "Invalid toggle"
                 );
                 row["on"] = json!(on);
@@ -218,8 +234,11 @@ impl Mac<'_> {
                     if let Some(scale) = self.fixups.get("RENDER_SCALE")
                         && scale != "1"
                     {
-                        row["max"] =
-                            json!(u32::from_str_radix(scale.trim_start_matches("0x"), 16)? as f64);
+                        let raw = scale
+                            .strip_prefix("0x")
+                            .or_else(|| scale.strip_prefix("0X"))
+                            .unwrap_or(scale);
+                        row["max"] = json!(u32::from_str_radix(raw, 16)? as f64);
                     }
                 }
             }
@@ -228,13 +247,38 @@ impl Mac<'_> {
         Ok(Some(row))
     }
     fn build(&self, table: &str) -> Result<Value> {
+        // Resolve forward references and validate hidden settings too.
+        let mut domains = BTreeMap::new();
+        for line in table
+            .lines()
+            .filter(|s| !s.trim().is_empty() && !s.starts_with('#'))
+        {
+            let mut cells = line.split('\t');
+            let (Some(var), Some(kind), Some(values)) = (cells.next(), cells.next(), cells.next())
+            else {
+                bail!("Missing setting values");
+            };
+            let choices = match (kind, values) {
+                ("toggle", "-") => vec!["1", "0"],
+                ("toggle", v) => v.split('/').collect(),
+                ("choice", v) if v != "languages" => v
+                    .split(',')
+                    .map(|o| o.split(['=', '?']).next().unwrap())
+                    .collect(),
+                _ => vec![],
+            };
+            ensure!(
+                domains.insert(var, choices).is_none(),
+                "Duplicate setting {var}"
+            );
+        }
         let mut rows = vec![];
         for (index, line) in table.lines().enumerate() {
             if line.trim().is_empty() || line.starts_with('#') {
                 continue;
             }
             if let Some(setting) = self
-                .row(line)
+                .row(line, &domains)
                 .with_context(|| format!("settings.tsv line {}", index + 1))?
             {
                 rows.push(setting);
@@ -304,4 +348,45 @@ pub fn run(paths: &[PathBuf]) -> Result<()> {
     temp.write_all(&data)?;
     temp.persist(out)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_schema() -> Result<()> {
+        let profile = BTreeMap::from([("title_id", "0000000000000000")]);
+        let mac = Mac {
+            profile,
+            fixups: BTreeMap::new(),
+            base: None,
+            languages: 0,
+            capabilities: Capabilities::default(),
+            gfx: "nvn".into(),
+            language: "en-US".into(),
+        };
+        let toggle = "DM_FLAG\ttoggle\ton/off\t0|1\talways\tGame\tSwitch";
+        for i in 0..200 {
+            let name = format!("DM_EXTRA_{i}");
+            let previous = format!("{name}\tchoice\ta=One,b=Two\ta\tplatform:ios\tGame\tMode\t\t");
+            let input = format!("{previous}needs=DM_FLAG=on\n{toggle}");
+            let result = mac.build(&input)?;
+            assert_eq!(result["settings"][0]["default"], "on");
+            assert_eq!(result["settings"].as_array().unwrap().len(), 1);
+            for bad in [
+                "needs=DM_FLAG=invalid",
+                "needs=DM_MISSING=1",
+                "needs=DM_FLAG=",
+                "level=basic;level=basic",
+                "level=unrecognized",
+            ] {
+                assert!(mac.build(&format!("{previous}{bad}\n{toggle}")).is_err());
+            }
+            for default in ["|1", "0|", "0|1|1"] {
+                assert!(mac.build(&toggle.replace("0|1", default)).is_err());
+            }
+            assert!(mac.build(&toggle.replace("on/off", "a/b/c")).is_err());
+        }
+        Ok(())
+    }
 }

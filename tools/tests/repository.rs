@@ -32,7 +32,21 @@ fn init(path: &Path) -> Result<()> {
 }
 fn commit(path: &Path, message: &str) -> Result<String> {
     query(path, &["add", "."])?;
-    query(path, &["commit", "-qm", message])?;
+    // A synced engine is a new repository without the fixture's local
+    // identity. Never depend on the developer's identity or signing key.
+    output(git(path).env("GIT_CONFIG_GLOBAL", "/dev/null").args([
+        "-c",
+        "user.useConfigOnly=true",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        message,
+    ]))?;
     query(path, &["rev-parse", "HEAD"])
 }
 impl Case {
@@ -237,6 +251,55 @@ fn reject_symlinks_stale_links_and_dirty_states() -> Result<()> {
     assert_eq!(fs::read_to_string(foreign.join("mine"))?, "untouched");
     Ok(())
 }
+#[test]
+fn sync_archives_without_touching_parent_hooks() -> Result<()> {
+    let c = Case::new()?;
+    let config = c.project.join(".git/config");
+    let before = fs::read(&config)?;
+    for dir in [c._tmp.path().join("archive"), c.project.join("archive")] {
+        fs::create_dir_all(dir.join(".githooks"))?;
+        fs::write(dir.join(".githooks/pre-push"), "")?;
+        fs::create_dir(dir.join("patches"))?;
+        fs::write(dir.join("patches/series"), "")?;
+        fs::write(dir.join(".upstream-ref"), &c.id)?;
+        output(c.cli(&["sync"]).current_dir(&dir))?;
+        sync::current(&dir)?;
+        assert_eq!(fs::read(&config)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn install_hooks_for_linked_worktrees_only() -> Result<()> {
+    let c = Case::new()?;
+    let linked = c._tmp.path().join("linked");
+    let copied = c._tmp.path().join("copied");
+    output(
+        git(&c.project)
+            .args(["worktree", "add", "--detach"])
+            .arg(&linked),
+    )?;
+    fs::create_dir(&copied)?;
+    fs::copy(linked.join(".git"), copied.join(".git"))?;
+    for dir in [&copied, &linked] {
+        fs::create_dir(dir.join(".githooks"))?;
+        fs::write(dir.join(".githooks/pre-push"), "")?;
+    }
+    let config = c.project.join(".git/config");
+    let before = fs::read(&config)?;
+    sync::install_hooks(&copied)?;
+    assert_eq!(fs::read(&config)?, before);
+    output(c.cli(&["sync"]).current_dir(&linked))?;
+    assert_eq!(
+        query(
+            &c.project,
+            &["config", "--local", "--get", "core.hooksPath"]
+        )?,
+        ".githooks"
+    );
+    Ok(())
+}
+
 #[test]
 fn install_hooks_without_overwriting_a_choice() -> Result<()> {
     let c = Case::new()?;

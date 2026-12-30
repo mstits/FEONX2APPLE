@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR/tools/feo\" guard",
-            "timeout": 10
+            "timeout": 90
           }
         ]
       }

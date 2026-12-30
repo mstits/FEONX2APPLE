@@ -196,7 +196,7 @@ fn build(tree: &Path, dir: &Path) -> Result<(Library, Library)> {
         .args(options)
         .args(["-DFEO_HOST", "-I", "nvn", "-I"])
         .arg(host.join("gen/msl-macosx"))
-        .args(["-fobjc-arc", "tex/nvn_deswizzle_gpu.m", "nvn/host_msl.m"])
+        .args(["-fobjc-arc", "tex/nvn_deswizzle_gpu.m"])
         .arg(archive)
         .args([
             "-framework",

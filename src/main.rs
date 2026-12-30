@@ -153,14 +153,19 @@ impl Delegate {
         }
         let p = self.panel();
         let picker = NSOpenPanel::openPanel(self.mtm());
-        picker.setCanChooseFiles(!build);
+        picker.setCanChooseFiles(true);
+        picker.setResolvesAliases(false);
         picker.setCanChooseDirectories(build);
         picker.setPrompt(Some(if build {
             ns_string!("Build")
         } else {
             ns_string!("Play")
         }));
-        picker.setMessage(Some(if build{ns_string!("Select a trusted, extracted game folder containing exefs and romfs.")}else{ns_string!("Choose a trusted nxnative Mac app. Ad hoc signatures do not identify the publisher.")}));
+        picker.setMessage(Some(if build {
+            ns_string!("Choose a trusted .nup file or an extracted game folder containing exefs and romfs.")
+        } else {
+            ns_string!("Choose a trusted nxnative Mac app. Ad hoc signatures do not identify the publisher.")
+        }));
         if !build && let Ok(root) = jobs::root() {
             picker.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(
                 &root.join("Games").to_string_lossy(),
@@ -274,7 +279,13 @@ impl Delegate {
         label("Build for this Mac", 243., 26., 17., true);
         let bake = button("Precompile Metal pipelines", 26., 209., 303., None);
         bake.setState(1);
-        let build = button("Build from Folder…", 378., 210., 186., Some(sel!(build:)));
+        let build = button(
+            "Build from NUP or Folder…",
+            350.,
+            210.,
+            214.,
+            Some(sel!(build:)),
+        );
         label("Play a Mac build", 157., 26., 17., true);
         let hud = button("Metal HUD", 26., 123., 132., None);
         let mute = button("Mute audio", 170., 123., 132., None);
@@ -308,6 +319,24 @@ impl Delegate {
     }
 }
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--check-input") {
+        let Some(path) = args.next().filter(|_| args.next().is_none()) else {
+            eprintln!("Usage: feonx2apple --check-input PATH");
+            std::process::exit(2);
+        };
+        match jobs::input(std::path::Path::new(&path)) {
+            Ok(file) if file.is_file() => println!(
+                "NUP v1 header and table of contents verified. Payloads were not extracted or executed."
+            ),
+            Ok(_) => println!("Extracted folder layout verified."),
+            Err(error) => {
+                eprintln!("Input rejected. {error}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     let m = MainThreadMarker::new().unwrap();
     let app = NSApplication::sharedApplication(m);
     let delegate: Retained<Delegate> = unsafe {

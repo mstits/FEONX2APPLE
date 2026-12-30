@@ -4,6 +4,30 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/dualsense_mic_mac.c",
+        "dcf77e7483c2f24ab84e17f435657131e16196e230c6096888e84611b51d14d9",
+    ),
+    (
+        "host/dualsense_mic.h",
+        "e1e195d4d884410439522bab90c96876f16bea4db7a568fe4eaabd3e1a99ebb4",
+    ),
+    (
+        "host/session_events.c",
+        "75016daf66ffe34fd4d2ca1ddcce19f59ad97ef9e5940a058a7a41b8891cf65f",
+    ),
+    (
+        "host/session_events.h",
+        "82db04fb8c85a0eac88572c09ffd7a813ad209116547b8ec55d0bb98fd6a9bfb",
+    ),
+    (
+        "gfx/nvn/host_msl.h",
+        "901360ea51b12bbceabcae5fae23fb1ba1920fbc795bad36d456b6bf8e733103",
+    ),
+    (
+        "gfx/nvn/host_msl.m",
+        "7838a2bb0096e8597fd3b07714c0d582c9381fb9a6663d836063bbafd67f84ac",
+    ),
+    (
         "gfx/nvn/nvn_arch_trim.c",
         "5caa8f846066c6f4dfa68c56c47c0ac55f55d24e2a4576db38e81f139d7c3bdc",
     ),
@@ -200,9 +224,23 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         text.insert_str(start, &format!("#ifdef FEO_HOST\n{code}#else\n"));
     }
     fs::write(header, text)?;
+    // Generate the Metal sources and embedded library table before rustc.
+    // The Makefile also rechecks these inputs on incremental builds.
+    compiler::apply(tree, cpu)?;
+    run(Command::new("make")
+        .args(["-s", "host_msl"])
+        .current_dir(&host))?;
+    let table = host.join("gen/msl-macosx/host_msl_gen.rs");
+    ensure!(
+        table.symlink_metadata()?.is_file(),
+        "Missing Metal library table"
+    );
     let lib = host.join("libfeo.a");
     run(Command::new("rustc")
+        .env("FEO_MSL_TABLE", &table)
         .args([
+            "--cfg",
+            "feo_host_msl",
             "--edition=2024",
             "--crate-name=feo",
             "--crate-type=staticlib",
@@ -221,7 +259,7 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     replace(
         &mut text,
         "HOST_SRC = $(SRC) $(GFX)",
-        "HOST_SRC = $(SRC) $(filter-out ../gfx/nvn/nvn_tex.c ../gfx/tex/nvn_deswizzle.c ../gfx/nvn/nvn_arch_trim.c ../gfx/tex/nvn_fmt_mtl.c,$(GFX))",
+        "HOST_SRC = $(filter-out audio_input_ios.m dualsense_mic_mac.c session_events.c,$(SRC)) $(filter-out ../gfx/nvn/nvn_tex.c ../gfx/tex/nvn_deswizzle.c ../gfx/nvn/nvn_arch_trim.c ../gfx/tex/nvn_fmt_mtl.c ../gfx/nvn/host_msl.m,$(GFX))",
     )?;
     replace(
         &mut text,
@@ -241,7 +279,9 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     replace(
         &mut text,
         "-lc++ $(HOST_FRAMEWORKS)",
-        &format!("{archive} -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)"),
+        &format!(
+            "{archive} -Wl,-u,_dm_session_events_teardown,-dead_strip -lc++ $(HOST_FRAMEWORKS)"
+        ),
     )?;
     fs::write(path, text)?;
     Ok(())

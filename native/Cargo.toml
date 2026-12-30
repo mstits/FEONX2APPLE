@@ -8,3 +8,6 @@ publish = false
 [lib]
 path = "lib.rs"
 crate-type = ["staticlib"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feo_host_msl)'] }

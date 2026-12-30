@@ -16,6 +16,21 @@ use std::{
 
 const VERIFIED: &str = "FEONX2APPLE launch plan verified";
 const KERNELS: &[&str] = &[
+    "dm_session_events_init",
+    "dm_session_events_start",
+    "dm_session_events_end_boot_failed",
+    "dm_session_events_end_crash_sig",
+    "dm_session_events_end_crash_exit",
+    "dm_session_events_end_quit",
+    "dm_session_events_end_gpu_lost",
+    "dm_session_events_teardown",
+    "ds_match_usb_hid",
+    "ds_usb_mic_state_report",
+    "ds_parse_box_uid_location",
+    "ds_parse_device_uid_location",
+    "ds_parse_model_uid_vid_pid",
+    "host_msl_bytes",
+    "host_msl_lib",
     "feo_audio_fold",
     "feo_mixer_render",
     "feo_mixer_output",
@@ -184,6 +199,40 @@ fn package() -> Result<()> {
     let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
     let packer = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
     let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
+    // Check the linker map as well as the presence of each Rust symbol. A
+    // second implementation can otherwise survive behind a weak definition.
+    let map = Command::new("/usr/bin/nm").arg("-pa").arg(&host).output()?;
+    ensure!(map.status.success(), "Cannot inspect host debug map");
+    let map = String::from_utf8(map.stdout)?;
+    let units: HashSet<_> = map
+        .lines()
+        .filter(|s| s.contains(" OSO "))
+        .filter_map(|s| s.split_once("/dm/host/gen/obj/").map(|(_, unit)| unit))
+        .collect();
+    ensure!(!units.is_empty(), "Empty host debug map");
+    for path in [
+        "host/dualsense_mic_mac.c.o",
+        "host/session_events.c.o",
+        "host/audio_input_ios.m.o",
+        "gfx/nvn/host_msl.m.o",
+        "gfx/nvn/nvn_tex.c.o",
+        "gfx/nvn/nvn_arch_trim.c.o",
+        "gfx/tex/nvn_fmt_mtl.c.o",
+        "gfx/tex/nvn_deswizzle.c.o",
+    ] {
+        ensure!(!units.contains(path), "Unexpected linked source {path}");
+    }
+    for (label, suffix) in [
+        ("C", ".c.o"),
+        ("Objective-C", ".m.o"),
+        ("C++", ".cpp.o"),
+        ("assembly", ".S.o"),
+    ] {
+        println!(
+            "First-party {label} objects linked in the game host: {}",
+            units.iter().filter(|p| p.ends_with(suffix)).count()
+        );
+    }
     let archive = fs::read_to_string(runtime.join(".feo-library"))?;
     let archive = archive.trim();
     ensure!(
