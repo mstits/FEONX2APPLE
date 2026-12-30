@@ -4,7 +4,7 @@
 use crate::{check_formats::MAX_INDEX, shaders::Image};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use std::{
     collections::{HashMap, HashSet},
     fs::{File, OpenOptions},
@@ -30,6 +30,7 @@ enum Constant {
 struct Request {
     action: String,
     root: PathBuf,
+    path: PathBuf,
     file: String,
     chain: String,
     pairs: Vec<[String; 2]>,
@@ -468,25 +469,27 @@ struct Functions {
     specialized_function_descriptors: Vec<Specialized>,
 }
 #[derive(Serialize)]
-struct RenderDescriptor {
+struct RenderDescriptor<'a> {
     vertex_function_descriptor: String,
     fragment_function_descriptor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color_attachments: Option<&'a RawValue>,
 }
 #[derive(Serialize)]
 struct ComputeDescriptor {
     compute_function_descriptor: String,
 }
 #[derive(Serialize, Default)]
-struct Pipelines {
-    render_pipeline_descriptors: Vec<RenderDescriptor>,
+struct Pipelines<'a> {
+    render_pipeline_descriptors: Vec<RenderDescriptor<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compute_pipeline_descriptors: Vec<ComputeDescriptor>,
 }
 #[derive(Serialize, Default)]
-struct Script {
+struct Script<'a> {
     libraries: Vec<Source>,
     function_descriptors: Functions,
-    pipeline_descriptors: Pipelines,
+    pipeline_descriptors: Pipelines<'a>,
 }
 
 fn specialize(req: &Request, cs: &[String], sparse: bool, pool: bool) -> Vec<ConstantValue> {
@@ -525,7 +528,11 @@ fn specialize(req: &Request, cs: &[String], sparse: bool, pool: bool) -> Vec<Con
         })
         .collect()
 }
-fn script(req: &Request, lib: &mut Library<'_>) -> Result<Script> {
+fn script<'a>(
+    req: &Request,
+    lib: &mut Library<'_>,
+    attachments: Option<&'a RawValue>,
+) -> Result<Script<'a>> {
     let mut out = Script::default();
     let mut sources = HashSet::new();
     let mut functions = HashSet::new();
@@ -591,6 +598,7 @@ fn script(req: &Request, lib: &mut Library<'_>) -> Result<Script> {
             .push(RenderDescriptor {
                 vertex_function_descriptor: descriptor(vl, ve, sp, false)?,
                 fragment_function_descriptor: descriptor(fl, fe, sp, false)?,
+                color_attachments: attachments,
             });
     }
     for c in &req.computes {
@@ -706,13 +714,85 @@ fn unchanged(path: &Path, new: &File) -> Result<bool> {
     Ok(true)
 }
 fn publish(path: &Path, data: &[u8]) -> Result<()> {
+    publish_with(path, |out| write_indented(data, out))
+}
+
+// Every render base uses the same eight color attachments. Build the complete
+// array once per batch with the field order and indentation of the Mac driver.
+// Borrowing the validated JSON avoids building 72 map entries per pipeline.
+fn color_attachments() -> Result<Box<RawValue>> {
+    const FIELDS: [&str; 9] = [
+        "pixel_format",
+        "write_mask",
+        "blending_state",
+        "alpha_blend_operation",
+        "rgb_blend_operation",
+        "destination_alpha_blend_factor",
+        "destination_rgb_blend_factor",
+        "source_alpha_blend_factor",
+        "source_rgb_blend_factor",
+    ];
+    let fields = FIELDS
+        .map(|field| format!(r#""{field}": "Unspecialized""#))
+        .join(",\n      ");
+    let entry = format!("{{\n      {fields}\n     }}");
+    let rows = [entry.as_str(); 8].join(",\n     ");
+    Ok(RawValue::from_string(format!("[\n     {rows}\n    ]"))?)
+}
+
+// The pinned json.dump defaults to ASCII, including DEL and surrogate
+// pairs. serde_json already handles the C0 controls, quotes and backslashes.
+// Its UTF-8 fragments reach this adapter before buffering can split them.
+struct AsciiJson<W>(W);
+impl<W: Write> Write for AsciiJson<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.iter().all(|&b| b < 0x7f) {
+            self.0.write_all(bytes)?;
+        } else {
+            let text = str::from_utf8(bytes).map_err(io::Error::other)?;
+            for unit in text.encode_utf16() {
+                if unit < 0x7f {
+                    self.0.write_all(&[unit as u8])?;
+                } else {
+                    write!(self.0, "\\u{unit:04x}")?;
+                }
+            }
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+fn write_script(req: &Request, lib: &mut Library<'_>) -> Result<()> {
+    let colors = color_attachments()?;
+    let cfg = script(req, lib, Some(&colors))?;
+    publish_with(&req.path, |out| {
+        let format = serde_json::ser::PrettyFormatter::with_indent(b" ");
+        cfg.serialize(&mut serde_json::Serializer::with_formatter(
+            AsciiJson(out),
+            format,
+        ))?;
+        Ok(())
+    })
+}
+
+fn publish_with(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<&File>) -> Result<()>,
+) -> Result<()> {
     ensure!(
         path.extension().is_some_and(|s| s == "mtl4-json"),
         "Expected a .mtl4-json Metal script"
     );
     verify_destination(path)?;
     let temp = tempfile::NamedTempFile::new_in(path.parent().context("Missing script parent")?)?;
-    write_indented(data, BufWriter::with_capacity(128 << 10, temp.as_file()))?;
+    {
+        let mut out = BufWriter::with_capacity(128 << 10, temp.as_file());
+        write(&mut out)?;
+        out.flush()?;
+    }
     if verify_destination(path)? && unchanged(path, temp.as_file())? {
         return Ok(());
     }
@@ -758,7 +838,11 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         "plan" => serde_json::to_writer(&mut out, &plan(&req, &mut lib))?,
         "compute" => serde_json::to_writer(&mut out, &compute(&req, &mut lib))?,
         "cuts" => serde_json::to_writer(&mut out, &cuts(&req, &mut lib))?,
-        "script" => serde_json::to_writer(&mut out, &script(&req, &mut lib)?)?,
+        "script" => serde_json::to_writer(&mut out, &script(&req, &mut lib, None)?)?,
+        "write_script" => {
+            write_script(&req, &mut lib)?;
+            out.write_all(b"null")?;
+        }
         _ => anyhow::bail!("Unknown Metal planning operation"),
     }
     out.flush()?;
@@ -838,6 +922,61 @@ mod tests {
         publish(&path, b"{}")?;
         assert_eq!(fs::read(&path)?, b"{}");
         assert_eq!(dir.path().read_dir()?.count(), 2);
+        Ok(())
+    }
+    #[test]
+    fn direct_script_matches_driver_spelling_and_preserves_existing_outputs() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("planned.mtl4-json");
+        let mut req = Request {
+            path: path.clone(),
+            root: dir.path().join("é☃🦉\u{7f}"),
+            bases: vec![["v", "vertex", "p", "pixel"].map(str::to_owned)],
+            computes: vec![vec!["c".into(), "a\"b\n".into()]],
+            ..Request::default()
+        };
+        let mut lib = Library::open(&req.root)?;
+        write_script(&req, &mut lib)?;
+        let expected = std::fs::read_to_string(&path)?;
+        assert!(expected.is_ascii());
+        assert!(expected.contains(r#"\u00e9\u2603\ud83e\udd89\u007f"#));
+        assert!(expected.contains(r#""name": "a\"b\n""#));
+        assert!(
+            expected.contains("\n    \"color_attachments\": [\n     {\n      \"pixel_format\": ")
+        );
+        assert_eq!(expected.matches("\"Unspecialized\"").count(), 8 * 9);
+        let script: Value = serde_json::from_str(&expected)?;
+        let render = &script["pipeline_descriptors"]["render_pipeline_descriptors"][0];
+        assert_eq!(render["color_attachments"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            render["color_attachments"][7]["source_rgb_blend_factor"],
+            "Unspecialized"
+        );
+        let original = path.metadata()?;
+        write_script(&req, &mut lib)?;
+        assert_eq!(original.ino(), path.metadata()?.ino());
+        assert_eq!(original.modified()?, path.metadata()?.modified()?);
+        req.path = dir.path().join("linked.mtl4-json");
+        symlink(&path, &req.path)?;
+        req.bases.clear();
+        assert!(write_script(&req, &mut lib).is_err());
+        assert!(req.path.is_symlink());
+        assert_eq!(std::fs::read_to_string(&path)?, expected);
+        req.path = path.clone();
+        req.computes.clear();
+        write_script(&req, &mut lib)?;
+        assert_eq!(
+            std::fs::read_to_string(path)?,
+            r#"{
+ "libraries": [],
+ "function_descriptors": {
+  "library_function_descriptors": []
+ },
+ "pipeline_descriptors": {
+  "render_pipeline_descriptors": []
+ }
+}"#
+        );
         Ok(())
     }
 }

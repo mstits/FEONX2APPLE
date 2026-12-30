@@ -1,6 +1,6 @@
 //! Adapt the pinned offline Metal pipeline builder. Its run key includes the
 //! Python script, so changes in Rust must invalidate the same quick-reuse path.
-use crate::{hash, pinned, pso_archive, pso_keys, pso_pairs, pso_planner};
+use crate::{hash, pinned, pso_archive, pso_identity, pso_keys, pso_pairs, pso_planner};
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 
@@ -46,6 +46,7 @@ fn compose(path: &Path) -> Result<String> {
     pso_planner::adapt(&mut script).context("Planning Metal pipelines")?;
     pso_keys::adapt(&mut script).context("Writing pipeline lookup records")?;
     pso_archive::adapt(&mut script).context("Publishing Metal archives")?;
+    pso_identity::adapt(&mut script).context("Computing Metal archive identities")?;
     let anchor = "def _say(msg):";
     ensure!(
         script.matches(anchor).count() == 1,
@@ -57,6 +58,7 @@ fn compose(path: &Path) -> Result<String> {
         include_bytes!("../../packer/src/pso_planner.rs").as_slice(),
         include_bytes!("../../packer/src/pso_keys.rs").as_slice(),
         include_bytes!("../../packer/src/pso_archive.rs").as_slice(),
+        include_bytes!("../../packer/src/pso_identity.rs").as_slice(),
         include_bytes!("../../native/archive.rs").as_slice(),
     ] {
         helper.push_str(&format!("# Rust pipeline input {}\n", hash(source)));

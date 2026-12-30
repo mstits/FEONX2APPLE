@@ -7,7 +7,7 @@ use support::Harness;
 // Use the public Python API on both sides. A generated MTLB needs only the
 // name and public constant tables for this test. No compiled shaders are used.
 const TRIALS: &str = r#"
-import collections, hashlib, json, struct, sys
+import collections, hashlib, json, os, struct, sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -23,6 +23,8 @@ def operation(action, fn, *args):
     try: return fn(*args)
     finally: current = None
 def audit(event, args):
+    if event == 'subprocess.Popen' and current == 'direct':
+        assert args[1][1:2] == ['pso-planner'], args[1][:2]
     if event == 'subprocess.Popen' and args[1][1:2] == ['pso-planner']:
         assert Path(args[0]) == root / 'dm/mac/feo-pack'
         calls[current] += 1
@@ -48,7 +50,7 @@ def library(entries):
 
 def trial(i):
     chain = f'{i:012x}'
-    tree = Path.cwd() / f'case {i}'
+    tree = Path.cwd() / (f'case {i}' + (' \u03c0\U0001f680' if i % 8 < 2 else ''))
     tree.mkdir(exist_ok=True)
     files = {}
     def shader(name, entries, **data):
@@ -64,7 +66,8 @@ def trial(i):
     pull = ({'pull':{'entry':'pull', 'entry_z':'pullZ'}, 'vertex_inputs':[1]} if i & 8 else {})
     shader(v, [('v',vc), ('vz',vc), ('pull',vc), ('pullZ',vc)], entry='v', entry_z='vz', **pull)
     shader(f, [('main0',pc), ('early', ('other',) if i & 16 else pc)], entry_early='early')
-    shader(c, [('stub',()), ('cs',cc)], stage='cs', entry='cs')
+    entry = 'cs_\u4e2d_\U0001f680' if i % 8 < 2 else 'cs'
+    shader(c, [('stub',()), (entry,cc)], stage='cs', entry=entry)
     shader('basic', [('main0', ())], entry='main0')
     shader('old', [], chain='missing')
     shader('mesh', [], mesh_stage=True)
@@ -99,7 +102,7 @@ def trial(i):
     assert all(left.values()) and all(omitted.values()) and bases and rest and computes
     assert all(isinstance(item, tuple) for item in bases + rest + computes)
     declared = operation('constants', p.constants, directory / (c + '_b.metallib'))
-    assert declared == {'stub': (), 'cs': cc}, declared
+    assert declared == {'stub': (), entry: cc}, declared
     if i % 16 == 0:
         try: operation('constants', p.constants, directory / 'truncated_b.metallib')
         except ValueError: pass
@@ -116,6 +119,34 @@ def trial(i):
     # Preserve insertion order, including specialization order and bool vs. int.
     wire = json.dumps(config, indent=1).encode()
     output = tree / 'plan.mtl4-json'
+    if installed:
+        # The first interpreter left this exact reference file in place.
+        expected = output.read_bytes()
+        assert expected == wire
+        direct = tree / 'direct \U0001f680.mtl4-json'
+        def write(dest):
+            before = calls['direct']
+            operation('direct', p._feo_write_script, dest, directory, bases, computes, cmap, sparse)
+            assert calls['direct'] == before + 1
+        if i & 2:
+            # A stale file of the same length must be replaced.
+            direct.write_bytes(expected[:-1] + b'!')
+        write(direct)
+        assert direct.read_bytes() == expected
+        if i % 16 < 2:
+            os.utime(direct, ns=(1000000000, 1000000000))
+            before = direct.stat()
+            write(direct)
+            after = direct.stat()
+            assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+            target = tree / 'unrelated'
+            target.write_bytes(b'unchanged')
+            link = tree / 'link.mtl4-json'
+            link.symlink_to(target)
+            try: write(link)
+            except ValueError: pass
+            else: raise AssertionError('accepted a redirected compiler script')
+            assert link.is_symlink() and target.read_bytes() == b'unchanged'
     operation('publish', p.write_script, output, config)
     assert output.read_bytes() == wire
     print(json.dumps([i, bases, rest, left, computes, omitted, sorted(cuts),
@@ -153,6 +184,6 @@ fn pso_planner() -> Result<()> {
     for (i, (reference, installed)) in expected.lines().zip(actual.lines()).enumerate() {
         assert_eq!(reference, installed, "PSO planner differs in case {i}");
     }
-    println!("224 synthetic graphics and compute plans, cuts and ordered Metal scripts matched");
+    println!("224 graphics and compute plans, cuts and single-call Metal script writes matched");
     Ok(())
 }

@@ -23,6 +23,7 @@ mod profile_guess;
 mod profile_writer;
 mod pso;
 mod pso_archive;
+mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
 mod pso_planner;
