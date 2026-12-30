@@ -6,28 +6,19 @@ tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 cpu=${FEO_CPU:-native}
 mkdir -p "$tmp/dm/host"
-cp "$host/pad_slots.h" "$host/hle_touch.c" "$tmp/dm/host/"
+cp "$host/pad_slots.h" "$tmp/dm/host/"
 sed -e '/^#pragma once/d' -e 's/^static //' "$host/pad_slots.h" > "$tmp/refslots.c"
 target/release/feo-install adapt controls "$tmp"
-rustc --edition 2024 -O -Ctarget-cpu="$cpu" -Cpanic=abort --crate-type staticlib \
+rustc --edition 2024 -O -Dwarnings -Ctarget-cpu="$cpu" -Cpanic=abort --crate-type staticlib \
     native/controls.rs -o "$tmp/libcontrols.a"
 set --
 for fn in pad_slot_take pad_slot_take_lowest pad_slot_of pad_slot_free pad_slot_hold_until_release \
-          pad_slot_ready pad_slots_reset pad_slot_mask dm_touch_observer dm_touch_set dm_touch_script \
-          touch_fill touch_fill_n gesture_fill dm_touch_mode_change; do
+          pad_slot_ready pad_slots_reset pad_slot_mask; do
     set -- "$@" "-D$fn=ref_$fn"
 done
-clang -O2 -I"$host" "$@" -c "$host/hle_touch.c" -o "$tmp/reftouch.o"
-clang -O2 -I"$host" "$@" -c "$tmp/refslots.c" -o "$tmp/refslots.o"
-clang -O2 -Wall -I"$host" -c "$tmp/dm/host/hle_touch.c" -o "$tmp/touch.o"
-for unit in t_touch t_gesture; do
-    clang -O2 -I"$host" "$host/tests/$unit.c" "$tmp/touch.o" "$tmp/libcontrols.a" -o "$tmp/test"
-    "$tmp/test" > "$tmp/log" || { cat "$tmp/log"; exit 1; }
-    tail -1 "$tmp/log"
-done
+clang -O2 -mcpu="$cpu" -I"$host" "$@" -c "$tmp/refslots.c" -o "$tmp/refslots.o"
 rustc --edition 2024 -O -Dwarnings -Ctarget-cpu="$cpu" native/checks/controls.rs \
-    -C link-arg="$tmp/touch.o" -C link-arg="$tmp/refslots.o" -C link-arg="$tmp/reftouch.o" \
-    -C link-arg="$tmp/libcontrols.a" -o "$tmp/check"
+    -C link-arg="$tmp/refslots.o" -C link-arg="$tmp/libcontrols.a" -o "$tmp/check"
 "$tmp/check"
 # The fixture calls the HID API through stubs and never opens any physical
 # device. Preserve relative includes, selecting the staged Rust slot ABI.

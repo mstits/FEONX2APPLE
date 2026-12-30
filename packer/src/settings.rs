@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LABELS: [&str; 18] = [
+pub(crate) const LABELS: [&str; 18] = [
     "American English",
     "British English",
     "Japanese",

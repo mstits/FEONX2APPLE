@@ -16,6 +16,8 @@ use std::{
 
 const VERIFIED: &str = "FEONX2APPLE launch plan verified";
 include!("../src/ported.rs");
+#[path = "../src/services.rs"]
+mod services;
 
 fn digest(path: &Path) -> Result<String> {
     use std::fmt::Write;
@@ -108,7 +110,9 @@ impl Fixture<'_> {
                     .strip_prefix("[cold func] ")
                     .unwrap_or(tail)
                     .strip_prefix('_')?;
-                let expected = if REGISTRATIONS.contains(&symbol) {
+                let expected = if services::REGISTRATIONS.contains(&symbol) {
+                    " (__DATA,swsf)"
+                } else if REGISTRATIONS.contains(&symbol) {
                     " (__DATA,swforce)"
                 } else {
                     " (__TEXT,__text)"
@@ -129,7 +133,11 @@ impl Fixture<'_> {
             exports.extend(self.symbols(&self.0.join(member))?);
         }
         let linked = self.symbols(packed)?;
-        for &kernel in KERNELS.iter().chain(REGISTRATIONS) {
+        for &kernel in KERNELS
+            .iter()
+            .chain(REGISTRATIONS)
+            .chain(services::REGISTRATIONS)
+        {
             ensure!(
                 exports.contains(kernel),
                 "Missing from Rust archive: {kernel}"
@@ -326,6 +334,7 @@ fn package() -> Result<()> {
         "Unexpected runner dependency: {deps}"
     );
     fixture.kernels(&lib, &packed)?;
+    services::validate(&packed)?;
     ensure!(
         fixture
             .run(&mut pack)?
@@ -346,7 +355,7 @@ fn package() -> Result<()> {
     println!(
         "Ad hoc arm64 app, Rust runner, {} linked kernels, {} service table(s), Metal, CoreAudio and warm reuse passed",
         KERNELS.len(),
-        REGISTRATIONS.len()
+        REGISTRATIONS.len() + services::REGISTRATIONS.len()
     );
 
     let paths = [

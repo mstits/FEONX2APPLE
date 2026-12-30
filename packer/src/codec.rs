@@ -44,6 +44,28 @@ impl Extent<'_> {
                 .context("Extent overflow")?,
         })
     }
+
+    fn zstd<'a, 'b>(
+        &self,
+        mut reader: impl Read + 'a,
+        frame: &'b mut FrameDecoder,
+    ) -> Result<StreamingDecoder<impl Read + 'a, &'b mut FrameDecoder>> {
+        // ruzstd reports zero for both an absent and an explicit zero size.
+        // Inspect the descriptor, then replay the same bytes to the decoder.
+        let mut header = [0; 5];
+        reader.read_exact(&mut header)?;
+        let descriptor = header[4];
+        ensure!(descriptor & 0x08 == 0, "Reserved Zstandard frame flag");
+        let bytes = io::Cursor::new(header).chain(reader);
+        let decoder = StreamingDecoder::new_with_decoder(bytes, frame)?;
+        // A single-segment frame always declares its size. Other frames
+        // carry the field only when the high two bits are nonzero.
+        ensure!(
+            descriptor & 0xe0 == 0 || decoder.decoder.content_size() == self.size,
+            "Zstandard frame size differs from NUP file size"
+        );
+        Ok(decoder)
+    }
 }
 struct Checked<'a, W> {
     writer: &'a mut W,
@@ -94,12 +116,10 @@ impl Worker {
         match x.codec {
             0 => out.pump(x.view()?, &mut self.raw)?,
             1 => {
-                let mut decoder = StreamingDecoder::new_with_decoder(
-                    BufReader::with_capacity(64 << 10, x.view()?),
-                    &mut self.zstd,
-                )?;
+                let mut reader = BufReader::with_capacity(64 << 10, x.view()?);
+                let mut decoder = x.zstd(&mut reader, &mut self.zstd)?;
                 out.pump(&mut decoder, &mut self.raw)?;
-                let (reader, frame) = decoder.into_parts();
+                let frame = decoder.into_frame_decoder();
                 ensure!(
                     frame.is_finished()
                         && reader.buffer().is_empty()
@@ -130,11 +150,12 @@ impl Worker {
         }
         match x.codec {
             0 => x.view()?.read_exact(&mut buf[..n])?,
-            1 => StreamingDecoder::new_with_decoder(
-                BufReader::with_capacity(64 << 10, x.view()?),
-                &mut self.zstd,
-            )?
-            .read_exact(&mut buf[..n])?,
+            1 => x
+                .zstd(
+                    BufReader::with_capacity(64 << 10, x.view()?),
+                    &mut self.zstd,
+                )?
+                .read_exact(&mut buf[..n])?,
             2 => self.lz4(x, true, |plain| {
                 buf[..n].copy_from_slice(&plain[..n]);
                 Ok(())
@@ -212,6 +233,52 @@ impl Worker {
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom};
+
+    #[test]
+    fn zstd_header_must_agree_with_extent() -> Result<()> {
+        let mut worker = Worker::new();
+        let data = [b'a'; 64];
+        for (header, valid) in [
+            (&[0x20, 64][..], true),
+            (&[0, 0], true),     // explicit window, absent size
+            (&[0x30, 64], true), // unused bit, not reserved
+            (&[0x28, 64], false),
+            (&[0x20, 65], false),
+            (&[0x80, 0, 0, 0, 0, 0], false), // explicit zero
+            (&[0x80, 0, 64, 0, 0, 0], true),
+        ] {
+            let mut bytes = vec![0x28, 0xb5, 0x2f, 0xfd];
+            bytes.extend(header);
+            bytes.extend([1, 2, 0]); // final raw block, 64 bytes
+            bytes.extend(data);
+            let mut file = tempfile::tempfile()?;
+            file.write_all(&bytes)?;
+            let extent = Extent {
+                file: &file,
+                at: 0,
+                stored: bytes.len() as u64,
+                size: data.len() as u64,
+                codec: 1,
+                digest: Sha256::digest(data).into(),
+            };
+            // Force a short first read in the middle of the frame magic.
+            let split = bytes[..2].chain(&bytes[2..]);
+            assert_eq!(extent.zstd(split, &mut worker.zstd).is_ok(), valid);
+            let mut out = Vec::new();
+            assert_eq!(worker.copy(&extent, &mut out).is_ok(), valid, "{header:?}");
+            assert_eq!(
+                worker.prefix(&extent, &mut [0; 32]).is_ok(),
+                valid,
+                "{header:?}"
+            );
+            if valid {
+                assert_eq!(out, data);
+            } else {
+                assert!(out.is_empty());
+            }
+        }
+        Ok(())
+    }
     fn lz4b(plain: &[u8]) -> Vec<u8> {
         let n = plain.len().div_ceil(4096);
         let mut v = b"LZ4B".to_vec();

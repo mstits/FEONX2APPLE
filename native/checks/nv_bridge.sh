@@ -9,7 +9,10 @@ for unit in gfx/hle_nv host/hle_nvdrv host/hle_bigstack; do
         -c "engine/dm/$unit.c" -o "$work/${unit##*/}.o"
 done
 rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings \
-    --crate-type=staticlib -Ccodegen-units=1 native/nv_bridge.rs -o "$work/bridge.a"
+    --crate-type=staticlib -Ccodegen-units=1 - -o "$work/bridge.a" <<'RS'
+#[path = "native/force.rs"] mod force;
+#[path = "native/nv_bridge.rs"] mod nv_bridge;
+RS
 build() {
     testname=$1
     shift

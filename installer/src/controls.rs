@@ -3,20 +3,14 @@ use anyhow::{Context, Result, bail};
 use std::{fs, path::Path};
 
 const SLOTS: &str = "dbb53e2ad133bf0c0106ddc415ab800d64e477e9f5241f2393eb008f99ffa31d";
-const TOUCH: &str = "4f6116f578aa83efc8dbba962f17462eae32d8fd1b1308607d66558324818893";
 const MAPPING: &str = "2cc6defb370424f2c814ea1fe0f6558d485a17c06f6fc35d6e0eb907a6e4183b";
 
 pub fn apply(tree: &Path, unit: &str) -> Result<()> {
     let host = tree.join("dm/host");
     match unit {
         "controls" => {
-            let slots = host.join("pad_slots.h");
-            let touch = host.join("hle_touch.c");
-            // Validate both files before changing either.
-            let slots_text = slot_header(&pinned(&slots, SLOTS)?)?;
-            let touch_text = touch_source(pinned(&touch, TOUCH)?)?;
-            fs::write(slots, slots_text)?;
-            fs::write(touch, touch_text)?;
+            let path = host.join("pad_slots.h");
+            fs::write(&path, slot_header(&pinned(&path, SLOTS)?)?)?;
         }
         "mapping" => {
             let path = host.join("input_map.h");
@@ -55,16 +49,6 @@ fn position(text: &str, needle: &str) -> Result<usize> {
         .with_context(|| format!("Missing host source anchor {needle:?}"))
 }
 
-// Replace [first, after) within the given section. Limit the end search to
-// the rest of that section's text because mutex and loop statements repeat.
-fn splice(text: &mut String, section: &str, first: &str, after: &str, code: &str) -> Result<()> {
-    let base = position(text, section)?;
-    let start = base + position(&text[base..], first)?;
-    let end = start + position(&text[start..], after)?;
-    text.replace_range(start..end, code);
-    Ok(())
-}
-
 fn slot_header(text: &str) -> Result<String> {
     const CHECKS: &str = r#"
 _Static_assert(DM_PLAYERS == 8 && sizeof(pad_slots) == 704 &&
@@ -86,43 +70,6 @@ _Static_assert(DM_PLAYERS == 8 && sizeof(pad_slots) == 704 &&
     )?;
     let prefix = &text[..position(text, "static int pad_slot_of")?];
     Ok(format!("{prefix}{CHECKS}{exports}"))
-}
-
-fn touch_source(mut text: String) -> Result<String> {
-    const BRIDGE: &str = r#"
-_Static_assert(sizeof(dm_touch)==12 && sizeof(g_f[0])==28 && sizeof(g_gf[0])==16 &&
-               F_EMPTY==0 && F_DOWN==1 && F_LIFTED==2, "Touch ABI");
-extern int feo_touch_mode_change(void *, void *);
-extern void feo_touch_apply(void *, void *, const dm_touch *, int);
-extern int feo_touch_sample(void *, uint8_t *, int, uint64_t);
-static void touch_apply(const dm_touch *t, int n) {
-    pthread_mutex_lock(&g_tl);
-    feo_touch_apply(g_f, g_gf, t, n);
-    pthread_mutex_unlock(&g_tl);
-}
-"#;
-    splice(
-        &mut text,
-        "",
-        "static void touch_apply",
-        "// The front ends' touches",
-        BRIDGE,
-    )?;
-    splice(
-        &mut text,
-        "int touch_fill_n(",
-        "    int k = 0;",
-        "    pthread_mutex_unlock",
-        "    int k = points ? feo_touch_sample(g_f, o + 0x10, max, (uint64_t)dt) : 0;\n",
-    )?;
-    splice(
-        &mut text,
-        "void dm_touch_mode_change",
-        "    int down = 0;",
-        "    if (!down)",
-        "    int down = feo_touch_mode_change(g_f, g_gf);\n",
-    )?;
-    Ok(text)
 }
 
 fn map_header(text: &str) -> Result<String> {

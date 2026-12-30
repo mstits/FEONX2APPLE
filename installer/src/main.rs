@@ -8,6 +8,7 @@ mod graphics;
 mod host;
 mod media;
 mod mixer;
+mod services;
 include!("ported.rs");
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -81,6 +82,7 @@ const PARTS: &[&str] = &[
     "formats",
     "video",
     "renderer",
+    "metal_state",
     "controls",
 ];
 fn adapt(tree: &Path, unit: &str) -> Result<()> {
@@ -94,7 +96,9 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         "mixer" => mixer::apply(tree),
         "controls" | "mapping" => controls::apply(tree, unit),
         "audio" | "video" => media::apply(tree, unit),
-        "formats" | "renderer" | "pacing" | "primitive" => graphics::apply(tree, unit),
+        "formats" | "renderer" | "pacing" | "primitive" | "metal_state" => {
+            graphics::apply(tree, unit)
+        }
         _ => bail!("Unknown component {unit}"),
     }
 }
@@ -222,6 +226,7 @@ fn install(base: &Path) -> Result<()> {
     run(Command::new(host.join("gen/dmhost"))
         .current_dir(&host)
         .arg("--check-tables"))?;
+    services::validate(&host.join("gen/dmhost"))?;
     let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
     for symbol in REGISTRATIONS {
         let suffix = format!(" (__DATA,swforce) external _{symbol}");

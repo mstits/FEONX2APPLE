@@ -3,8 +3,8 @@
 //! Graphics service registrations for the macOS host. The guest pool is
 //! accounted for but never dereferenced. Metal tracks its own allocations.
 //! Hardware decoder probes must see an unavailable nvdrv service.
+use crate::force::{Entry, service};
 use core::ffi::{c_char, c_void};
-use core::ptr::null;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering::Relaxed},
@@ -14,7 +14,6 @@ type Text = *const c_char;
 type Pointer = *mut c_void;
 unsafe extern "C" {
     fn dm_sdk_major() -> i32;
-    fn dm_bigstack_enter();
     fn dm_log(format: Text, ...);
 }
 
@@ -100,38 +99,6 @@ extern "C" fn map(_fd: i32) -> i32 {
 }
 extern "C" fn event(_fd: i32, _id: u32, _ev: Pointer) -> i32 {
     NOT_INITIALIZED
-}
-
-// host/hle.h hle_force_ent and host/registration.h: the loader walks all
-// entries in this Mach-O section as one array, with no intervening padding.
-#[repr(C)]
-struct Entry {
-    name: Text,
-    handler: *const c_void,
-    reason: Text,
-    alias: Text,
-}
-// SAFETY: all pointers refer to immutable static strings or executable text.
-unsafe impl Sync for Entry {}
-const _: () = assert!(size_of::<Entry>() == 32 && align_of::<Entry>() == 8);
-
-// As with HLE_FORCE, enter through the host's guarded stack switch. All of
-// these calls fit in argument registers. No guest stack arguments are copied.
-macro_rules! service {
-    ($name:literal,$reason:literal,$implementation:ident($($ty:ty),*) $(-> $result:ty)?)=>{{
-        const _:unsafe extern "C" fn($($ty),*) $(->$result)?=$implementation;
-        #[unsafe(naked)]
-        unsafe extern "C" fn entry($(_: $ty),*) $(->$result)? {
-            core::arch::naked_asm!(
-                "adrp x16, {function}@PAGE",
-                "add x16, x16, {function}@PAGEOFF",
-                "b {enter}",
-                function=sym $implementation,
-                enter=sym dm_bigstack_enter,
-            )
-        }
-        Entry{name:$name.as_ptr(),handler:entry as *const c_void,reason:$reason.as_ptr(),alias:null()}
-    }}
 }
 
 // The installer roots only this symbol at the real host link. Other consumers

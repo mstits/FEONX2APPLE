@@ -1,11 +1,19 @@
 //! Pack the selected program or update layers from a validated NUP inventory.
 //! Names remain bytes. Only ExeFS leaves are ever materialized as local paths.
+#[path = "control.rs"]
+mod control;
 #[path = "dlc.rs"]
 mod dlc;
 #[path = "../../src/jobs/nup.rs"]
 mod index;
+#[path = "scan.rs"]
+mod scan;
+#[path = "selection.rs"]
+mod selection;
 #[path = "survey.rs"]
 mod survey;
+#[path = "verify.rs"]
+mod verify;
 use crate::{
     codec::{Extent, Worker},
     files,
@@ -13,6 +21,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use index::{records, wide, word};
+pub(crate) use scan::Npdm;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -71,6 +80,16 @@ enum Child<'a> {
     File(Extent<'a>),
 }
 impl<'a> Table<'a> {
+    fn extent(&self, f: &[u8; 80]) -> Extent<'a> {
+        Extent {
+            file: &self.source.file,
+            at: wide(f, 16),
+            stored: wide(f, 24),
+            size: wide(f, 8),
+            codec: f[64],
+            digest: f[32..64].try_into().unwrap(),
+        }
+    }
     fn children(&self, id: u32) -> Result<impl Iterator<Item = (&'a [u8], Child<'a>)> + '_> {
         let row = self
             .dirs
@@ -88,17 +107,13 @@ impl<'a> Table<'a> {
             if name == b".listing" {
                 return None;
             }
-            Some((
-                name,
-                Child::File(Extent {
-                    file: &self.source.file,
-                    at: wide(f, 16),
-                    stored: wide(f, 24),
-                    size: wide(f, 8),
-                    codec: f[64],
-                    digest: f[32..64].try_into().unwrap(),
-                }),
-            ))
+            Some((name, Child::File(self.extent(f))))
+        }))
+    }
+    fn file(&self, id: u32, label: &[u8]) -> Result<Option<Extent<'a>>> {
+        Ok(self.children(id)?.find_map(|(name, child)| match child {
+            Child::File(extent) if name == label => Some(extent),
+            _ => None,
         }))
     }
     fn directory(&self, id: u32, label: &[u8]) -> Result<Option<u32>> {
@@ -458,7 +473,16 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     let [mode, dest, layers @ ..] = args.as_slice() else {
         anyhow::bail!("Missing NUP output")
     };
+    if mode == "nup-verify" {
+        return verify::run(Path::new(dest), layers);
+    }
+    if mode == "nup-scan" {
+        return scan::run(Path::new(dest), layers);
+    }
     let out = std::env::current_dir()?.join(dest);
+    if mode == "nup-control" {
+        return control::run(&out, layers);
+    }
     if mode == "nup-dlc" {
         println!("{}", dlc::run(&out, layers)?);
         return Ok(());

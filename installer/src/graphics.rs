@@ -8,6 +8,7 @@ pub fn apply(tree: &Path, unit: &str) -> Result<()> {
     let gfx = tree.join("dm/gfx");
     let nvn = gfx.join("nvn");
     match unit {
+        "metal_state" => metal_state(&nvn),
         "renderer" => renderer(&nvn),
         "formats" => formats(&nvn),
         "pacing" => pacing(&nvn),
@@ -228,6 +229,83 @@ extern int feo_rows_plan(uintptr_t, size_t, size_t, size_t, size_t, feo_alias *)
     }
     for (path, text) in edits {
         fs::write(path, text)?
+    }
+    Ok(())
+}
+
+// In these pinned headers all inline implementations follow the type
+// definitions. Keep the original prototypes (including fixed-size arrays)
+// and give the Metal translation unit external linkage to their Rust bodies.
+fn metal_state(nvn: &Path) -> Result<()> {
+    let headers = [
+        (
+            "nvn_pso_ds.h",
+            "5672df1220df3d2824b1dc1d3a3e87e4f3fe5aeccd71e23dd7de1c1a3ec596ee",
+            5,
+        ),
+        (
+            "nvn_depth_clear.h",
+            "1e1827cf627b88b424067a187b675577804b5314d7dc202d80823ba6deef257b",
+            1,
+        ),
+        (
+            "nvn_border.h",
+            "f07b905cd136dd27ed49b4e8da7744172bb08ac99a3401e7212f460dc592a1a5",
+            1,
+        ),
+        (
+            "nvn_gpu_keep.h",
+            "cd77daf5f2daa1465db90180ce8e66beeb062cfb8b518db9e0616e12089c44ac",
+            10,
+        ),
+        (
+            "nvn_gmem_map.h",
+            "d6408354f9a6f235d886bde48b0c881e2101a3769e4bd0d841882d4bd35f0ffa",
+            4,
+        ),
+    ];
+    let signature = regex::Regex::new(r"(?m)^static inline ([^;{}]+?\))\s*\{")?;
+    let mut prepared = Vec::new();
+    for (name, digest, count) in headers {
+        let path = nvn.join(name);
+        let source = pinned(&path, digest)?;
+        let first = anchor(&source, "static inline ")?;
+        let mut output = source[..first].to_string();
+        // The offline prewarm parser is also compiled as a standalone C
+        // shared library, without the Mac host archive.
+        if name == "nvn_pso_ds.h" {
+            output.push_str("#ifdef __OBJC__\n");
+        }
+        let mut exports = 0;
+        for captures in signature.captures_iter(&source) {
+            let declaration = &captures[1];
+            if declaration.contains("nvn_gmem_radix_alloc(")
+                || declaration.contains("nvn_gmem_radix_fill_l3(")
+            {
+                continue;
+            }
+            output.push_str(&format!("extern {declaration};\n"));
+            exports += 1;
+        }
+        ensure!(exports == count, "Unexpected signature count in {name}");
+        match name {
+            "nvn_pso_ds.h" => {
+                output.push_str("#else\n");
+                output.push_str(&source[first..]);
+                output.push_str("\n#endif\n");
+            }
+            "nvn_gpu_keep.h" => output.push_str(
+                r#"_Static_assert(sizeof(nvn_gpu_keep) == 176 && __builtin_offsetof(nvn_gpu_keep, t_block) == 136, "GPU keeper ABI");
+"#),
+            "nvn_gmem_map.h" => output.push_str(
+                r#"_Static_assert(sizeof(nvn_gmem_range_t) == 32 && sizeof(nvn_gmem_plan_t) == 72, "GPU memory ABI");
+"#),
+            _ => {}
+        }
+        prepared.push((path, output));
+    }
+    for (path, output) in prepared {
+        fs::write(path, output)?;
     }
     Ok(())
 }

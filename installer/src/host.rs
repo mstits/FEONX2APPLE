@@ -4,6 +4,58 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/hle_sf.c",
+        "8ebb5e5361f2efb53aff295d353089f45c20cb063014c8be3424de158e63de72",
+    ),
+    (
+        "host/hle_irs.c",
+        "25b280d3ea63dc85074ff31e323c2634a4b674f19d1b1f4bca54e06a5b7d2e3f",
+    ),
+    (
+        "host/hle_hid_sv.c",
+        "17c12ebae57ab0f8c8dc42862342b47d6058c1a008b98860ed5d96f159de0c1b",
+    ),
+    (
+        "host/hle_bt_sv.c",
+        "63c04b38bb70d2d3634c0133033b11cf17f2f8ab1b960005f9f692ec6413a6a3",
+    ),
+    (
+        "host/hle_touch.c",
+        "4f6116f578aa83efc8dbba962f17462eae32d8fd1b1308607d66558324818893",
+    ),
+    (
+        "host/front.h",
+        "1b35c08143694c74cec11d916f85213107e2e335ad3f81ac96f2a8611bfe906f",
+    ),
+    (
+        "host/hle_guestthread.c",
+        "ae962f1e9fd79472980c15c5c6bb68765addc84fc62d32d81ac1dcffb0d71e9d",
+    ),
+    (
+        "host/arm32.h",
+        "95a14435392aa528f0dc33ebdfcb305c751dbb36567368aa5a34322341159bd3",
+    ),
+    (
+        "host/hle_arm32.c",
+        "b79f2a948e8240e5f0393d12b17dab318a26c656c8aaa99594f8bd67c9c4f6b4",
+    ),
+    (
+        "host/hle_err.c",
+        "9276b02672a9a58638c8f14bc11198cac01875ecb70b264cdae5320682b17248",
+    ),
+    (
+        "host/hle_sdkinit.c",
+        "0831daee533dc23a322c61a3ad9b2a9f3f97442bf63013c79ad01da332357779",
+    ),
+    (
+        "host/hle_stack_alloc.c",
+        "bdac70f4a4648cd050ec99567c8d9933e5ab007fb9819111f66ff49f41895f30",
+    ),
+    (
+        "host/hle_bigstack.c",
+        "d019fb40439c53145c3f36db6aa03e4e529aedeb674a62026be95f77b9aea2f2",
+    ),
+    (
         "gfx/hle_nv.c",
         "d97120849563d68fe6609e75668a679b0d7b13cfda2493e8b34c404f71fc7f41",
     ),
@@ -250,23 +302,66 @@ fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
         &path,
         "a929bc4cd6a3035ecbb6019a81960ef272beba75178af58cd0d0f98daadf6839",
     )?;
-    // The existing survey selects packages. Send only selection and identity
-    // across the boundary. The packer reopens and validates each input.
+    // The driver retains Package objects for downstream callers. Rust selects
+    // the layout from the original inputs, checking their table digests each
+    // time. Map positions back to those objects without copying game data.
     for (from, to, body) in [
+        (
+            "class Sink:",
+            "\ndef program_id(",
+            r#"def verify(n, say=print):
+    import subprocess
+    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', 'nup-verify', n.path, n.toc_sha.hex()]
+    try:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace') as proc:
+            last = ''
+            for line in proc.stdout:
+                last = line.rstrip('\n')
+                if not last.isdecimal(): say(last)
+            if proc.wait() or not last.isdecimal(): raise Error(f'{n.path}: NUP verification failed')
+            return int(last)
+    except OSError as e: raise Error(str(e)) from e
+
+"#,
+        ),
+        (
+            "def nacp_ids(k):",
+            "\ndef sibling_romfs(",
+            r#"def scan(n, program=None):
+    args = []
+    for source in getattr(n, 'nups', (n,)):
+        args.extend([source.path, source.toc_sha.hex()])
+    result = _feo_run('nup-scan', '-' if program is None else str(program), args)
+    def package(i): return None if i is None else n.packages[i]
+    def mapping(items): return {key: package(i) for key, i in items}
+    layout = {idx: (pid, package(base), mapping(versions))
+              for idx, pid, base, versions in result['programs']}
+    for i, partial, under in result['updates']:
+        n.packages[i].partial, n.packages[i].under = partial, package(under)
+    app, base, versions = layout.pop(result['selected'])
+    n.application, n.aoc_base = result['application'], result['aoc_base']
+    n.siblings, n.multi_program = layout, result['multi_program']
+    return app, base, versions, mapping(result['dlc'])
+
+"#,
+        ),
         (
             "def romfs_bytes(n, k, base):",
             "\ndef require_code(k):",
             r#"def _feo_run(mode, dst, args):
-    import subprocess
+    import json, subprocess
     cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, dst, *args]
     try:
         result = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
     except OSError as e:
         raise Error(str(e)) from e
     value = result.stdout.strip()
-    if mode in ('nup-size', 'nup-survey') and not result.returncode and value.isdecimal(): return int(value)
-    if result.returncode or value not in ('packed', 'kept', 'verified'):
-        raise Error(result.stderr.strip() or 'NUP extraction failed')
+    if result.returncode: raise Error(result.stderr.strip().removeprefix('Error: ') or f'{mode} failed')
+    if mode in ('nup-scan', 'nup-control'):
+        try: return json.loads(value)
+        except ValueError as e: raise Error(f'Invalid {mode} result') from e
+    if mode in ('nup-size', 'nup-survey') and value.isdecimal(): return int(value)
+    if value not in ('packed', 'kept', 'verified'): raise Error(f'Invalid {mode} result')
     return value
 
 def _feo_unpack(mode, dst, ks, siblings=None):
@@ -287,7 +382,7 @@ def survey(n, k, base, dst):
         ),
         (
             "def exefs(k, dst):",
-            "\ndef localized(payload):",
+            "\ndef display_label(k):",
             r#"def exefs(k, dst):
     _feo_unpack('nup-exefs', dst, [k])
 
@@ -296,7 +391,23 @@ def pack(ks, img, say=print, step=lambda s: None):
     return _feo_unpack('nup-romfs', img, ks)
 "#,
         ),
-        ("def removed_files(k):", "\ndef romfs_of(k, base):", ""),
+        (
+            "def icon_of(meta):",
+            "\ndef romfs_of(k, base):",
+            r#"def control(k, out, fallback=None, base=None, *, say=print):
+    sources = {'fallback': fallback, 'selected': k, 'base': base}
+    args = []
+    for role, src in sources.items():
+        if src is not None and (role == 'selected' or src is not k):
+            args.extend([role, src.nup.path, str(src.index), src.nup.toc_sha.hex()])
+    report = _feo_run('nup-control', out, args)
+    for role, src in sources.items():
+        if role in report and say is not None and not src._meta_reported:
+            for msg in report[role]: say(f'{src.name}: {msg}')
+            src._meta_reported = True
+
+"#,
+        ),
         (
             "def pack_dlc(n, app, dlc, aoc, say=print):",
             "\ndef main():",
@@ -322,6 +433,54 @@ def pack(ks, img, say=print, step=lambda s: None):
         &entry,
         "eec1e259d8a906c51bd3fcb8f53c337b89c80c56f189e93aa250213c6008721d",
     )?;
+    // Only resolve edition metadata from the family the user selected. This
+    // includes packages from split inputs, but excludes detached records.
+    replace(
+        &mut driver,
+        "        if k is None: return None\n        app_pkg = pack_nup.app_package(n)",
+        "        if k not in n.packages or (sbase is not None and sbase not in n.packages): return None\n        app_pkg = pack_nup.app_package(n)",
+    )?;
+    for (from, to, body) in [
+        (
+            "def survey_dump(",
+            "\ndef survey_nup(",
+            r#"def _feo_pack(mode, *args):
+    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, *args]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
+    except OSError as e: raise BuildError(str(e)) from e
+    if proc.returncode: raise BuildError(proc.stderr.strip().removeprefix('Error: ') or f'{mode} failed')
+    return proc.stdout.strip()
+
+
+def survey_dump(src, out, under=None, siblings=None):
+    args = [src, out, under if under is not None else '-']
+    for idx, root in sorted((siblings or {}).items()): args.extend([str(idx), root])
+    count = _feo_pack('dump-survey', *args)
+    if not count.isdecimal(): raise BuildError('Invalid dump survey result')
+    return int(count)
+
+"#,
+        ),
+        ("def prewarm_text(", "\ndef registered_display(", ""),
+        (
+            "    def add_title_list(p):",
+            "    def copy_in(keep):",
+            r#"    def add_title_list(p):
+        for warning in _feo_pack('prewarm', g.manifest(), p, f'{app:016X}', pdir).splitlines():
+            say(warning)
+"#,
+        ),
+    ] {
+        let start = driver
+            .find(from)
+            .with_context(|| format!("Missing {from}"))?;
+        let end = start
+            + driver[start..]
+                .find(to)
+                .with_context(|| format!("Missing {to}"))?;
+        driver.replace_range(start..end, body);
+    }
     let survey = driver
         .find("def survey_nup(")
         .context("Missing NUP survey")?;
@@ -393,6 +552,16 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     for unit in PARTS {
         adapt(tree, unit).with_context(|| format!("Adapting {unit}"))?;
     }
+    // Worker stacks are offsets in the current ARM32 auxiliary pool. Drop
+    // cached offsets before that pool is reused by a new guest.
+    let arm32 = host.join("hle_arm32.c");
+    let mut source = fs::read_to_string(&arm32)?;
+    replace(
+        &mut source,
+        "    atomic_store(&g_aux32_next, ARM32_AUX_START);",
+        "    extern void feo_sdk_worker_reset(void);\n    feo_sdk_worker_reset();\n    atomic_store(&g_aux32_next, ARM32_AUX_START);",
+    )?;
+    fs::write(arm32, source)?;
     patch_packer(tree, cpu)?;
     redirect(
         &host.join("front_mac_present.h"),
@@ -526,6 +695,7 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
             KERNELS
                 .iter()
                 .chain(REGISTRATIONS)
+                .chain(services::REGISTRATIONS)
                 .map(|name| format!("-Wl,-u,_{name}"))
                 .collect::<Vec<_>>()
                 .join(" ")

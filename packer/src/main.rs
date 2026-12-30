@@ -3,11 +3,14 @@
 compile_error!("The game packer only supports Apple silicon macOS");
 mod capabilities;
 mod codec;
+mod dump;
+mod dump_files;
 mod extraction;
 mod files;
 mod host;
 mod metadata;
 mod plan;
+mod prewarm;
 mod settings;
 mod shaders;
 use anyhow::{Context, Result, bail, ensure};
@@ -362,16 +365,20 @@ impl Plan {
 }
 fn main() -> Result<()> {
     let exe = env::current_exe()?;
+    let paths = || {
+        env::args_os()
+            .skip(2)
+            .map(PathBuf::from)
+            .collect::<Vec<_>>()
+    };
     match env::args().nth(1).as_deref() {
-        Some("nup-exefs" | "nup-romfs" | "nup-survey" | "nup-size" | "nup-dlc") => {
-            extraction::run(env::args_os().skip(1).collect())
-        }
-        Some("settings") => settings::run(
-            &env::args_os()
-                .skip(2)
-                .map(PathBuf::from)
-                .collect::<Vec<_>>(),
-        ),
+        Some(
+            "nup-exefs" | "nup-romfs" | "nup-survey" | "nup-size" | "nup-dlc" | "nup-verify"
+            | "nup-scan" | "nup-control",
+        ) => extraction::run(env::args_os().skip(1).collect()),
+        Some("prewarm") => prewarm::run(&paths()),
+        Some("settings") => settings::run(&paths()),
+        Some("dump-survey") => dump::run(&paths()),
         Some("host") => {
             let root = exe
                 .ancestors()

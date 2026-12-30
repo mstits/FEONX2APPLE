@@ -46,13 +46,13 @@ See [the porting checklist](MIGRATION.md) for how to reproduce the inventory fro
 | --- | --- |
 | Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
-| Host services | Rust account registry, per-user save paths, guest thread initialization, thread-local storage, gate stack allocation and graphics driver service registration |
+| Host services | Rust account registry, per-user save paths, guest and SDK worker threads, thread-local storage, gate and worker stacks, SDK initialization, error dialogs, graphics driver registration and offline Bluetooth, HID and infrared services |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
-| Graphics | Rust Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
+| Graphics | Rust Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, frame pacing, GPU clock policy and presentation history |
 | Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
-| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP validation, manifests, extraction and DLC image publication |
-| Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, shader selection, game app assembly and code signing |
-| Remaining work | The external build pipeline uses Python for package selection, profile discovery, game module rewriting, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch and gesture tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP program and layer selection, verification, control metadata, manifests, extraction and DLC image publication |
+| Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, extracted-folder surveys, prewarm list merging, shader selection, game app assembly and code signing |
+| Remaining work | The external build pipeline uses Python for version and profile choices, extracted-folder packing, game module rewriting, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
@@ -76,8 +76,9 @@ After setup, run these additional checks on a Mac with Metal and a default audio
 
 ```sh
 cargo test --locked -p feonx2apple -- --include-ignored
-cargo test --locked --release -p feo-install --test package --test runner -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test package --test runner --test selection -- --ignored --nocapture
 native/checks/host.sh
+native/checks/driver.sh
 native/checks/suite.sh
 ```
 

@@ -23,6 +23,12 @@ One M4 Max run gave the following medians on synthetic data. Each row compares t
 
 Audio, video and texture timing tests use 200 paired samples. Index expansion uses seven pairs of 200 draws. NV12 was effectively even in this run. Correctness checks cover edge dimensions, pitch and padding, malformed data and state history. Additional tests exercise 200 controller sequences, 200 frame-pacing sequences, 200 real Metal round trips, 200 synthetic runner launches and 200 signed bundle mutation and restoration cycles. The tests use no commercial game content.
 
+## Host and Metal comparisons
+
+The service checks exercise the Mach-O dispatcher, offline Bluetooth, HID and infrared requests, SDK worker lifetimes, error dialogs, stack guards, touch and gesture histories. Synthetic callbacks cover these paths without pairing a device or launching a game.
+
+On M4 Max the Metal comparisons matched 1,042 fragment depths through both clear paths and passed 1,298 pipeline checks across two encoder modes and both compiler paths. The border fixture checks the corrections in a synthetic shader. The memory map test covers 512 randomized inputs plus boundaries. The clock policy test compares 196,608 steps in 256 synthetic histories. These timing inputs do not measure GPU power.
+
 ## Updating the engine
 
 Keep the existing patch queue and run `./tools/feo check` for queue or pin changes. Review the new tree and adapters before updating `native/engine-id`, the export pins in `installer/src/export.rs` and the component digests. Review ABI sizes and alignments at every interface. Rerun the comparison, host and package suites after the update.
