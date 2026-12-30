@@ -4,7 +4,7 @@ The target is a Rust application and game host on Apple silicon macOS. The AppKi
 
 ## Measure what remains
 
-The latest M4 Max inventory contains 41 C, 12 Objective-C, one C++ and four assembly objects. The 54 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
+The latest M4 Max inventory contains 36 C, 12 Objective-C, one C++ and four assembly objects. The 49 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
 
 Run `./setup.sh` from this branch, then inspect the actual host with the package test.
 
@@ -14,6 +14,12 @@ cargo test --locked --release -p feo-install --test package -- --ignored --nocap
 
 The report lists first-party C, Objective-C, C++ and assembly objects by path. It checks the Rust object members of the archive and the final Mach-O image. This inventory excludes third-party libraries, generated source, Metal shaders, inline adapters and Python. A partially ported source still counts while its object is linked. The engine checkout is ignored by Git, so counting tracked file extensions understates the work.
 
+## Keep the runtime Mac-only
+
+Verify the complete pinned Git listing and blob stream before accepting an export. The installer omits mobile sources, packaging tools, obsolete launchers and upstream test fixtures outside the Mac suites. The shared shader helper under `dm/ios/tools` must still produce the chain ID in `dm/gfx/nvn/dmsh_chain.h`. The driver defaults to `mac-app` and supports `mac` for a host run command. Neither target needs the iPhone SDK.
+
+The installer compares the arm64 UUIDs of the host and its dSYM before discarding intermediate objects and libraries in the fresh staging directory. Keep the Rust archive, generated headers, Metal table and dSYM for packaging and verification. Run the full upstream developer suites from the pinned checkout. Recreating the dSYM from object files requires a rebuild.
+
 ## Replace a unit
 
 1. Inspect the header, all callers, the registration tables and the existing upstream fixtures. Implement the ABI in `native/`. Avoid heap allocation, locks and logging in real-time callbacks. Keep the host's required calling conventions and symbol visibility.
@@ -22,6 +28,8 @@ The report lists first-party C, Objective-C, C++ and assembly objects by path. I
 4. Finish edits to all installed sources before setup. `native/id.sh` includes every top-level Rust module in `native/`, even a draft. A change during compilation invalidates the build. Run the Mac checks from the README and inspect the linked inventory after each batch.
 
 ### Where to continue
+
+Rust now resolves imports, dispatches guest calls, tracks guest objects and clocks, handles display layers and coordinates Mac shutdown. The link check inspects the two clock thread-local descriptors separately from the 254 functions and 22 registration tables. The guest clock tests exercise the saved register pair through the actual arm64 return path. The iOS shell callbacks have no Mac callers and are omitted.
 
 Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. Guarded callbacks use a per-thread host stack. The Rust module retains the arm64 assembly needed to switch stacks while preserving argument registers. If a thread exits on its host stack, the mapping stays live until the kernel reports the thread has exited. The time service covers 40 guest registrations. The staged 32-bit teardown resets the worker stack pool before another session. Rust also owns the account registry and guest account services, friends and offline service handlers, module diagnostics and the libc import table. The keyboard, profile database, local album and offline web session handlers are Rust. They use the existing Mac front end. The descriptor sampler starts at host entry only when `DM_FD_LOG` requests it. Haptics routing is Rust. The physical haptics backend, front end and much of the thread scheduler remain in the upstream host.
 
@@ -37,16 +45,19 @@ For flat and layered folders, `dump-image` streams files in breadth-first index 
 
 The Rust version planner chooses the newest numeric version by default, checks for stale provisional profiles and decides when shader tables require a derived profile. Rust reads NUP display labels and control versions, hashes the translator and shader inputs in batches and checks generated tables on both fresh and cached splits.
 
+Rust selects the language from update or base control data, then falls back to the seed language list. It chooses provisional profile settings from the survey and publishes a new `game.tsv` after the tables. Existing hand edits survive. A Mac update uses its own display version or registered version, then its update label. The Mac test harness runs the six synthetic update cases with that rule and leaves out the phone shell packaging test.
+
 Run these checks after setup.
 
 ```sh
 cargo test --locked -p feo-pack
 cargo test --locked --release -p feo-install --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 native/checks/driver.sh
 ```
 
-The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The installed driver checks cover NUP, extracted folders and derived profiles.
+The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The Mac checks cover 268 profile surveys, 200 provisional writes and retries, 252 control selections, 81 language spellings and 200 build target and shader cache rounds.
 
-The Python driver still coordinates the build, finds and generates profiles, rewrites guest modules and manages shader conversion. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
+Python still coordinates the build, gathers module and filesystem facts, locates and derives profiles, rewrites guest modules and manages shader conversion. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
 
 Synthetic packaging and a GPU round trip do not establish title compatibility. Keep package contents, personal settings, hardware logs and save data out of Git.

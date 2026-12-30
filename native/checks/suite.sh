@@ -6,6 +6,7 @@ export FEO_CPU=${FEO_CPU:-native}
 cargo build --release --locked -p feo-install --bin feo-install
 for test in audio mixer dualsense mic input_stream game_profile \
     account_users account friends offline libc_table fdstat mod_overlays glslc \
+    dispatch lifecycle os_host sf_host vi_host \
     bigstack time_service ue_cvar album keyboard profile_db web_applet \
     guest_thread sdk_worker nv_bridge sdk_init stack_alloc error_dialog \
     sysprof memstat haptics msl_mount nvn_capture save_location session_events metal_library metal_helpers \

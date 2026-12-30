@@ -15,6 +15,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Bound the working set independently of the number of source files.
+// On the M4 Max, worker startup outweighs the savings for short lists.
+pub(crate) const BATCH: usize = 1024;
+pub(crate) const PARALLEL_MIN: usize = 384;
+pub(crate) const READERS: usize = 8;
+
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub name: Vec<u8>,
@@ -172,6 +178,31 @@ fn merge(entries: &mut BTreeMap<Vec<u8>, Child>, next: BTreeMap<Vec<u8>, Child>)
     }
 }
 
+// Metadata reads use the same no-follow opens as the payload writer. Only
+// overlap large directory listings. Fold snapshots into the digest in guest
+// order once all reads in the batch have completed.
+fn snapshots(entries: &[Entry]) -> Result<Vec<Metadata>> {
+    std::thread::scope(|scope| {
+        let mut pending = Vec::new();
+        for part in entries.chunks(entries.len().div_ceil(READERS)) {
+            pending.push(std::thread::Builder::new().spawn_scoped(scope, move || {
+                part.iter()
+                    .filter_map(|entry| entry.file.as_ref())
+                    .map(|path| open(path, false).map(|(_, meta)| meta))
+                    .collect::<Result<Vec<_>>>()
+            })?);
+        }
+        let mut result = Vec::with_capacity(entries.len());
+        for job in pending {
+            result.extend(
+                job.join()
+                    .map_err(|_| anyhow::anyhow!("RomFS metadata reader panicked"))??,
+            );
+        }
+        Ok(result)
+    })
+}
+
 pub(crate) fn scan(own: &Path, under: Option<&Path>) -> Result<Tree> {
     let roots = under
         .into_iter()
@@ -215,30 +246,42 @@ pub(crate) fn scan(own: &Path, under: Option<&Path>) -> Result<Tree> {
             pool = pool
                 .checked_add(name.len() as u32)
                 .context("RomFS name pool too large")?;
-            hash.update((name.len() as u16).to_le_bytes());
-            hash.update(&name);
-            let (file, size) = match child {
+            let file = match child {
                 Child::Dir(dirs) => {
-                    hash.update([0]);
                     pending.push_back((entries.len(), dirs));
-                    (None, 0)
+                    None
                 }
-                Child::File(path) => {
-                    hash.update([1]);
-                    let (_, meta) = open(&path, false)?;
-                    identity(&mut hash, &meta);
-                    bytes = bytes
-                        .checked_add(meta.len())
-                        .context("RomFS file sizes overflow")?;
-                    (Some(path), meta.len())
-                }
+                Child::File(path) => Some(path),
             };
             entries.push(Entry {
                 name,
                 file,
                 a: 0,
-                b: size,
+                b: 0,
             });
+        }
+        for batch in entries[first as usize..].chunks_mut(BATCH) {
+            let mut ready = if batch.len() >= PARALLEL_MIN {
+                snapshots(batch)?.into_iter()
+            } else {
+                Vec::new().into_iter()
+            };
+            for e in batch {
+                hash.update((e.name.len() as u16).to_le_bytes());
+                hash.update(&e.name);
+                hash.update([u8::from(e.file.is_some())]);
+                if let Some(path) = &e.file {
+                    let meta = match ready.next() {
+                        Some(meta) => meta,
+                        None => open(path, false)?.1,
+                    };
+                    identity(&mut hash, &meta);
+                    e.b = meta.len();
+                    bytes = bytes
+                        .checked_add(e.b)
+                        .context("RomFS file sizes overflow")?;
+                }
+            }
         }
     }
     let overhead = 32 + 24 * entries.len() as u64 + u64::from(pool);

@@ -7,12 +7,17 @@ mod dump_adapter;
 mod export;
 mod graphics;
 mod host;
+mod languages;
+mod mac_driver;
 mod media;
 mod metal_helpers;
 mod mixer;
 mod nup_label;
+mod profile_guess;
+mod profile_writer;
 mod services;
 mod shader_keys;
+mod staging;
 mod versions;
 include!("ported.rs");
 use anyhow::{Context, Result, bail, ensure};
@@ -236,21 +241,8 @@ fn install(base: &Path) -> Result<()> {
         .arg("--check-tables"))?;
     services::validate(&host.join("gen/dmhost"))?;
     let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
-    for symbol in REGISTRATIONS {
-        let suffix = format!("{} external _{symbol}", registration_section(symbol));
-        ensure!(
-            syms.lines().any(|s| s.ends_with(&suffix)),
-            "Missing registration table {symbol}"
-        );
-    }
-    for symbol in KERNELS {
-        ensure!(
-            syms.lines()
-                .any(|line| line.ends_with(&format!(" external _{symbol}"))
-                    && !line.contains("weak")),
-            "Missing strong definition for {symbol}"
-        );
-    }
+    check_symbols(&syms).context("Invalid linked game host")?;
+    staging::finish(&host.join("gen"))?;
     run(Command::new(python)
         .current_dir(tree)
         .env("PATH", search)

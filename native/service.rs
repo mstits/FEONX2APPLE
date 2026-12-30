@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nxnative contributors
-//! Common host ABI for the service dispatcher in hle_sf.c. These records are
+//! Common host ABI for the service dispatcher in sf_host.rs. These records are
 //! shared with C, including the entries walked as an array in __DATA,swsf.
 use core::ffi::{CStr, c_char, c_void};
 

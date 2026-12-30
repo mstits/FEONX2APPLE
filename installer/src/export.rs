@@ -118,6 +118,76 @@ fn create(dest: &Path, data: &[u8], mode: u32) -> Result<()> {
     Ok(())
 }
 
+fn mac_input(name: &str) -> bool {
+    if name.starts_with("dm/ios/") {
+        // Mac GL and Vulkan tools import this module. Its bytes also
+        // participate in the shader chain ID checked by the host.
+        return name == "dm/ios/tools/ios_metal.py";
+    }
+    // The Mac checks run against the installed adapters and the linked
+    // archive. Leave the upstream-only test suites and developer utilities
+    // in the pinned checkout, where their build inputs are available.
+    if let Some(fixture) = name.strip_prefix("dm/tools/tests/") {
+        return matches!(
+            fixture,
+            "test_nsp_alias.py"
+                | "test_nsp_dump.py"
+                | "test_nsp_incremental.py"
+                | "test_nsp_nup.py"
+                | "test_nsp_registered_update.py"
+                | "test_languages.py"
+                | "test_profile_guess.py"
+                | "test_uepak_iostore.py"
+                | "test_uepak_key.py"
+                | "test_uepak_v8.py"
+                | "test_uepak_v9.py"
+        );
+    }
+    if let Some(fixture) = name.strip_prefix("dm/host/tests/") {
+        return matches!(
+            fixture,
+            "t_motion.c"
+                | "t_stick_deadzone.c"
+                | "t_front_present.c"
+                | "t_game_profile.c"
+                | "t_fs.c"
+                | "t_fs_stub.c"
+                | "t_fs_case.c"
+                | "t_audio.c"
+                | "audio_input_platform_stub.c"
+                | "Makefile"
+                | "t_audio_live.c"
+        );
+    }
+    if let Some(fixture) = name.strip_prefix("dm/gfx/tests/") {
+        return matches!(
+            fixture,
+            "t_sparse_layout.c" | "Makefile" | "nvn_replay.m" | "t_host_stubs.c"
+        );
+    }
+    !matches!(
+        name,
+        "dm/mac/Launcher.swift"
+            | "dm/mac/launcher.c"
+            | "dm/mac/pack_app.py"
+            | "dm/host/audio_input_ios.m"
+            | "dm/host/ios_audio_session.h"
+            | "scripts/push_romfs.sh"
+            | "scripts/check_ci.py"
+            | "dm/tools/coverage_report.py"
+            | "dm/tools/docs_games.py"
+            | "dm/tools/issue_areas.py"
+            | "dm/tools/lint_c.py"
+            | "dm/tools/lint_c_baseline.tsv"
+            | "dm/tools/lint_python.py"
+            | "dm/tools/lint_python_baseline.tsv"
+            | "dm/tools/pr_areas.py"
+            | "dm/tools/run_tool_tests.py"
+            | "dm/tools/triage_report.py"
+            | "docs/images/nier-iphone17-pro-max-bunker-gameplay.png"
+    )
+}
+
 fn extract<'a>(
     tree: &Path,
     entries: &[(&'a str, &str, u32)],
@@ -143,9 +213,8 @@ fn extract<'a>(
         stream.read_exact(&mut buf)?;
         ensure!(buf[size] == b'\n', "Missing object delimiter");
         digest.update(&buf);
-        // The pinned listing and full blob digest include the iOS UI and
-        // tests. Only skip writing Swift, keeping shared shader build inputs.
-        if name.starts_with("dm/ios/") && name.ends_with(".swift") {
+        // Verify every pinned object, even those omitted from the Mac tree.
+        if !mac_input(name) {
             continue;
         }
         let dest = tree.join(name);
@@ -228,14 +297,6 @@ pub fn export(tree: &Path) -> Result<()> {
 }
 
 fn write_manifest(tree: &Path, pin: &str, mut names: Vec<&str>) -> Result<()> {
-    // host::patch_packer still expects these three inputs to be present
-    // during staging and removes them before the Mac runtime is published.
-    names.retain(|name| {
-        !matches!(
-            *name,
-            "dm/mac/Launcher.swift" | "dm/mac/launcher.c" | "dm/mac/pack_app.py"
-        )
-    });
     ensure!(
         names.contains(&"dm/fork_patches.txt"),
         "Missing fork patch list"
@@ -264,46 +325,82 @@ mod tests {
     fn mac_export_and_manifest_preserve_shader_inputs() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let tree = temp.path();
-        let paths = [
-            "dm/fork_patches.txt",
-            "dm/ios/Sources/Launcher.swift",
-            "dm/ios/Sources/main.m",
-            "dm/ios/tests/duo/Tests/Menu.swift",
-            "dm/ios/tools/ios_metal.py",
+        let omitted = [
             "dm/mac/Launcher.swift",
             "dm/mac/launcher.c",
             "dm/mac/pack_app.py",
-            "dm/mac/min_os.mk",
+            "dm/tools/lint_python.py",
+            "dm/tools/tests/test_ci.py",
+            "dm/gfx/tests/t_unrelated.c",
+            "dm/host/tests/t_unrelated.c",
+            "dm/host/audio_input_ios.m",
+            "dm/host/ios_audio_session.h",
+            "dm/ios/Sources/Launcher.swift",
+            "dm/ios/Sources/main.m",
+            "dm/ios/framework/ShellGlue.m",
+            "dm/ios/project.yml",
+            "dm/ios/tests/duo/Tests/Menu.swift",
+            "dm/ios/tests/test_pack_ipa.py",
+            "dm/ios/tools/build_ipa.sh",
+            "dm/ios/tools/pack_ipa.py",
+            "dm/ios/tools/xcode_projects.py",
+            "dm/tools/tests/test_ipa_tables.py",
+            "docs/images/nier-iphone17-pro-max-bunker-gameplay.png",
+            "scripts/push_romfs.sh",
         ];
-        let entries = paths.map(|path| (path, "abc", 0o644));
+        let kept = [
+            "dm/fork_patches.txt",
+            "dm/host/audio_input_mac.m",
+            "dm/ios/tools/ios_metal.py",
+            "dm/mac/min_os.mk",
+            "dm/tools/tests/test_uepak_iostore.py",
+            "scripts/build_ipa_from_nsp.py",
+        ];
+        let entries: Vec<_> = omitted
+            .into_iter()
+            .chain(kept)
+            .map(|path| (path, "abc", 0o644))
+            .collect();
         let blobs = b"abc blob 1\nx\n".repeat(entries.len());
         let names = extract(tree, &entries, blobs.as_slice(), &crate::hash(&blobs))?;
+        assert_eq!(names, kept);
         write_manifest(tree, "test", names)?;
-        for path in paths {
-            let skipped = path.starts_with("dm/ios/") && path.ends_with(".swift");
-            assert_eq!(tree.join(path).is_file(), !skipped, "{path}");
+        for path in kept {
+            assert!(tree.join(path).is_file(), "{path}");
+        }
+        for path in omitted {
+            assert!(!tree.join(path).try_exists()?, "{path}");
         }
         assert_eq!(
             fs::read_to_string(tree.join(".engine-files"))?,
             concat!(
                 ".engine-id\n.upstream-date\n.upstream-ref\ndm/fork_patches.txt\n",
-                "dm/ios/Sources/main.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n"
+                "dm/host/audio_input_mac.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n",
+                "dm/tools/tests/test_uepak_iostore.py\nscripts/build_ipa_from_nsp.py\n"
             )
         );
         Ok(())
     }
 
     #[test]
-    fn omitted_swift_is_still_verified() -> Result<()> {
+    fn omitted_mobile_blobs_are_still_verified() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let entries = [("dm/ios/Sources/Launcher.swift", "abc", 0o644)];
-        let expected = crate::hash(b"abc blob 1\nx\n");
-        let altered = b"abc blob 1\ny\n";
-        let result = extract(temp.path(), &entries, altered.as_slice(), &expected);
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "Unexpected engine object data"
-        );
+        let dirs = ["Sources", "framework", "tests/duo", "tools"];
+        for n in 1..=200 {
+            let name = format!("dm/ios/{}/fixture-{n}", dirs[n % dirs.len()]);
+            let entries = [(name.as_str(), "abc", 0o644)];
+            let mut blob = format!("abc blob {n}\n{}\n", "x".repeat(n)).into_bytes();
+            let expected = crate::hash(&blob);
+            assert!(extract(temp.path(), &entries, blob.as_slice(), &expected)?.is_empty());
+            let start = blob.len() - n - 1;
+            let offset = [0, n / 2, n - 1][n % 3];
+            blob[start + offset] ^= 1;
+            let result = extract(temp.path(), &entries, blob.as_slice(), &expected);
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "Unexpected engine object data"
+            );
+        }
         assert!(temp.path().read_dir()?.next().is_none());
         Ok(())
     }

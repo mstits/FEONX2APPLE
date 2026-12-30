@@ -4,6 +4,22 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/hle.c",
+        "d11b1c7aa295d2b04dcc0db7c5384c52c5edd74dd01c79571b90ce9ba8bef838",
+    ),
+    (
+        "host/hle_lifecycle.c",
+        "1e4fbb42bf119ea09aee5737b1a2012bfa38b747ee47a252db9a519b08d97418",
+    ),
+    (
+        "host/hle_os.c",
+        "008e61831fbfb0b3329928a0ffa77bbbccec3b43b378a1969ea0f79199d33287",
+    ),
+    (
+        "gfx/hle_vi.c",
+        "668e6ba5c0f5893e15c4a0b70ad720fc91ab5c566f38ba8135ff247d716e1457",
+    ),
+    (
         "host/hle_time.c",
         "e9e04afd7e9c4be7451df037675674aa19ca42b8345c7d373f65d13fbb9eb4b1",
     ),
@@ -703,17 +719,17 @@ def build_mac_host(repo, out, env, logs, g):
     )?;
     shader_keys::adapt(&mut driver)?;
     versions::adapt(&mut driver)?;
+    languages::adapt(&mut driver)?;
+    profile_writer::adapt(&mut driver)?;
     fs::write(entry, driver)?;
+    profile_guess::apply(tree)?;
+    mac_driver::apply(tree)?;
     for name in ["feo-runner", "feo-pack"] {
         run(Command::new("cargo")
             .env("MACOSX_DEPLOYMENT_TARGET", "26.6")
             .args(["rustc", "--release", "--locked", "-p", name, "--", "-C"])
             .arg(format!("target-cpu={cpu}")))?;
         fs::copy(Path::new("target/release").join(name), folder.join(name))?;
-    }
-    // Only this private staged export is pruned. The pinned checkout stays intact.
-    for name in ["Launcher.swift", "launcher.c", "pack_app.py"] {
-        fs::remove_file(folder.join(name))?;
     }
     Ok(())
 }
@@ -882,11 +898,8 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         "-lc++ $(HOST_FRAMEWORKS)",
         &format!(
             "{archive} {} -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
-            KERNELS
-                .iter()
-                .chain(REGISTRATIONS)
-                .chain(services::REGISTRATIONS)
-                .map(|name| format!("-Wl,-u,_{name}"))
+            required_symbols()
+                .map(|(name, _)| format!("-Wl,-u,_{name}"))
                 .collect::<Vec<_>>()
                 .join(" ")
         ),

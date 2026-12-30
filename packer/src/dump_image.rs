@@ -1,7 +1,7 @@
 //! Stream a flat or layered extracted RomFS to the host's DMROMFS1 layout.
 use crate::{
     dump,
-    dump_tree::{self, Tree, open},
+    dump_tree::{self, Entry, Tree, open},
     extraction::identity,
     files,
     shaders::romfs,
@@ -98,6 +98,60 @@ fn progress(image: NamedTempFile, out: &Path) -> Result<NamedTempFile> {
     ))
 }
 
+fn copy_files(entries: &[Entry], dst: &mut impl Write) -> Result<()> {
+    for e in entries {
+        if let Some(path) = &e.file {
+            let (input, meta) = open(path, false)?;
+            ensure!(
+                meta.len() == e.b && io::copy(&mut input.take(e.b), dst)? == e.b,
+                "RomFS changed while packing {}",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn payload(entries: &[Entry]) -> u64 {
+    entries
+        .iter()
+        .filter(|e| e.file.is_some())
+        .map(|e| e.b)
+        .sum()
+}
+
+// Concurrent opens help on large runs of small files. Keep the first
+// chunk on the writer and drain the others in index order. Cap the total
+// queued payload, streaming larger batches directly to the image.
+fn write_batch(entries: &[Entry], dst: &mut impl Write) -> Result<()> {
+    if entries.len() < dump_tree::PARALLEL_MIN || payload(entries) > 16 << 20 {
+        return copy_files(entries, dst);
+    }
+    std::thread::scope(|scope| -> Result<()> {
+        let mut parts = entries.chunks(entries.len().div_ceil(dump_tree::READERS));
+        let first = parts.next().unwrap();
+        let mut pending = Vec::with_capacity(parts.len());
+        for part in parts {
+            pending.push(std::thread::Builder::new().spawn_scoped(
+                scope,
+                move || -> Result<_> {
+                    let mut data = Vec::with_capacity(payload(part) as usize);
+                    copy_files(part, &mut data)?;
+                    Ok(data)
+                },
+            )?);
+        }
+        copy_files(first, dst)?;
+        for job in pending {
+            let bytes = job
+                .join()
+                .map_err(|_| anyhow::anyhow!("RomFS reader panicked"))??;
+            dst.write_all(&bytes)?;
+        }
+        Ok(())
+    })
+}
+
 fn stage(tree: &Tree, out: &Path) -> Result<NamedTempFile> {
     let data = index(tree)?;
     let mut image = NamedTempFile::new_in(out.parent().unwrap())?;
@@ -111,15 +165,8 @@ fn stage(tree: &Tree, out: &Path) -> Result<NamedTempFile> {
     }
     let image = progress(image, out)?;
     let mut dst = BufWriter::with_capacity(1 << 20, image.as_file());
-    for e in &tree.entries {
-        if let Some(path) = &e.file {
-            let (input, meta) = open(path, false)?;
-            ensure!(
-                meta.len() == e.b && io::copy(&mut input.take(e.b), &mut dst)? == e.b,
-                "RomFS changed while packing {}",
-                path.display()
-            );
-        }
+    for entries in tree.entries.chunks(dump_tree::BATCH) {
+        write_batch(entries, &mut dst)?;
     }
     dst.write_all(&data)?;
     dst.flush()?;
@@ -272,6 +319,34 @@ pub(crate) fn pack(own: &Path, out: &Path, under: Option<&Path>) -> Result<(usiz
 mod tests {
     use super::*;
     use std::{fs::File, os::unix::fs::symlink};
+
+    #[test]
+    fn many_small_files_keep_guest_order_and_reject_changed_payloads() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let own = tmp.path().join("own");
+        let under = tmp.path().join("under");
+        fs::create_dir(&own)?;
+        fs::create_dir(&under)?;
+        let mut expected = Vec::new();
+        for i in 0..1500_u16 {
+            let name = format!("item{i:04}");
+            let data = i.to_le_bytes();
+            let src = if i % 2 == 0 { &own } else { &under };
+            fs::write(src.join(name), data)?;
+            expected.extend(data);
+        }
+        let out = tmp.path().join("RomFS.img");
+        assert_eq!(pack(&own, &out, Some(&under))?, (1501, false));
+        let raw = fs::read(&out)?;
+        assert_eq!(&raw[32..32 + expected.len()], expected.as_slice());
+        assert_eq!(pack(&own, &out, Some(&under))?, (1501, true));
+        let tree = dump_tree::scan(&own, Some(&under))?;
+        fs::write(under.join("item1499"), b"unexpected change")?;
+        assert!(stage(&tree, &out).is_err());
+        assert_eq!(fs::read(&out)?, raw);
+        assert!(!out.with_extension("img.part").exists());
+        Ok(())
+    }
 
     #[test]
     fn reject_changed_payload_and_invalid_index() -> Result<()> {

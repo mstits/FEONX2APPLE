@@ -14,9 +14,12 @@ mod dump_tree;
 mod extraction;
 mod files;
 mod host;
+mod languages;
 mod metadata;
 mod plan;
 mod prewarm;
+mod profile_guess;
+mod profile_writer;
 mod settings;
 mod shader_keys;
 mod shaders;
@@ -386,6 +389,9 @@ fn main() -> Result<()> {
         ) => extraction::run(env::args_os().skip(1).collect()),
         Some("shader-key") => shader_keys::run(&paths()),
         Some("check-formats") => check_formats::run(&paths()),
+        Some("languages") => languages::run(&paths()),
+        Some("profile-guess") => profile_guess::run(&paths()),
+        Some("write-profile") => profile_writer::run(&paths()),
         Some("versions") => versions::run(&paths()),
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),

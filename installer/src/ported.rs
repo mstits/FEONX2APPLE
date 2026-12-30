@@ -1,6 +1,7 @@
 // Omitted from the Mac build. Also checked against the final linker map.
 const EXCLUDED: &[&str] = &[
     "gfx/hle_nv.c",
+    "gfx/hle_vi.c",
     "gfx/nvn/dmsh_chain.c",
     "gfx/nvn/host_msl.m",
     "gfx/nvn/msl_mount.c",
@@ -17,6 +18,7 @@ const EXCLUDED: &[&str] = &[
     "host/audio_input_mac.m",
     "host/dualsense_mic_mac.c",
     "host/game_profile.c",
+    "host/hle.c",
     "host/hle_account.c",
     "host/hle_account_users.c",
     "host/hle_album.c",
@@ -30,11 +32,14 @@ const EXCLUDED: &[&str] = &[
     "host/hle_haptics.c",
     "host/hle_hid_sv.c",
     "host/hle_irs.c",
+    "host/hle_lifecycle.c",
     "host/hle_mii.c",
     "host/hle_mods.c",
     "host/hle_nvdrv.c",
     "host/hle_offline.c",
+    "host/hle_os.c",
     "host/hle_sdkinit.c",
+    "host/hle_sf.c",
     "host/hle_stack_alloc.c",
     "host/hle_swkbd.c",
     "host/hle_table.c",
@@ -51,6 +56,10 @@ const EXCLUDED: &[&str] = &[
 
 // Static tables in the section consumed by the guest service resolver.
 const REGISTRATIONS: &[&str] = &[
+    "feo_os_services",
+    "feo_entropy_services",
+    "feo_sf_services",
+    "feo_vi_services",
     "feo_time_services",
     "feo_album_services",
     "feo_keyboard_services",
@@ -67,15 +76,102 @@ const REGISTRATIONS: &[&str] = &[
     "feo_init_services",
 ];
 
-fn registration_section(symbol: &str) -> &'static str {
-    match symbol {
-        "feo_libc_services" => " (__DATA,swhle)",
-        _ => " (__DATA,swforce)",
+// Strong external symbols must have the right Mach-O section. Clock TLS
+// descriptors aren't function entry points and shouldn't inflate that count.
+const CLOCK_TLS: &[&str] = &["dm_clock_reads", "dm_clock_ticks"];
+
+fn required_symbols() -> impl Iterator<Item = (&'static str, &'static str)> {
+    KERNELS
+        .iter()
+        .map(|&s| (s, "(__TEXT,__text)"))
+        .chain(CLOCK_TLS.iter().map(|&s| (s, "(__DATA,__thread_vars)")))
+        .chain(REGISTRATIONS.iter().map(|&s| {
+            let section = match s {
+                "feo_libc_services" | "feo_entropy_services" => "(__DATA,swhle)",
+                _ => "(__DATA,swforce)",
+            };
+            (s, section)
+        }))
+        .chain(
+            services::REGISTRATIONS
+                .iter()
+                .map(|&s| (s, "(__DATA,swsf)")),
+        )
+}
+
+// Parse nm -gmU only once per binary. Require a strong definition both in
+// our own archive members and after linking against the host's weak defaults.
+fn check_symbols(nm: &str) -> Result<()> {
+    let mut missing: std::collections::HashSet<_> = required_symbols().collect();
+    for line in nm.lines() {
+        let Some((head, tail)) = line.split_once(" external ") else {
+            continue;
+        };
+        let Some((_, section)) = head.split_once(' ') else {
+            continue;
+        };
+        // nm can annotate cold functions in the archive but not the executable.
+        let Some(name) = tail
+            .strip_prefix("[cold func] ")
+            .unwrap_or(tail)
+            .strip_prefix('_')
+        else {
+            continue;
+        };
+        missing.remove(&(name, section.trim_start()));
     }
+    if !missing.is_empty() {
+        let mut missing: Vec<_> = missing.into_iter().collect();
+        missing.sort_unstable();
+        anyhow::bail!("Missing strong Rust definitions: {missing:?}");
+    }
+    Ok(())
 }
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "unimpl_c",
+    "resolve_import",
+    "hle_implements",
+    "stubs_report",
+    "gate_obs_set",
+    "gate_obs_present",
+    "gate_register",
+    "dm_gates_teardown",
+    "gate_dispatch",
+    "dm_host_shutdown",
+    "dm_host_shutdown_then",
+    "dm_term_install",
+    "dm_host_has_shell_quit",
+    "objmap_get",
+    "objmap_put",
+    "objmap_del",
+    "now_ns",
+    "dm_guest_frame",
+    "guest_ns",
+    "guest_clock_pinned",
+    "guest_clock_frozen",
+    "guest_ns_at_host_time",
+    "guest_ticks",
+    "dm_detclock_enabled",
+    "dm_guest_frame_tick",
+    "guest_clock_wait",
+    "guest_clock_read_wait",
+    "guest_applet_wait",
+    "guest_clock_freeze_for",
+    "dm_guest_clock_wake_teardown",
+    "guest_clock_freeze",
+    "dm_entropy64",
+    "sf_session",
+    "sf_session_lifecycle",
+    "sf_send_sync_request",
+    "dm_sf_stop_all",
+    "dm_sf_teardown",
+    "dm_vi_layer_size",
+    "dm_vi_layer_crop",
+    "dm_vi_frame_queued",
+    "dm_vi_frame_ticket",
+    "dm_vi_docked_res",
     "dm_bigstack_top",
     "dm_bigstack_caller",
     "dm_bigstack_teardown",

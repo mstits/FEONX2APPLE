@@ -23,7 +23,25 @@ One M4 Max run gave the following medians on synthetic data. Each row compares t
 
 Audio, video and texture timing tests use 200 paired samples. Index expansion uses seven pairs of 200 draws. NV12 was effectively even in this run. Correctness checks cover edge dimensions, pitch and padding, malformed data and state history. Additional tests exercise 200 controller sequences, 200 frame-pacing sequences, 200 real Metal round trips, 200 synthetic runner launches and 200 signed bundle mutation and restoration cycles. The tests use no commercial game content.
 
+## Building folder images
+
+The packer scans metadata in batches of up to 1,024 entries. At 384 entries it can use up to eight readers. It writes batches larger than 16 MiB directly from the inputs. Smaller batches can overlap reads while preserving guest order. It checks file identity again before publication.
+
+On one M4 Max, the [previous Mac packer](https://github.com/mstits/FEONX2APPLE/commit/a7ee825bbe033503a3e41b4deb45c8f7c6718d25) and the new one took 7.95 s and 6.31 s respectively across 200 uncached image builds. Median elapsed time fell 14.8% across the pairs. Folders with hundreds of small files benefited most. Smaller folders showed mixed results. For example, the two-file workload took 300 ms before and 325 ms after across 20 trials. These are filesystem timings for synthetic data. They do not measure frame rate.
+
+To repeat the comparison, set `FEO_REFERENCE_PACKER` to the path of a trusted earlier release of `feo-pack`. Set `FEO_CANDIDATE_PACKER` to compare an installed binary or leave it unset to use Cargo's release build. Build both with the same CPU target and run the benchmark on an otherwise idle Mac.
+
+```sh
+cargo test --locked --release -p feo-pack --test folder_benchmark -- --ignored --nocapture
+```
+
+The test alternates which packer goes first across ten workloads, with 100 flat and 100 layered image pairs. It compares the output bytes, input digest and report. Timings include process startup and publication. The test does not require a speedup to pass.
+
 ## Host and Metal comparisons
+
+The dispatcher tests compare 200 batches of guest calls and 200 import sets. Counter reads into x29 or x30 must update the saved guest pair on the guest stack. Writing the host frame's x30 slot would replace the gate return address. The assembly fixture tests that intentional difference from the previous host along with x18 and the zero register. Four clock timebases each receive 256 trials.
+
+The service dispatcher tests exercise all 13 registered handlers, concurrent closes and truncated messages. The display checks cover 36 registrations, 3,200 presentations and 9,600 history reads. Shutdown tests cover 200 synthetic sequences plus a delayed archive write.
 
 The service checks cover all 41 account handlers, 51 friends handlers, 98 offline handlers and 63 libc entries. The friends checks include 400 contention trials that require wait and resume notifications around contested SDK event creation. Other fixtures exercise the Mach-O dispatcher, offline Bluetooth, HID and infrared requests, SDK worker lifetimes, error dialogs, stack guards, touch and gesture histories. Synthetic callbacks cover these paths without pairing a device or launching a game.
 

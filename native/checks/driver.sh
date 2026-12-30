@@ -17,11 +17,22 @@ python="$base/python/bin/python3"
 "$python" -B -I dm/tools/tests/test_nsp_incremental.py \
     ProvisionalVersionSelection ProvisionalModules SplitShaders ShaderToolFiles \
     ShaderProfileKey StreamedFingerprints ExtractAocCleanup
+"$python" -B -I dm/tools/tests/test_languages.py
+"$python" -B -I dm/tools/tests/test_profile_guess.py
 "$python" -B -I dm/tools/tests/test_nsp_alias.py
 "$python" -B -I dm/tools/tests/test_nsp_dump.py
 # The Rust packer owns the image cache and decoder. Their tests live in
 # packer/tests/ and installer/tests/selection.rs, including Python without zstd.
-"$python" -B -I dm/tools/tests/test_nsp_nup.py \
+# Run all six update label cases on mac-app. With no version in an
+# update's control file or profile, Mac uses the update label, even if
+# the base has a different version (upstream #953). Only the phone
+# shell packaging test requires a script absent from the Mac export.
+sed -e 's/^REPO = Path(__file__).*/REPO = Path.cwd()/' \
+    -e "s/'--platform', 'ios'/'--platform', 'mac-app'/" \
+    -e "s/('1.2.3', '?', META, label)/('1.1.1', '?', META, label)/" \
+    -e 's/^    def test_ipa_settings_read_/    def phone_only_settings_read_/' \
+    dm/tools/tests/test_nsp_nup.py >"$work/nup_mac.py"
+"$python" -B -I "$work/nup_mac.py" \
     Programs StandaloneCLI Main ExternalDlc Read Head ChildNames \
     TrailingToc Lz4b Survey SplitContainers ShiftedMeta Pack \
     ImageReuse.test_ctime_only_change_reuses_after_payload_verification \

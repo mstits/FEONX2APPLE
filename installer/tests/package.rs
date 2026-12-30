@@ -98,55 +98,26 @@ impl Fixture<'_> {
         Ok(uuid.to_owned())
     }
 
-    fn symbols(&self, path: &Path) -> Result<HashSet<String>> {
-        let output = self.run(Command::new("/usr/bin/nm").arg("-gmU").arg(path))?;
-        Ok(output
-            .lines()
-            .filter_map(|l| {
-                let (section, tail) = l.split_once(" external ")?;
-                // nm flags cold paths in archive members. The final link
-                // can discard the annotation without changing the symbol.
-                let symbol = tail
-                    .strip_prefix("[cold func] ")
-                    .unwrap_or(tail)
-                    .strip_prefix('_')?;
-                let expected = if services::REGISTRATIONS.contains(&symbol) {
-                    " (__DATA,swsf)"
-                } else if REGISTRATIONS.contains(&symbol) {
-                    registration_section(symbol)
-                } else {
-                    " (__TEXT,__text)"
-                };
-                section.ends_with(expected).then(|| symbol.to_owned())
-            })
-            .collect())
-    }
-
     fn kernels(&self, lib: &Path, packed: &Path) -> Result<()> {
         // Apple's nm cannot necessarily decode LLVM bitcode from the Rust standard
         // library. Inspect only the object members of the feo crate.
         let members = self.run(Command::new("/usr/bin/ar").arg("t").arg(lib))?;
         let own = Regex::new(r"^libfeo[.a-zA-Z0-9_-]*\.rcgu\.o$")?;
-        let mut exports = HashSet::new();
+        let mut exports = String::new();
         for member in members.lines().filter(|m| own.is_match(m)) {
             self.run(Command::new("/usr/bin/ar").arg("x").arg(lib).arg(member))?;
-            exports.extend(self.symbols(&self.0.join(member))?);
-        }
-        let linked = self.symbols(packed)?;
-        for &kernel in KERNELS
-            .iter()
-            .chain(REGISTRATIONS)
-            .chain(services::REGISTRATIONS)
-        {
-            ensure!(
-                exports.contains(kernel),
-                "Missing from Rust archive: {kernel}"
+            exports.push_str(
+                &self.run(
+                    Command::new("/usr/bin/nm")
+                        .arg("-gmU")
+                        .arg(self.0.join(member)),
+                )?,
             );
-            ensure!(
-                linked.contains(kernel),
-                "Missing from packaged host: {kernel}"
-            );
+            exports.push('\n');
         }
+        check_symbols(&exports).context("Invalid Rust host archive")?;
+        check_symbols(&self.run(Command::new("/usr/bin/nm").arg("-gmU").arg(packed))?)
+            .context("Invalid packaged host")?;
         Ok(())
     }
 }
@@ -184,6 +155,11 @@ fn package() -> Result<()> {
         "dm/ios/Sources/Launcher.swift",
         "dm/mac/pack_app.py",
         "dm/mac/launcher.c",
+        "dm/host/gen/obj",
+        "dm/host/gen/dav1d",
+        "dm/host/gen/vpx",
+        "dm/host/gen/opus",
+        "dm/host/gen/spirv_cross",
     ] {
         ensure!(
             !runtime.join(obsolete).try_exists()?,
