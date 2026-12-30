@@ -37,8 +37,11 @@ sys.path.insert(0, str(runtime / 'dm/gfx/tools'))
 import pso_offline as p
 computes, omitted = p.plan_compute(root, 'abcdef123456', ['compute_b'])
 assert computes == [('compute_b', 'feo_add')] and not any(omitted.values()), (computes, omitted)
-plan = p.script(root, [], computes, p.host_constants('macos', '26.6'))
-p.write_script(root / 'plan.mtl4-json', plan)
+values = p.host_constants('macos', '26.6')
+plan = p.script(root, [], computes, values)
+p.write_script(root / 'reference.mtl4-json', plan)
+p._feo_write_script(root / 'plan.mtl4-json', root, [], computes, values)
+assert Path('plan.mtl4-json').read_bytes() == Path('reference.mtl4-json').read_bytes()
 PY
 xcrun -sdk macosx metal-tt -arch "$arch" -macos-version-min 26.6 plan.mtl4-json -o result.mtl4a
 DM_PSO_ARCH_TRIM=1 "$base/python/bin/python3" -I -B - "$runtime" <<'PY'

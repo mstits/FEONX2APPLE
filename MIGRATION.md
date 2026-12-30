@@ -53,7 +53,9 @@ Rust compares generated shader tables, detects optional and compute changes, sel
 
 The packer reads pipeline lists, compute maps and prewarm records together. The host stamp still covers the concatenated bytes of the pair lists. The private reuse key also records the length of each file because a cover section ends at the file boundary. The launcher and installer verify the installed pipeline driver against `.feo-pso`. Changes to the Rust planner, index or archive code invalidate the driver's reuse key.
 
-Rust reads Metal library declarations, selects render and compute functions, writes compiler configurations, emits lookup indexes and groups and trims archives. The Mac GPU query uses `MTLDevice.architecture` directly. Python still expands attachment templates, schedules compiler batches, handles retries and calls Apple's compiler and linker. Use `native/checks/pso.sh` for the simulated compiler cases and `native/checks/metal_archive.sh` for a real synthetic compute library on the local GPU architecture.
+Rust reads Metal library declarations, selects render and compute functions, writes compiler configurations, computes archive keys, emits lookup indexes and groups and trims archives. The Mac GPU query uses `MTLDevice.architecture` directly. Use `native/checks/pso.sh` for the simulated compiler cases and `native/checks/metal_archive.sh` for a real synthetic compute library on the local GPU architecture.
+
+Compiler batches, sparse retries and script-only runs publish the plan in one Rust call. The main build still requests a Python mapping when it needs the descriptors for cache decisions. Rust normalizes library paths and computes keys for all requested architectures together. A library move can reuse an archive. A changed function, descriptor, attachment or toolchain must invalidate it. Keep Python's field order and escapes for compiler files and its sorted keys for archive identity. Python still schedules compiler batches, handles retries and calls Apple's compiler and linker.
 
 Run these checks after setup.
 
@@ -64,7 +66,7 @@ cargo test --locked --release -p feo-install --test mac_export --test mac_driver
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
-cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_keys --test pso_archive -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_identity --test pso_keys --test pso_archive -- --ignored --nocapture
 native/checks/pso.sh
 native/checks/metal_archive.sh
 ```

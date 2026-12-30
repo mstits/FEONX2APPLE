@@ -55,7 +55,20 @@ The small inputs show why the driver batches file lists, metadata and table comp
 
 The index run used precomputed library tags and declarations and compared the published bytes in 200 pairs. The combined times were 10.04 seconds in Python and 3.00 seconds through the isolated Rust adapter. With the installed release on a busy M4 Max, the same comparison took 14.55 seconds and 7.30 seconds. At 32,768 render bases the installed median was 106.16 ms against 266.30 ms in Python.
 
-A separate 200-pair run generated and wrote Metal compiler plans for 256 to 1,024 descriptors. The isolated comparison took 8.94 seconds in Python and 7.80 seconds through the Rust adapter. Under load the installed two-step adapter took 13.00 seconds against 7.72 seconds in Python. That path sends each configuration back to Python before passing it to Rust again for publication. Neither measurement includes the Metal compiler itself.
+### Metal compiler plans and archive reuse
+
+The first installed planner returned each configuration to Python, which sent it back to Rust to write the file. Under load, 200 pairs took 13.00 seconds through those two calls against 7.72 seconds in Python. Batch compilation now writes each plan in one Rust call. The updated measurements below used the installed M4 Max release under load. Each operation ran 200 alternating pairs with matching output. The tests exclude the Metal compiler itself.
+
+| Operation | Pinned Python | Installed Rust |
+| --- | ---: | ---: |
+| Generate and write 200 plans with 256–1,024 descriptors, total | 7.72 s | 4.23 s |
+| Write a plan with 256 descriptors, median | 17.10 ms | 17.31 ms |
+| Write a plan with 1,024 descriptors, median | 56.44 ms | 23.42 ms |
+| Compute 200 archive keys with 16–1,024 descriptors, total | 5.30 s | 2.84 s |
+| Compute a key for 16 descriptors, median | 2.11 ms | 10.41 ms |
+| Compute a key for 1,024 descriptors, median | 59.96 ms | 18.32 ms |
+
+The small inputs still pay process startup costs. The main build keeps the two-step API where it needs to inspect a configuration. Direct writes cover compiler batches, sparse retries and script-only runs.
 
 ## Host and Metal comparisons
 

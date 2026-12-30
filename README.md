@@ -16,7 +16,7 @@ The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projec
 
 The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 285 Python source files. The Python environment, engine checkout and game data live separately.
 
-On the same Mac, [writing a pipeline lookup index](native/README.md#mac-build-operations) for 32,768 render bases fell from 183 ms to 45 ms in synthetic tests. Small indexes took longer because of process startup. These measurements cover one build step. We haven't measured a complete game build.
+On the same Mac, [writing a pipeline lookup index](native/README.md#mac-build-operations) for 32,768 render bases fell from 183 ms to 45 ms in isolated synthetic tests. In the installed release, [writing 200 Metal compiler plans](native/README.md#metal-compiler-plans-and-archive-reuse) took 4.23 seconds against 7.72 seconds in Python. Small jobs can take longer because of process startup. We haven't measured a complete game build.
 
 In [200 paired folder builds](native/README.md#building-folder-images) on M4 Max, the new packer cut median image preparation time by 14.8%. Large directories of small files benefited most. The benchmark checks every output byte against the previous build.
 
@@ -26,7 +26,7 @@ We compare Rust replacements with the pinned implementation using synthetic inpu
 
 1. The Rust launcher checks the input and starts a separate build process.
 2. The Python driver coordinates the remaining upstream tools. The Rust packer discovers inputs, selects a version and language, plans modules, writes or derives profiles and streams the game's filesystem into an image. It also compares shader tables and manages the Mac shader cache. Rust checks compressed texture headers and calculates build fingerprints.
-3. Upstream tools rewrite guest modules and translate shaders. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans and builds lookup indexes. Python still coordinates Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
+3. Upstream tools rewrite guest modules and translate shaders. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans, calculates archive cache keys and builds lookup indexes. Python still coordinates Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
 4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
 ## Build on a Mac
@@ -111,7 +111,7 @@ cargo test --locked --release -p feo-install --test mac_export --test mac_driver
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/host.sh
 native/checks/driver.sh
-cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_keys --test pso_archive -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_identity --test pso_keys --test pso_archive -- --ignored --nocapture
 native/checks/pso.sh
 native/checks/metal_archive.sh
 native/checks/suite.sh

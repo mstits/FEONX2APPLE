@@ -43,12 +43,22 @@ const SCRIPT: &str = r#"def cut_entries(lib_dir, bases, computes=()):
     return set(map(tuple, _feo_plan('cuts', lib_dir, bases=list(bases), computes=list(computes))))
 
 
-def script(lib_dir, bases, computes=(), constants_map=None, sparse_off_false=None):
+def _feo_script_fields(bases, computes, constants_map, sparse_off_false):
     sparse = sparse_off_false or ()
-    cfg = _feo_plan('script', lib_dir, bases=list(bases), computes=list(computes),
-                    values=HOST_CONSTANTS if constants_map is None else constants_map,
-                    sparse_bases=[b for k, b in sparse if k == 'b'], sparse_computes=[c for k, c in sparse if k == 'c'],
-                    sparse_id=abi.SPARSE_OFF_FC, pool_id=abi.POOL_MARK_FC)
+    return dict(bases=list(bases), computes=list(computes),
+                values=HOST_CONSTANTS if constants_map is None else constants_map,
+                sparse_bases=[b for k, b in sparse if k == 'b'], sparse_computes=[c for k, c in sparse if k == 'c'],
+                sparse_id=abi.SPARSE_OFF_FC, pool_id=abi.POOL_MARK_FC)
+
+
+def _feo_write_script(path, lib_dir, bases, computes=(), constants_map=None, sparse_off_false=None):
+    # Compiler jobs only need the file. Keep the expanded descriptors in Rust.
+    return _feo_plan('write_script', lib_dir, path=str(path),
+                     **_feo_script_fields(bases, computes, constants_map, sparse_off_false))
+
+
+def script(lib_dir, bases, computes=(), constants_map=None, sparse_off_false=None):
+    cfg = _feo_plan('script', lib_dir, **_feo_script_fields(bases, computes, constants_map, sparse_off_false))
     # Expand the identical attachment template here, keeping the subprocess
     # transfer proportional to the number and size of function labels.
     template = dict.fromkeys(COLOUR, 'Unspecialized')
@@ -81,9 +91,20 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
     );
     for (start, end, body) in [
         (
-            "        write_script(js, cfg)\n",
+            "        cfg = script(real_dir, sb, sc, cmap,",
             "        try: compile_archive(js, part,",
-            "        write_script(js, cfg)\n        del cfg\n",
+            "        _feo_write_script(js, real_dir, sb, sc, cmap, sparse_off_false=sp)\n",
+        ),
+        (
+            "    configuration = script(lib_dir, bases, computes, cmap)\n",
+            "    st = stamp(chain, zero, text)",
+            r#"    if a.script_only:
+        _feo_write_script(js, lib_dir, bases, computes, cmap)
+    else:
+        # Archive keys below still consume the in-memory configuration.
+        configuration = script(lib_dir, bases, computes, cmap)
+        write_script(js, configuration)
+"#,
         ),
         ("def functions(path):", "def needs_cut(", PLANNER),
         ("def cut_entries(", "def write_script(", SCRIPT),

@@ -28,6 +28,7 @@ mod prewarm;
 mod profile_guess;
 mod profile_writer;
 mod pso_archive;
+mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
 mod pso_planner;
@@ -418,6 +419,7 @@ fn main() -> Result<()> {
         Some("pso-planner") => pso_planner::run(&paths()),
         Some("pso-keys") => pso_keys::run(&paths()),
         Some("pso-archive") => pso_archive::run(&paths()),
+        Some("pso-identity") => pso_identity::run(&paths()),
         Some("languages") => languages::run(&paths()),
         Some("profile-guess") => profile_guess::run(&paths()),
         Some("write-profile") => profile_writer::run(&paths()),
