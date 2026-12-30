@@ -18,7 +18,7 @@ The report lists first-party C, Objective-C, C++ and assembly objects by path. I
 
 Verify the complete pinned Git listing and blob stream before accepting an export. The installer omits mobile sources, packaging tools, obsolete launchers and upstream test fixtures outside the Mac suites. The shared shader helper under `dm/ios/tools` must still produce the chain ID in `dm/gfx/nvn/dmsh_chain.h`. The driver defaults to `mac-app` and supports `mac` for a host run command. Neither target needs the iPhone SDK.
 
-The installer compares the arm64 UUIDs of the host and its dSYM before discarding intermediate objects and libraries in the fresh staging directory. Keep the Rust archive, generated headers, Metal table and dSYM for packaging and verification. Run the full upstream developer suites from the pinned checkout. Recreating the dSYM from object files requires a rebuild.
+The installer compares the arm64 UUIDs of the host and its dSYM before discarding intermediate objects and libraries in the fresh staging directory. Keep the Rust archive, generated headers, Metal table and dSYM for packaging and verification. The Mac test scripts read the selected Python fixtures from the pinned Git tree. No files under `dm/tools/tests` are installed. Recreating the dSYM from object files requires a rebuild.
 
 ## Replace a unit
 
@@ -51,6 +51,10 @@ The Mac driver now batches file fingerprints, existing-build discovery, derived 
 
 Rust compares generated shader tables, detects optional and compute changes, selects previously seen shaders, checks reports and prunes the active Mac cache using the system SQLite library. A busy cache, malformed usage list or damaged image defers cleanup. Only dated build and pipeline generations older than the current build are candidates for removal from `obsolete/`. Unknown entries stay in place. Redirected cleanup directories are refused.
 
+The packer reads pipeline lists, compute maps and prewarm records together. The host stamp still covers the concatenated bytes of the pair lists. The private reuse key also records the length of each file because a cover section ends at the file boundary. The launcher and installer verify the installed pipeline driver against `.feo-pso`. Changes to the Rust planner, index or archive code invalidate the driver's reuse key.
+
+Rust reads Metal library declarations, selects render and compute functions, writes compiler configurations, emits lookup indexes and groups and trims archives. The Mac GPU query uses `MTLDevice.architecture` directly. Python still expands attachment templates, schedules compiler batches, handles retries and calls Apple's compiler and linker. Use `native/checks/pso.sh` for the simulated compiler cases and `native/checks/metal_archive.sh` for a real synthetic compute library on the local GPU architecture.
+
 Run these checks after setup.
 
 ```sh
@@ -60,6 +64,9 @@ cargo test --locked --release -p feo-install --test mac_export --test mac_driver
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
+cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_keys --test pso_archive -- --ignored --nocapture
+native/checks/pso.sh
+native/checks/metal_archive.sh
 ```
 
 The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The Mac checks cover 268 profile surveys, 200 provisional writes and retries, 252 control selections, 81 language spellings and 200 build target and shader cache rounds.

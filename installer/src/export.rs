@@ -127,23 +127,9 @@ fn mac_input(name: &str) -> bool {
     // The Mac checks run against the installed adapters and the linked
     // archive. Leave the upstream-only test suites and developer utilities
     // in the pinned checkout, where their build inputs are available.
-    if let Some(fixture) = name.strip_prefix("dm/tools/tests/") {
-        return matches!(
-            fixture,
-            "test_nsp_alias.py"
-                | "test_nsp_dump.py"
-                | "test_nsp_existing_build.py"
-                | "test_nsp_scan.py"
-                | "test_nsp_incremental.py"
-                | "test_nsp_nup.py"
-                | "test_nsp_registered_update.py"
-                | "test_languages.py"
-                | "test_profile_guess.py"
-                | "test_uepak_iostore.py"
-                | "test_uepak_key.py"
-                | "test_uepak_v8.py"
-                | "test_uepak_v9.py"
-        );
+    // The comparison harnesses read Python fixtures directly from the pin.
+    if name.starts_with("dm/tools/tests/") {
+        return false;
     }
     if let Some(fixture) = name.strip_prefix("dm/host/tests/") {
         return matches!(
@@ -346,7 +332,9 @@ mod tests {
             "dm/ios/tools/build_ipa.sh",
             "dm/ios/tools/pack_ipa.py",
             "dm/ios/tools/xcode_projects.py",
+            "dm/tools/tests/test_uepak_iostore.py",
             "dm/tools/tests/test_ipa_tables.py",
+            "dm/tools/tests/test_nsp_nup.py",
             "docs/images/nier-iphone17-pro-max-bunker-gameplay.png",
             "scripts/push_romfs.sh",
         ];
@@ -355,7 +343,6 @@ mod tests {
             "dm/host/audio_input_mac.m",
             "dm/ios/tools/ios_metal.py",
             "dm/mac/min_os.mk",
-            "dm/tools/tests/test_uepak_iostore.py",
             "scripts/build_ipa_from_nsp.py",
         ];
         let entries: Vec<_> = omitted
@@ -378,7 +365,7 @@ mod tests {
             concat!(
                 ".engine-id\n.upstream-date\n.upstream-ref\ndm/fork_patches.txt\n",
                 "dm/host/audio_input_mac.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n",
-                "dm/tools/tests/test_uepak_iostore.py\nscripts/build_ipa_from_nsp.py\n"
+                "scripts/build_ipa_from_nsp.py\n"
             )
         );
         Ok(())

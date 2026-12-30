@@ -3,6 +3,8 @@
 compile_error!("The host compiler targets Apple silicon macOS");
 #[path = "compile/arm32.rs"]
 mod arm32;
+#[path = "compile/gpu.rs"]
+mod gpu;
 #[path = "compile/metal.rs"]
 mod metal;
 #[path = "compile/profile.rs"]
@@ -28,9 +30,10 @@ fn main() -> Result<()> {
             profile::run(mode, name, Path::new(path))
         }
         [mode, path] if mode == "arm32" => arm32::generate(Path::new(path)),
+        [mode] if mode == "gpu-architecture" => gpu::run(),
         [mode, rest @ ..] if mode == "metal" => metal::generate(rest),
         _ => bail!(
-            "Expected link/profile GAME OUTPUT, arm32 HEADER or metal --sdk macosx [--min VERSION] HEADER SOURCES..."
+            "Expected link/profile GAME OUTPUT, arm32 HEADER, gpu-architecture or metal --sdk macosx [--min VERSION] HEADER SOURCES..."
         ),
     }
 }

@@ -146,6 +146,7 @@ pub fn runtime_label() -> &'static str {
 // Check these in the build worker. The UI only reads small version markers.
 const COMPONENTS: &[(&str, &str)] = &[
     (".feo-script", "scripts/build_ipa_from_nsp.py"),
+    (".feo-pso", "dm/gfx/tools/pso_offline.py"),
     (".feo-nup", "scripts/pack_nup.py"),
     (".feo-dump", "scripts/pack_dump.py"),
     (".feo-pack", "dm/mac/feo-pack"),

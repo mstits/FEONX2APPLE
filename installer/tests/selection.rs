@@ -1,14 +1,9 @@
 //! Exercise the installed NUP adapter and the pinned reference in separate
 //! interpreters, so neither can import the other's copy of the build tools.
+mod support;
 use anyhow::{Context, Result, ensure};
-use sha2::{Digest, Sha256};
-use std::{
-    env,
-    fmt::Write,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{fs, path::Path, process::Command};
+use support::Harness;
 
 // Use the engine's synthetic writer so both paths open actual NUPs, including
 // compressed NPDMs. Compare references to the original Package objects, not
@@ -18,8 +13,10 @@ import itertools, json, sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-sys.path.insert(0, str(root / 'dm/tools/tests'))
+sys.path.insert(0, str(Path.cwd()))
 import test_nsp_nup as f
+assert Path(f.__file__) == Path.cwd() / 'test_nsp_nup.py'
+assert Path(f.nsp.__file__) == root / 'scripts/build_ipa_from_nsp.py'
 p = f.pack_nup
 assert Path(p.__file__) == root / 'scripts/pack_nup.py'
 
@@ -147,18 +144,40 @@ if sys.argv[2] == 'installed':
     assert commands == {'nup-scan', 'nup-control', 'nup-verify'}, commands
 "#;
 
-fn trials(python: &Path, tree: &Path, mode: &str) -> Result<String> {
-    let work = tempfile::tempdir()?;
-    let out = Command::new(python)
-        .current_dir(work.path())
+// Read the writer from the verified Git tree, independent of either
+// runtime's installed file list and of edits to the engine worktree.
+fn fixture() -> Result<String> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let export = fs::read_to_string(manifest.join("src/export.rs"))?;
+    let tree = export
+        .lines()
+        .find_map(|s| s.strip_prefix("const TREE: &str = \"")?.strip_suffix("\";"))
+        .context("Missing engine tree pin")?;
+    ensure!(
+        tree.len() == 40 && tree.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Invalid engine tree pin"
+    );
+    let blob = Command::new("/usr/bin/git")
+        .current_dir(manifest.join("../engine"))
         .env_clear()
-        .env("HOME", work.path())
-        .env("TMPDIR", work.path())
         .env("PATH", "/usr/bin:/bin")
-        .args(["-I", "-B", "-c", TRIALS])
-        .arg(tree)
-        .arg(mode)
+        .args(["--no-replace-objects", "cat-file", "blob"])
+        .arg(format!("{tree}:dm/tools/tests/test_nsp_nup.py"))
         .output()?;
+    ensure!(blob.status.success(), "Cannot read pinned NUP fixture");
+    let writer = String::from_utf8(blob.stdout)?;
+    let anchor = "REPO = Path(__file__).resolve().parents[3]";
+    ensure!(
+        writer.matches(anchor).count() == 1,
+        "Unexpected NUP fixture"
+    );
+    Ok(writer.replace(anchor, "REPO = Path(sys.argv[1])"))
+}
+
+fn trials(harness: &Harness, writer: &str, mode: &str) -> Result<String> {
+    let work = tempfile::tempdir()?;
+    fs::write(work.path().join("test_nsp_nup.py"), writer)?;
+    let out = harness.command(work.path(), TRIALS, mode)?.output()?;
     ensure!(
         out.status.success(),
         "{mode} NUP checks failed: {}",
@@ -170,30 +189,10 @@ fn trials(python: &Path, tree: &Path, mode: &str) -> Result<String> {
 #[test]
 #[ignore = "requires the pinned engine and installed Rust NUP adapter"]
 fn selection() -> Result<()> {
-    let base = PathBuf::from(env::var_os("HOME").context("Missing HOME")?)
-        .join("Library/Application Support/NX2AppleRust");
-    let python = base.join("python/bin/python3");
-    let runtime = base.join("runtime").canonicalize()?;
-    for (marker, name) in [
-        (".feo-nup", "scripts/pack_nup.py"),
-        (".feo-pack", "dm/mac/feo-pack"),
-    ] {
-        let path = runtime.join(name);
-        ensure!(path.symlink_metadata()?.is_file(), "Invalid {name}");
-        let mut hash = String::with_capacity(64);
-        for byte in Sha256::digest(fs::read(path)?) {
-            write!(hash, "{byte:02x}")?;
-        }
-        ensure!(
-            fs::read_to_string(runtime.join(marker))?.trim() == hash,
-            "Changed {name}"
-        );
-    }
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../engine")
-        .canonicalize()?;
-    let expected = trials(&python, &engine, "reference")?;
-    let actual = trials(&python, &runtime, "installed")?;
+    let harness = Harness::load(&[(".feo-nup", "scripts/pack_nup.py")])?;
+    let writer = fixture()?;
+    let expected = trials(&harness, &writer, "reference")?;
+    let actual = trials(&harness, &writer, "installed")?;
     let count = expected.lines().count();
     ensure!(
         count >= 200 && actual.lines().count() == count,

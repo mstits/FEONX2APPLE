@@ -4,32 +4,47 @@ set -eu
 cd "$(dirname "$0")/../.."
 base=${1:-"$HOME/Library/Application Support/NX2AppleRust"}
 base=$(cd "$base" && pwd -P)
-if [ "$(native/id.sh)" != "$(cat "$base/runtime/.feo-revision")" ]; then
+runtime=$(cd "$base/runtime" && pwd -P)
+if [ "$(native/id.sh)" != "$(cat "$runtime/.feo-revision")" ]; then
     echo 'Run ./setup.sh to install the matching driver first.' >&2
     exit 1
 fi
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
 export HOME="$work" CFFIXED_USER_HOME="$work"
-cd "$base/runtime"
+# Read only the selected synthetic fixtures from the same immutable tree
+# that setup verifies. All imports of production tools use the installed Mac
+# runtime. The dump checks import test_nsp_nup from this temporary directory.
+tree=$(sed -n 's/^const TREE: .*= "\([0-9a-f]*\)";$/\1/p' installer/src/export.rs)
+test "${#tree}" = 40
+for name in nsp_registered_update nsp_incremental nsp_scan nsp_existing_build \
+            languages profile_guess nsp_alias nsp_dump nsp_nup; do
+    file="test_$name.py"
+    /usr/bin/git --no-replace-objects -C engine cat-file blob "$tree:dm/tools/tests/$file" >"$work/source"
+    sed -e 's/^REPO = Path(__file__).resolve().parents\[3\]$/REPO = Path.cwd()/' \
+        -e "s|REPO / 'dm/tools/tests'|Path(__file__).resolve().parent|g" \
+        "$work/source" >"$work/$file"
+    grep -q '^REPO = Path.cwd()$' "$work/$file"
+done
+cd "$runtime"
 python="$base/python/bin/python3"
-"$python" -B -I dm/tools/tests/test_nsp_registered_update.py
-"$python" -B -I dm/tools/tests/test_nsp_incremental.py \
+"$python" -B -I "$work/test_nsp_registered_update.py"
+"$python" -B -I "$work/test_nsp_incremental.py" \
     ProvisionalVersionSelection ProvisionalModules SplitShaders ShaderToolFiles \
     ShaderProfileKey StreamedFingerprints ExtractAocCleanup \
     CollectNrosDiscovery DlcOnlyShaders ComputeReaderAdditions
-"$python" -B -I dm/tools/tests/test_nsp_scan.py Scan
-"$python" -B -I dm/tools/tests/test_nsp_existing_build.py \
+"$python" -B -I "$work/test_nsp_scan.py" Scan
+"$python" -B -I "$work/test_nsp_existing_build.py" \
     ExistingBuild.test_detects_and_scans_versions_in_numeric_order \
     ExistingBuild.test_selects_the_requested_version_without_copying_it \
     ExistingBuild.test_rejects_invalid_missing_mixed_or_corrupt_sibling_build_folder \
     ExistingBuild.test_packages_take_precedence_over_extract_folder \
     ExistingBuild.test_refuses_a_different_work_folder_and_accepts_same_work_folder \
     ExistingBuild.test_main_asks_for_no_keys_and_skips_extraction
-"$python" -B -I dm/tools/tests/test_languages.py
-"$python" -B -I dm/tools/tests/test_profile_guess.py
-"$python" -B -I dm/tools/tests/test_nsp_alias.py
-"$python" -B -I dm/tools/tests/test_nsp_dump.py
+"$python" -B -I "$work/test_languages.py"
+"$python" -B -I "$work/test_profile_guess.py"
+"$python" -B -I "$work/test_nsp_alias.py"
+"$python" -B -I "$work/test_nsp_dump.py"
 # The Rust packer owns the image cache and decoder. Their tests live in
 # packer/tests/ and installer/tests/selection.rs, including Python without zstd.
 # Run all six update label cases on mac-app. With no version in an
@@ -38,12 +53,11 @@ python="$base/python/bin/python3"
 # shell packaging test requires a script absent from the Mac export.
 # Give Rust the actual 16 mock ID bytes that the Python test injects
 # into build_id() so both implementations see the same ExeFS metadata.
-sed -e 's/^REPO = Path(__file__).*/REPO = Path.cwd()/' \
-    -e "s/'--platform', 'ios'/'--platform', 'mac-app'/" \
+sed -e "s/'--platform', 'ios'/'--platform', 'mac-app'/" \
     -e "s/('1.2.3', '?', META, label)/('1.1.1', '?', META, label)/" \
     -e "/^    def test_app_version_is_never_the_base_games_for_an_update/,/^    def test_ipa_settings_read_/s/write_bytes(b'main')/write_bytes(bytes(64) + bytes.fromhex('aa' * 16))/" \
     -e 's/^    def test_ipa_settings_read_/    def phone_only_settings_read_/' \
-    dm/tools/tests/test_nsp_nup.py >"$work/nup_mac.py"
+    "$work/test_nsp_nup.py" >"$work/nup_mac.py"
 "$python" -B -I "$work/nup_mac.py" \
     Programs StandaloneCLI Main ExternalDlc Read Head ChildNames \
     TrailingToc Lz4b Survey SplitContainers ShiftedMeta Pack \
