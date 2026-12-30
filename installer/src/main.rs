@@ -8,8 +8,12 @@ mod export;
 mod graphics;
 mod host;
 mod media;
+mod metal_helpers;
 mod mixer;
+mod nup_label;
 mod services;
+mod shader_keys;
+mod versions;
 include!("ported.rs");
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -84,6 +88,7 @@ const PARTS: &[&str] = &[
     "video",
     "renderer",
     "metal_state",
+    "metal_helpers",
     "controls",
 ];
 fn adapt(tree: &Path, unit: &str) -> Result<()> {
@@ -94,6 +99,7 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         }
     }
     match unit {
+        "metal_helpers" => metal_helpers::apply(tree),
         "mixer" => mixer::apply(tree),
         "controls" | "mapping" => controls::apply(tree, unit),
         "audio" | "video" => media::apply(tree, unit),

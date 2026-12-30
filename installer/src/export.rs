@@ -118,9 +118,15 @@ fn create(dest: &Path, data: &[u8], mode: u32) -> Result<()> {
     Ok(())
 }
 
-fn extract(tree: &Path, entries: &[(&str, &str, u32)], mut stream: impl BufRead) -> Result<()> {
+fn extract<'a>(
+    tree: &Path,
+    entries: &[(&'a str, &str, u32)],
+    mut stream: impl BufRead,
+    expected_digest: &str,
+) -> Result<Vec<&'a str>> {
     let mut digest = Sha256::new();
     let mut buf = Vec::new();
+    let mut names = Vec::with_capacity(entries.len());
     for &(name, oid, mode) in entries {
         buf.clear();
         stream.by_ref().take(128).read_until(b'\n', &mut buf)?;
@@ -137,9 +143,15 @@ fn extract(tree: &Path, entries: &[(&str, &str, u32)], mut stream: impl BufRead)
         stream.read_exact(&mut buf)?;
         ensure!(buf[size] == b'\n', "Missing object delimiter");
         digest.update(&buf);
+        // The pinned listing and full blob digest include the iOS UI and
+        // tests. Only skip writing Swift, keeping shared shader build inputs.
+        if name.starts_with("dm/ios/") && name.ends_with(".swift") {
+            continue;
+        }
         let dest = tree.join(name);
         fs::create_dir_all(dest.parent().unwrap())?;
         create(&dest, &buf[..size], mode)?;
+        names.push(name);
     }
     ensure!(
         stream.fill_buf()?.is_empty(),
@@ -150,8 +162,8 @@ fn extract(tree: &Path, entries: &[(&str, &str, u32)], mut stream: impl BufRead)
         use std::fmt::Write;
         write!(hash, "{byte:02x}")?;
     }
-    ensure!(hash == BLOBS, "Unexpected engine object data");
-    Ok(())
+    ensure!(hash == expected_digest, "Unexpected engine object data");
+    Ok(names)
 }
 
 /// The caller owns this empty staging directory and discards it on failure.
@@ -203,11 +215,27 @@ pub fn export(tree: &Path) -> Result<()> {
         .stdin(ids)
         .stdout(Stdio::piped())
         .spawn()?;
-    let result = extract(tree, &entries, BufReader::new(proc.stdout.take().unwrap()));
+    let result = extract(
+        tree,
+        &entries,
+        BufReader::new(proc.stdout.take().unwrap()),
+        BLOBS,
+    );
     let status = proc.wait()?;
-    result?;
+    let names = result?;
     ensure!(status.success(), "git cat-file failed: {status}");
-    let mut names: Vec<_> = entries.iter().map(|e| e.0).collect();
+    write_manifest(tree, pin, names)
+}
+
+fn write_manifest(tree: &Path, pin: &str, mut names: Vec<&str>) -> Result<()> {
+    // host::patch_packer still expects these three inputs to be present
+    // during staging and removes them before the Mac runtime is published.
+    names.retain(|name| {
+        !matches!(
+            *name,
+            "dm/mac/Launcher.swift" | "dm/mac/launcher.c" | "dm/mac/pack_app.py"
+        )
+    });
     ensure!(
         names.contains(&"dm/fork_patches.txt"),
         "Missing fork patch list"
@@ -226,4 +254,57 @@ pub fn export(tree: &Path) -> Result<()> {
         (names.join("\n") + "\n").as_bytes(),
         0o644,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_export_and_manifest_preserve_shader_inputs() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let tree = temp.path();
+        let paths = [
+            "dm/fork_patches.txt",
+            "dm/ios/Sources/Launcher.swift",
+            "dm/ios/Sources/main.m",
+            "dm/ios/tests/duo/Tests/Menu.swift",
+            "dm/ios/tools/ios_metal.py",
+            "dm/mac/Launcher.swift",
+            "dm/mac/launcher.c",
+            "dm/mac/pack_app.py",
+            "dm/mac/min_os.mk",
+        ];
+        let entries = paths.map(|path| (path, "abc", 0o644));
+        let blobs = b"abc blob 1\nx\n".repeat(entries.len());
+        let names = extract(tree, &entries, blobs.as_slice(), &crate::hash(&blobs))?;
+        write_manifest(tree, "test", names)?;
+        for path in paths {
+            let skipped = path.starts_with("dm/ios/") && path.ends_with(".swift");
+            assert_eq!(tree.join(path).is_file(), !skipped, "{path}");
+        }
+        assert_eq!(
+            fs::read_to_string(tree.join(".engine-files"))?,
+            concat!(
+                ".engine-id\n.upstream-date\n.upstream-ref\ndm/fork_patches.txt\n",
+                "dm/ios/Sources/main.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n"
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn omitted_swift_is_still_verified() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let entries = [("dm/ios/Sources/Launcher.swift", "abc", 0o644)];
+        let expected = crate::hash(b"abc blob 1\nx\n");
+        let altered = b"abc blob 1\ny\n";
+        let result = extract(temp.path(), &entries, altered.as_slice(), &expected);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Unexpected engine object data"
+        );
+        assert!(temp.path().read_dir()?.next().is_none());
+        Ok(())
+    }
 }

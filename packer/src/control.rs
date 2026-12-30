@@ -112,6 +112,7 @@ fn grouped(n: usize) -> String {
 struct Metadata<'a> {
     nacp: Option<Vec<u8>>,
     icon: Option<Record<'a>>,
+    display: Option<Record<'a>>,
     localized: Option<Record<'a>>,
     warnings: Vec<String>,
 }
@@ -187,6 +188,7 @@ impl<'a> Metadata<'a> {
         Ok(Self {
             nacp,
             icon: records[3 - shift],
+            display: records[4 - shift],
             localized: records[10 - shift],
             warnings,
         })
@@ -200,13 +202,21 @@ impl<'a> Metadata<'a> {
     }
 }
 
-pub(super) fn nacp(
+pub(super) fn version_data(
     t: &Table<'_>,
     p: &[u8; 64],
     path: &Path,
     index: usize,
-) -> Result<Option<Vec<u8>>> {
-    Ok(Metadata::read(t, p, path, index)?.nacp)
+) -> Result<(Option<Vec<u8>>, Vec<u8>)> {
+    let metadata = Metadata::read(t, p, path, index)?;
+    let mut display = Vec::new();
+    // A display label can have at most 15 bytes plus a leading 'v'.
+    // Do not read an oversized record, even if its prefix looks valid.
+    if let Some(record) = metadata.display.filter(|r| r.len <= 16) {
+        display.resize(record.len, 0);
+        record.read(&mut display)?;
+    }
+    Ok((metadata.nacp, display))
 }
 
 fn publish(out: &Path, nacp: Option<&[u8]>, icon: Option<Record<'_>>) -> Result<()> {

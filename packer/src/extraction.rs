@@ -6,6 +6,8 @@ mod control;
 mod dlc;
 #[path = "../../src/jobs/nup.rs"]
 mod index;
+#[path = "nup_labels.rs"]
+mod nup_labels;
 #[path = "scan.rs"]
 mod scan;
 #[path = "selection.rs"]
@@ -388,7 +390,7 @@ fn exists(path: &Path) -> Result<bool> {
         Err(e) => Err(e.into()),
     }
 }
-fn identity(path: &Path) -> Result<[u64; 4]> {
+pub(crate) fn identity(path: &Path) -> Result<[u64; 4]> {
     let m = path.symlink_metadata()?;
     ensure!(m.is_file(), "Expected a regular cache file");
     Ok([
@@ -495,6 +497,9 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     }
     if mode == "nup-scan" {
         return scan::run(Path::new(dest), layers);
+    }
+    if mode == "nup-label" {
+        return nup_labels::run(Path::new(dest), layers);
     }
     let out = std::env::current_dir()?.join(dest);
     if mode == "nup-control" {

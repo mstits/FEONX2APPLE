@@ -20,6 +20,7 @@ const EXCLUDED: &[&str] = &[
     "host/hle_account.c",
     "host/hle_account_users.c",
     "host/hle_album.c",
+    "host/hle_bigstack.c",
     "host/hle_bt_sv.c",
     "host/hle_err.c",
     "host/hle_fdstat.c",
@@ -37,7 +38,9 @@ const EXCLUDED: &[&str] = &[
     "host/hle_stack_alloc.c",
     "host/hle_swkbd.c",
     "host/hle_table.c",
+    "host/hle_time.c",
     "host/hle_touch.c",
+    "host/hle_uecvar.c",
     "host/hle_web.c",
     "host/memstat.m",
     "host/save_sync_apple.m",
@@ -48,6 +51,7 @@ const EXCLUDED: &[&str] = &[
 
 // Static tables in the section consumed by the guest service resolver.
 const REGISTRATIONS: &[&str] = &[
+    "feo_time_services",
     "feo_album_services",
     "feo_keyboard_services",
     "feo_profile_services",
@@ -72,6 +76,20 @@ fn registration_section(symbol: &str) -> &'static str {
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "dm_bigstack_top",
+    "dm_bigstack_caller",
+    "dm_bigstack_teardown",
+    "dm_log",
+    "dm_ue_cvar",
+    "dm_ue_cvar_tick",
+    "nvn_ft_hash",
+    "nvn_hm_hash",
+    "nvn_hm_init",
+    "nvn_hm_get",
+    "nvn_hm_put",
+    "nvn_hm_grow",
+    "nvn_hm_del",
+    "nvn_hm_clear",
     "dm_mii_default_charinfo",
     "dm_mii_standin",
     "dm_web_message",

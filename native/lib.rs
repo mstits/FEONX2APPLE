@@ -9,6 +9,8 @@ mod account_users;
 mod album;
 mod archive;
 mod audio;
+#[cfg(feo_host_msl)]
+mod bigstack;
 mod border;
 mod bt_service;
 mod capture;
@@ -46,6 +48,7 @@ mod libc_table;
 mod mapping;
 #[cfg(feo_host_msl)]
 mod memstat;
+mod metal_helpers;
 #[cfg(feo_host_msl)]
 mod metal_library;
 #[cfg(feo_host_msl)]
@@ -85,7 +88,11 @@ mod stack_alloc;
 #[cfg(feo_host_msl)]
 mod sysprof;
 mod texture;
+#[cfg(feo_host_msl)]
+mod time_service;
 mod touch;
+#[cfg(feo_host_msl)]
+mod ue_cvar;
 mod video;
 #[cfg(feo_host_msl)]
 mod web_applet;

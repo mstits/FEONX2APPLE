@@ -29,7 +29,9 @@ The service checks cover all 41 account handlers, 51 friends handlers, 98 offlin
 
 The keyboard checks cover 1,024 simulated input scenarios and 8,448 encoding cases. The offline web checks exercise simultaneous starts, session teardown and callback ordering with a simulated viewer. The profile fixtures use temporary databases. Album checks encode synthetic pixel arrays and compare the decoded output across image sizes and orientations. No screen capture, network session or personal file is required.
 
-On M4 Max the Metal comparisons matched 1,042 fragment depths through both clear paths and passed 1,298 pipeline checks across two encoder modes and both compiler paths. The border fixture checks the corrections in a synthetic shader. The memory map test covers 512 randomized inputs plus boundaries. The clock policy test compares 196,608 steps in 256 synthetic histories. These timing inputs do not measure GPU power.
+The guarded stack tests exercise 512 calls across eight workers and check that a thread exiting on its own stack survives concurrent cleanup. The time tests compare 1,536 requests across UTC, New York and a fixed clock. The texture pool tests use 256 synthetic launches with 32 updates each, including a value split across protected pages.
+
+The Metal replay map checks exercise 114,688 paired operations. The texture hash checks compare 2,120 ranges. On M4 Max the Metal comparisons matched 1,042 fragment depths through both clear paths and passed 1,298 pipeline checks across two encoder modes and both compiler paths. The border fixture checks the corrections in a synthetic shader. The memory map test covers 512 randomized inputs plus boundaries. The clock policy test compares 196,608 steps in 256 synthetic histories. These timing inputs do not measure GPU power.
 
 ## Updating the engine
 

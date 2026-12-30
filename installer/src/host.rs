@@ -4,6 +4,14 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/hle_time.c",
+        "e9e04afd7e9c4be7451df037675674aa19ca42b8345c7d373f65d13fbb9eb4b1",
+    ),
+    (
+        "host/hle_uecvar.c",
+        "67e174fff3c0b4da80011290661fad273b30a6cfe83884bfc70b4782c9727ba5",
+    ),
+    (
         "host/hle_album.c",
         "d21329ee7fbdace9c92f472d3e3894d7076de8e8858e757dfe91fea843d8a60c",
     ),
@@ -422,7 +430,7 @@ fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
         raise Error(str(e)) from e
     value = result.stdout.strip()
     if result.returncode: raise Error(result.stderr.strip().removeprefix('Error: ') or f'{mode} failed')
-    if mode in ('nup-scan', 'nup-control'):
+    if mode in ('nup-scan', 'nup-control', 'nup-label'):
         try: return json.loads(value)
         except ValueError as e: raise Error(f'Invalid {mode} result') from e
     if mode in ('nup-size', 'nup-survey') and value.isdecimal(): return int(value)
@@ -507,6 +515,7 @@ def pack(ks, img, say=print, step=lambda s: None):
             .find("    how = pack(own,")
             .context("Missing RomFS publication")?;
     package.replace_range(from..to, "    exefs(k, out / 'ExeFS', expected=app)\n");
+    nup_label::adapt(&mut package)?;
     fs::write(path, package)?;
     let folder = tree.join("dm/mac");
     let entry = tree.join("scripts/build_ipa_from_nsp.py");
@@ -525,8 +534,13 @@ def pack(ks, img, say=print, step=lambda s: None):
         (
             "def survey_dump(",
             "\ndef survey_nup(",
-            r#"def _feo_pack(mode, *args):
-    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, *args]
+            r#"# Resolve the installed Rust executable once. A verifier's source location
+# can change while examining the inputs of a cached shader split.
+_FEO_PACK = Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack'
+
+
+def _feo_pack(mode, *args):
+    cmd = [_FEO_PACK, mode, *args]
     try:
         proc = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
     except OSError as e: raise BuildError(str(e)) from e
@@ -540,6 +554,45 @@ def survey_dump(src, out, under=None, siblings=None):
     count = _feo_pack('dump-survey', *args)
     if not count.isdecimal(): raise BuildError('Invalid dump survey result')
     return int(count)
+
+"#,
+        ),
+        (
+            "def _parse_formats_stamp(",
+            "\ndef scan_dump(",
+            r#"def check_formats(dirs):
+    for version, folder in dirs.items():
+        for img in [folder / 'RomFS.img', *sorted((folder / pack_nup.PROGRAMS).glob('*.img'))]:
+            ver = f'{version} program {img.stem}' if img.parent.name == pack_nup.PROGRAMS else version
+            cmd = [_FEO_PACK, 'check-formats', img, '--progress']
+            started = False
+            try:
+                with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace') as proc:
+                    result, error = None, ''
+                    for line in proc.stdout:
+                        try: row = json.loads(line)
+                        except ValueError:
+                            error = line.strip()
+                            continue
+                        if isinstance(row, list):
+                            if not started:
+                                PROG.add(1); PROG.stage(f'check {ver} files', step='reading file heads', unit='files')
+                                started = True
+                            PROG.set(done=row[0], total=row[1])
+                        else: result = row
+                    if proc.wait(): raise BuildError(error.removeprefix('Error: ') or 'Format scan failed')
+                count, bad = result['count'], result['bad']
+                if started == result['reused']: raise BuildError('Invalid format scan progress')
+            except (BuildError, OSError, KeyError, ValueError, TypeError, IndexError) as e:
+                if started: PROG.end(ok=False)
+                raise BuildError(f'{ver}: {e}') from e
+            if started: PROG.end(f'{count} damaged' if count else 'ok')
+            if not count: continue
+            rows = '\n'.join(f'  {p} ({size:,} bytes, starts {head or "(nothing)"})' for p, size, head in bad)
+            if count > len(bad): rows += f'\n  … {count - len(bad)} more'
+            msg = f'{ver}: {count} file(s) whose bytes do not start as their names promise (a .zs file that is not a zstd stream), so the game files are damaged:\n{rows}'
+            if not ALLOW_DAMAGED: raise BuildError(f'{msg}\nPack again from a good copy of the game (--allow-damaged packs these files as they are)')
+            say(f'[RED] {msg}\npacked as they are (--allow-damaged)')
 
 "#,
         ),
@@ -633,6 +686,23 @@ def build_mac_host(repo, out, env, logs, g):
         "cmd = [py, repo / 'dm/mac/pack_app.py', out,",
         "cmd = [repo / 'dm/mac/feo-pack', out,",
     )?;
+    replace(
+        &mut driver,
+        "nacp.version_data(nup_base.meta().get(pack_nup.T_NACP, b''))",
+        "pack_nup.package_version(nup_base)",
+    )?;
+    replace(
+        &mut driver,
+        "except (BuildError, nso.Error, pack_nup.Error) as e:",
+        "except (BuildError, nso.Error, pack_nup.Error, pack_dump.Error) as e:",
+    )?;
+    replace(
+        &mut driver,
+        "            rmtree(work / stale)",
+        "            if stale == 'aoc' and fam.get('dump'): pack_dump.pack_dlc(app, {}, work / 'aoc')\n            else: rmtree(work / stale)",
+    )?;
+    shader_keys::adapt(&mut driver)?;
+    versions::adapt(&mut driver)?;
     fs::write(entry, driver)?;
     for name in ["feo-runner", "feo-pack"] {
         run(Command::new("cargo")

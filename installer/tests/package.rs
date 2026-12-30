@@ -174,6 +174,22 @@ fn package() -> Result<()> {
         .join("Library/Application Support/NX2AppleRust");
     // Resolve once so an atomic runtime update cannot mix installations.
     let runtime = base.join("runtime").canonicalize()?;
+    let exported = fs::read_to_string(runtime.join(".engine-files"))?;
+    ensure!(
+        !exported.lines().any(|s| s.ends_with(".swift")),
+        "Swift source in Mac runtime manifest"
+    );
+    for obsolete in [
+        "dm/mac/Launcher.swift",
+        "dm/ios/Sources/Launcher.swift",
+        "dm/mac/pack_app.py",
+        "dm/mac/launcher.c",
+    ] {
+        ensure!(
+            !runtime.join(obsolete).try_exists()?,
+            "Retired runtime component {obsolete}"
+        );
+    }
     let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
     let packer = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
     installed(&runtime, ".feo-nup", "scripts/pack_nup.py")?;
