@@ -1,4 +1,4 @@
-name: Mac launcher
+name: FEONX2APPLE for Apple silicon
 on: [push, pull_request]
 permissions:
   contents: read

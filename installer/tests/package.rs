@@ -1,0 +1,346 @@
+//! Package inert, synthetic inputs and verify the installed Rust host and launcher.
+//! Only the runner's non-executing launch-plan check may run from this bundle.
+use anyhow::{Context, Result, bail, ensure};
+use regex::Regex;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    env, fs,
+    io::{Read, Seek},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const VERIFIED: &str = "FEONX2APPLE launch plan verified";
+const KERNELS: &[&str] = &[
+    "feo_audio_fold",
+    "feo_audio_sink",
+    "feo_index",
+    "feo_trailer",
+    "motion_update",
+    "front_mac_pick_screen",
+    "nvn_tex_layout",
+    "nvn_deswizzle",
+    "nvn_fmt_to_mtl",
+    "rb_swap_rows",
+    "rgb3_expand_rows",
+    "rgb3_pack_rows",
+    "arch_trim",
+    "feo_metal_plan",
+    "feo_capture_process",
+    "feo_profile",
+    "key_state_event",
+    "nvn_link_drain_next",
+    "nvn_geo_assemble",
+    "nvn_expand_primitive",
+    "feo_video_rgba",
+    "feo_video_nv12",
+    "feo_touch_apply",
+    "pad_slot_take",
+    "nvn_present_history_put",
+    "feo_rows_plan",
+];
+
+fn digest(path: &Path) -> Result<String> {
+    use std::fmt::Write;
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "Invalid {}",
+        path.display()
+    );
+    let mut hash = String::with_capacity(64);
+    for byte in Sha256::digest(fs::read(path)?) {
+        write!(hash, "{byte:02x}")?;
+    }
+    Ok(hash)
+}
+
+fn installed(runtime: &Path, marker: &str, relative: &str) -> Result<PathBuf> {
+    let path = runtime.join(relative);
+    let expected = fs::read_to_string(runtime.join(marker))
+        .with_context(|| format!("Missing {marker}. Run setup with the Rust game runner first"))?;
+    ensure!(expected.trim() == digest(&path)?, "Changed {relative}");
+    Ok(path)
+}
+
+struct Fixture<'a>(&'a Path);
+
+impl Fixture<'_> {
+    fn run(&self, cmd: &mut Command) -> Result<String> {
+        self.check(cmd, true)
+    }
+
+    fn check(&self, cmd: &mut Command, success: bool) -> Result<String> {
+        // A file avoids pipe backpressure from nm while the parent checks the deadline.
+        let mut log = tempfile::tempfile_in(self.0)?;
+        let mut child = cmd
+            .current_dir(self.0)
+            .env_clear()
+            .env("HOME", self.0.join("home"))
+            .env("CFFIXED_USER_HOME", self.0.join("home"))
+            .env("TMPDIR", self.0.join("tmp"))
+            .env("LANG", "en_US.UTF-8")
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log.try_clone()?)
+            .spawn()
+            .with_context(|| format!("Running {cmd:?}"))?;
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait()?;
+                bail!("Timed out running {cmd:?}");
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        log.rewind()?;
+        let mut bytes = Vec::new();
+        log.read_to_end(&mut bytes)?;
+        ensure!(
+            status.code().is_some() && status.success() == success,
+            "{cmd:?} returned {status}: {}",
+            String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(2000)..])
+        );
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn uuid(&self, path: &Path) -> Result<String> {
+        let out = self.run(Command::new("/usr/bin/dwarfdump").arg("--uuid").arg(path))?;
+        let uuid = out
+            .lines()
+            .filter_map(|l| l.strip_prefix("UUID: "))
+            .find(|l| l.contains("(arm64)"))
+            .and_then(|line| line.split_whitespace().next())
+            .with_context(|| format!("No arm64 UUID on {}", path.display()))?;
+        Ok(uuid.to_owned())
+    }
+
+    fn symbols(&self, path: &Path) -> Result<HashSet<String>> {
+        let output = self.run(Command::new("/usr/bin/nm").arg("-gU").arg(path))?;
+        Ok(output
+            .lines()
+            .filter_map(|l| l.split_once(" T _").map(|(_, s)| s.to_owned()))
+            .collect())
+    }
+
+    fn kernels(&self, lib: &Path, packed: &Path) -> Result<()> {
+        // Apple's nm cannot necessarily decode LLVM bitcode from the Rust standard
+        // library. Inspect only the object members of the feo crate.
+        let members = self.run(Command::new("/usr/bin/ar").arg("t").arg(lib))?;
+        let own = Regex::new(r"^libfeo[.a-zA-Z0-9_-]*\.rcgu\.o$")?;
+        let mut exports = HashSet::new();
+        for member in members.lines().filter(|m| own.is_match(m)) {
+            self.run(Command::new("/usr/bin/ar").arg("x").arg(lib).arg(member))?;
+            exports.extend(self.symbols(&self.0.join(member))?);
+        }
+        let linked = self.symbols(packed)?;
+        for &kernel in KERNELS {
+            ensure!(
+                exports.contains(kernel),
+                "Missing from Rust archive: {kernel}"
+            );
+            ensure!(
+                linked.contains(kernel),
+                "Missing from packaged host: {kernel}"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn no_python(folder: &Path) -> Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        ensure!(
+            !name.contains("python") && !name.ends_with(".py") && !name.ends_with(".pyc"),
+            "Unexpected Python content at {}",
+            entry.path().display()
+        );
+        if entry.file_type()?.is_dir() {
+            no_python(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires an installed Rust host and game runner, Xcode, and codesign"]
+fn package() -> Result<()> {
+    let base = PathBuf::from(env::var_os("HOME").context("Missing HOME")?)
+        .join("Library/Application Support/NX2AppleRust");
+    // Resolve once so an atomic runtime update cannot mix installations.
+    let runtime = base.join("runtime").canonicalize()?;
+    let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
+    let packer = installed(&runtime, ".feo-pack", "dm/mac/pack_app.py")?;
+    let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
+    let archive = fs::read_to_string(runtime.join(".feo-library"))?;
+    let archive = archive.trim();
+    ensure!(
+        Regex::new(r"^feo-[0-9a-f]{24}\.a$")?.is_match(archive),
+        "Invalid library marker"
+    );
+    let lib = runtime.join("dm/host").join(archive);
+    ensure!(
+        digest(&lib)?[..24] == archive[4..28],
+        "Changed Rust archive"
+    );
+
+    let temp = tempfile::Builder::new()
+        .prefix("feo-")
+        .tempdir_in("/private/tmp")?;
+    let work = temp.path();
+    let fixture = Fixture(work);
+    for directory in ["home", "tmp", "romfs", "modules", "profile", "fonts"] {
+        fs::create_dir(work.join(directory))?;
+    }
+    // Copy the real host alone so no installed profile can be discovered.
+    fs::copy(&host, work.join("dmhost"))?;
+    let profile = "[program 0]\nid\t0100000000000000\ntitle_id\t0100000000000000\n\
+                   program_id\t0x0100000000000000\nname\tfixture\nmodules\tmain\n";
+    fs::write(work.join("game_profile.tsv"), profile)?;
+    fs::write(
+        work.join("modules/main.patched.bin"),
+        b"FEONX synthetic module",
+    )?;
+    fs::write(work.join("modules/main.fixups.tsv"), "# empty\n")?;
+    fs::write(work.join("romfs/fixture.txt"), "FEONX synthetic data\n")?;
+    let app = work.join("Synthetic Host.app");
+    let mut pack = Command::new(base.join("python/bin/python3"));
+    pack.arg("-IB").arg(packer).arg(&app).args([
+        "--host",
+        "dmhost",
+        "--patched",
+        "modules",
+        "--romfs",
+        "romfs",
+        "--msl",
+        "",
+        "--tables",
+        "profile",
+        "--font",
+        "fonts",
+        "--title-id",
+        "0100000000000000",
+        "--name",
+        "Synthetic Host",
+        "--bundle-id",
+        "org.example.feonx.smoke",
+        "--prewarm-upload-url",
+        "",
+        "--marker",
+        "fixture.txt",
+        "--sign",
+        "-",
+    ]);
+    fixture.run(&mut pack)?;
+    let contents = app.join("Contents");
+    no_python(&contents)?;
+    ensure!(
+        fs::read_to_string(contents.join("Resources/game_profile.tsv"))? == profile,
+        "Synthetic profile missing or changed"
+    );
+    for (key, expected) in [
+        ("CFBundleExecutable", "nxnative"),
+        ("CFBundlePackageType", "APPL"),
+        ("CFBundleIdentifier", "org.example.feonx.smoke"),
+    ] {
+        let value = fixture.run(
+            Command::new("/usr/bin/plutil")
+                .args(["-extract", key, "raw"])
+                .arg(contents.join("Info.plist")),
+        )?;
+        ensure!(value.trim() == expected, "Unexpected {key}: {value}");
+    }
+    let packed = contents.join("MacOS/dmhost");
+    let launcher = contents.join("MacOS/nxnative");
+    for (exe, source) in [(&launcher, &runner), (&packed, &host)] {
+        let meta = exe.symlink_metadata()?;
+        ensure!(
+            meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+            "Expected executable {}",
+            exe.display()
+        );
+        fixture.run(
+            Command::new("/usr/bin/lipo")
+                .args(["-verify_arch", "arm64"])
+                .arg(exe),
+        )?;
+        let sig = fixture.run(Command::new("/usr/bin/codesign").arg("-dv").arg(exe))?;
+        ensure!(
+            sig.contains("Signature=adhoc"),
+            "Expected an ad hoc signature on {}",
+            exe.display()
+        );
+        ensure!(
+            fixture.uuid(exe)? == fixture.uuid(source)?,
+            "Wrong UUID for {}",
+            exe.display()
+        );
+    }
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--strict", "--deep"]).arg(&app);
+    fixture.run(&mut verify)?;
+    let frameworks = fixture.run(Command::new("/usr/bin/otool").arg("-L").arg(&packed))?;
+    for name in ["Metal", "CoreAudio"] {
+        ensure!(
+            frameworks.contains(&format!("/{name}.framework/")),
+            "Missing {name} linkage"
+        );
+    }
+    let deps = fixture
+        .run(Command::new("/usr/bin/otool").arg("-L").arg(&launcher))?
+        .to_ascii_lowercase();
+    ensure!(
+        !deps.contains("swift") && !deps.contains("python"),
+        "Unexpected runner dependency: {deps}"
+    );
+    fixture.kernels(&lib, &packed)?;
+    ensure!(
+        fixture
+            .run(&mut pack)?
+            .contains("reused (inputs unchanged)"),
+        "Bundle reuse failed"
+    );
+
+    // Older launchers can ignore unknown options. Refuse to execute one, even
+    // with inert inputs, until we have verified the Rust check-mode marker.
+    ensure!(
+        fs::read(&launcher)?
+            .windows(VERIFIED.len())
+            .any(|w| w == VERIFIED.as_bytes()),
+        "Missing Rust check mode"
+    );
+    let report = fixture.run(Command::new(&launcher).arg("--check-launch"))?;
+    ensure!(report.contains(VERIFIED), "Launch plan failed: {report}");
+    println!(
+        "Ad hoc arm64 app, Rust runner, {} linked kernels, Metal, CoreAudio and warm reuse passed",
+        KERNELS.len()
+    );
+
+    let paths = [
+        contents.join("Resources/dm/main.patched.bin"),
+        contents.join("PlugIns/GameData.bundle/Contents/Resources/romfs/fixture.txt"),
+    ];
+    for i in 0..200 {
+        let path = &paths[i % 2];
+        let original = fs::read(path)?;
+        let mut changed = original.clone();
+        changed[(i / 2) % original.len()] ^= 1 + (i / 2) as u8;
+        fs::write(path, changed)?;
+        let rejection = fixture.check(&mut verify, false);
+        fs::write(path, original)?;
+        rejection.with_context(|| format!("Tamper round {i}"))?;
+        fixture.run(&mut verify)?;
+    }
+    println!("Rejected 200 modified bundles and accepted 200 restored bundles");
+    Ok(())
+}

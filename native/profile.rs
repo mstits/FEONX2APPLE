@@ -244,6 +244,29 @@ fn parse(text: &mut [u8], programs: &mut [Game; 16]) -> Result<usize, i32> {
     }
     Ok(count)
 }
+/// Validate every section with the host parser and return the base title ID.
+/// The runner only needs the ID, so no pointers into the input escape.
+#[allow(dead_code)] // Used by the standalone runner, not the host static library.
+pub fn primary_title(text: &mut [u8]) -> Result<[u8; 16], i32> {
+    if text.len() > 16 << 20 || text.contains(&0) {
+        return Err(0);
+    }
+    // SAFETY: Game consists of integer and raw pointer fields, all valid at zero.
+    // Parsing requires an explicit title_id for each program.
+    let mut slots = unsafe { core::mem::zeroed::<[Game; 16]>() };
+    let count = parse(text, &mut slots)?;
+    let primary = slots[..count].iter().find(|g| g.program == 0).ok_or(0)?;
+    let start = primary
+        .title_id
+        .addr()
+        .checked_sub(text.as_ptr().addr())
+        .ok_or(0)?;
+    text.get(start..)
+        .and_then(|tail| tail.first_chunk::<16>())
+        .copied()
+        .ok_or(0)
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn feo_profile(text: *mut u8, len: usize, programs: *mut [Game; 16]) -> i32 {
     if text.is_null() || programs.is_null() || len > 16 << 20 {

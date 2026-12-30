@@ -1,44 +1,69 @@
-# FEONX2APPLE for Mac
+# FEONX2APPLE for Apple silicon
 
-A Rust and AppKit launcher for Apple silicon. Build from an extracted game folder or start an existing nxnative Mac app. The launcher has no web view, updater, accounts, cloud sync, telemetry or embedded emulator. The separate [nxnative engine](https://github.com/seedds/nxnative) handles game execution, Metal rendering and CoreAudio output.
+FEONX2APPLE builds and opens macOS game apps. The desktop launcher uses Rust and AppKit. A separate Rust runner starts each newly packaged game. The [nxnative engine](https://github.com/seedds/nxnative) is being ported in stages. This fork targets arm64 macOS exclusively.
 
-## Run locally
+## Build on a Mac
 
-Use an Apple silicon Mac with macOS 14 or newer, current Rust, Xcode with the Metal toolchain, Python 3.14, glslang, zstd and XcodeGen. Some engine tools need a .NET SDK. Specific games and engine features can require newer system software.
+The launcher requires macOS 14 or newer. Building and running the current game host requires macOS 26.6 or newer. Install current stable Rust, Xcode with the Metal toolchain, Python 3.14, glslang and zstd. Some upstream build tools require a .NET SDK. Run these commands from the repository root.
 
 ```sh
 git config core.hooksPath .githooks
-./package.sh
 ./setup.sh
+./package.sh
 open dist/FEONX2APPLE.app
 ```
 
-Packaging builds an ad hoc signed local app. Setup fetches the pinned engine, applies the existing patch queue and installs the build tools in a private virtual environment. Skip setup if you only launch existing Mac builds. Setup requires network access. The app never runs setup automatically.
+Setup needs network access for the pinned engine and build dependencies. It builds the game host and runner in a private folder, verifies the required symbols and switches the runtime link after validation. A matching installation is reused. The launcher and runner select the Apple M4 CPU target on M4 Max. Other Apple silicon machines use the M1 target. Build locally for each target Mac.
+
+To play an existing trusted nxnative app, only the packaging step is needed. It creates a local ad hoc signed launcher. The app never runs setup on its own.
 
 ## Build and play
 
-1. Choose **Build from Folder**. Supply a trusted, already extracted game you own. The folder must contain `exefs/main`, `exefs/main.npdm` and `romfs/`, either directly or under `base/`. The launcher has no key import or encrypted package workflow.
-2. Leave **Precompile Metal pipelines** enabled to ask the engine to build supported pipeline archives ahead of time. Turn it off to defer that work. Results depend on the game and GPU.
-3. **Open Games** shows each build in its own timestamped folder with a private log. Cancelling signals the build process group, then forces remaining group members to exit after two seconds. Partial builds stay on disk for inspection.
-4. Choose **Play** and select a trusted Mac app. Close any running copy before changing the Metal HUD or mute setting. macOS can reactivate an existing process with its original settings. **Refresh** reads the default CoreAudio output and GPU. The buffer time is the length of one audio buffer, not measured end-to-end latency.
+1. Choose **Build from Folder** and select a trusted, already extracted game you own. The folder needs nonempty `exefs/main` and `exefs/main.npdm` files plus a `romfs/` directory, directly or under `base/`. There is no encrypted package or key import workflow.
+2. **Precompile Metal pipelines** asks the engine to prepare supported pipeline archives ahead of time. Results depend on the game and GPU.
+3. **Open Games** shows timestamped build folders and their private logs. Cancellation signals the build process group and allows two seconds for cleanup before stopping remaining processes. Partial files stay on disk.
+4. Choose **Play** and select the built app. Quit a running game before changing mute or Metal HUD options. **Refresh** reads the default CoreAudio output and GPU. The displayed buffer time covers one buffer. Total output latency also depends on the device and game.
 
-The local data folder is `~/Library/Application Support/NX2AppleRust/`. Keep the engine, Python environment and cache private. The cache is reused between builds. Logs may contain local paths. Games and build artifacts can consume many gigabytes. The engine manages game saves separately.
+New game apps launch directly. The Rust runner reads previously saved settings and respects launch overrides. It validates the profile and module list, checks the save volume and locks the title while playing. It uses local saves on writable APFS volumes, follows an existing save-location record and leaves the data in place. An explicit `DM_SAVE` override applies only to launches that supply it. An unavailable recorded volume, ambiguous save folders or enabled cloud sync can block launch to protect existing progress. The old pregame settings window, online prewarm updates and uploads are absent. Rebuild old game apps to use the new runner and host.
 
-## Trust and limitations
+Builds, the cache and the installed host live under `~/Library/Application Support/NX2AppleRust/`. Default saves remain under `~/Library/Application Support/nxnative/<title ID>/`. Game logs live under `~/Library/Logs/nxnative/`. Keep logs, game files, keys and extracted content private.
 
-Builds execute third-party tools and may run game code. Use only trusted inputs, including nested files. The launcher checks the engine version marker, bundle entry point and code signature. The marker is a compatibility check. Ad hoc signatures detect changes but do not authenticate a publisher. The launcher and engine are unsandboxed. This build has no Developer ID signature or notarization.
+## Migration status
 
-This fork replaces the desktop front ends and removes the mobile shell. The external engine still includes shared platform code, Python tools and native C and Swift components. The Rust app requests the mac-app target exclusively. It does not implement every upstream feature. Keep upstream game data, keys and logs outside this repository.
+| Component | Current implementation |
+| --- | --- |
+| Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
+| Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
+| Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
+| Graphics | Rust texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
+| Audio and video | Rust mixing, routing, resampling, capture queue processing and YUV conversion |
+| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, touch tracking, game profiles and archive validation |
+| Remaining work | Python checkout and patch tools, game build scripts, shader preparation and app packing. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
-## Check the build
+The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
+
+## Trust boundaries
+
+Use trusted local inputs, tools and apps. Building can execute third-party tools and game code. The launcher checks installed component digests before building and verifies the selected bundle's executable and signature before opening it. The launcher and engine run outside the App Sandbox. Local integrity checks cannot protect against an attacker who can replace the software and its markers. Ad hoc signatures do not identify a publisher. This build has no Developer ID signature or notarization.
+
+## Verification
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 python3 -m unittest discover tools/tests
 ./package.sh
-dist/FEONX2APPLE.app/Contents/MacOS/nx2apple --smoke-test
+dist/FEONX2APPLE.app/Contents/MacOS/feonx2apple --smoke-test
 ```
 
-After setup, run `cargo test --locked -- --include-ignored` on a Mac with Metal and a default audio output. This adds a GPU submission and an invalid input test against the installed engine. It does not exercise a commercial game.
+After setup, run these additional checks on a Mac with Metal and a default audio output.
+
+```sh
+cargo test --locked -p feonx2apple -- --include-ignored
+cargo test --locked --release -p feo-install --test package --test runner -- --ignored --nocapture
+native/checks/host.sh
+native/checks/suite.sh
+```
+
+The host checks use the actual Metal device and a silent CoreAudio recovery test. The package and runner tests use temporary synthetic apps. The comparison suite builds C and Objective-C reference tests against the pinned source. See [the measurement notes](native/README.md) for scope and reproducible commands.

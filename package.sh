@@ -30,15 +30,5 @@ codesign -f -s - --options runtime "$app"
 codesign --verify --strict --deep "$app"
 
 # Atomic replacement keeps a usable signed bundle if a build is interrupted.
-python3 -I - "$app" dist/FEONX2APPLE.app <<'PYTHON'
-import ctypes
-import os
-import sys
-source, target = map(os.fsencode, sys.argv[1:])
-if os.path.lexists(target):
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.renamex_np(source, target, 2):  # RENAME_SWAP
-        raise OSError(ctypes.get_errno(), "Could not exchange app bundles")
-else:
-    os.rename(source, target)
-PYTHON
+cargo build --locked --release -p feo-install
+target/release/feo-install publish "$app" dist/FEONX2APPLE.app

@@ -4,23 +4,17 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cpu=${FEO_CPU:-native}
-python3 -B - "$work" <<'PY'
-import re, sys
-from pathlib import Path
-sys.path.insert(0, 'native')
-import integrate_primitive as port
-root = Path(sys.argv[1])
-folder = Path("dm/gfx/nvn")
-(root / folder).mkdir(parents=True)
-for name in port.PINS:
-    source = (Path("engine") / folder / name).read_text()
-    (root / folder / name).write_text(source)
-    # Give the original static functions external linkage for the C oracle.
-    reference = re.sub(r"^static (inline )?", "", source, flags=re.M)
-    (root / name).write_text(reference)
-port.apply(root)
-(root / 'reference.c').write_text('#include "nvn_geometry.h"\n')
-PY
+repo=$PWD
+nvn="$work/dm/gfx/nvn"
+mkdir -p "$nvn"
+for name in nvn_primitive.h nvn_geometry.h; do
+    src=engine/dm/gfx/nvn/$name
+    cp "$src" "$nvn/"
+    # Give the original functions external linkage for the C oracle.
+    sed -E 's/^static (inline )?//' "$src" > "$work/$name"
+done
+"$repo/target/release/feo-install" adapt primitive "$work"
+printf '%s\n' '#include "nvn_geometry.h"' > "$work/reference.c"
 rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O --crate-type=staticlib \
     native/primitive.rs -o "$work/primitive.a"
 set --

@@ -85,8 +85,60 @@ pub fn runtime_label() -> &'static str {
     }
 }
 
+// Check these in the build worker. The UI only reads small version markers.
+const COMPONENTS: &[(&str, &str)] = &[
+    (".feo-script", "scripts/build_ipa_from_nsp.py"),
+    (".feo-pack", "dm/mac/pack_app.py"),
+    (".feo-executable", "dm/host/gen/dmhost"),
+    (".feo-runner", "dm/mac/feo-runner"),
+];
+
+fn digest(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(Error::other("Invalid host component"));
+    }
+    let mut hash = Sha256::new();
+    use std::io::Read;
+    let mut buf = [0u8; 32768];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    let mut text = String::with_capacity(64);
+    for b in hash.finalize() {
+        write!(text, "{b:02x}").unwrap();
+    }
+    Ok(text)
+}
+fn verify_components(engine: &Path) -> Result<()> {
+    for (marker, name) in COMPONENTS {
+        let path = engine.join(name);
+        let expected = engine.join(marker);
+        let meta = expected.symlink_metadata()?;
+        if !meta.is_file()
+            || meta.len() > 65
+            || path.canonicalize()? != path
+            || digest(&path)? != fs::read_to_string(expected)?.trim()
+        {
+            return Err(Error::other(
+                "Installed build tools changed. Run setup.sh again.",
+            ));
+        }
+    }
+    Ok(())
+}
 fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Result<Command> {
     let engine = installed(root)?;
+    verify_components(&engine)?;
     let cache = root.join("Cache");
     DirBuilder::new()
         .recursive(true)

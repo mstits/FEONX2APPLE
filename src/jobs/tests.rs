@@ -58,6 +58,7 @@ fn command_is_mac_only_with_literal_paths() {
     fs::write(engine.join(".feo-revision"), "old").unwrap();
     assert!(installed(root).is_err());
     fs::write(engine.join(".feo-revision"), env!("FEO_REVISION")).unwrap();
+    fixture_components(&engine);
     for bake in [true, false] {
         let cmd = build_command(root, &path, root, bake).unwrap();
         let args = cmd.get_args().collect::<Vec<_>>();
@@ -68,6 +69,34 @@ fn command_is_mac_only_with_literal_paths() {
             if bake { "--prebake" } else { "--no-prebake" }
         );
         assert_eq!(cmd.get_envs().count(), 3);
+    }
+}
+
+fn fixture_components(engine: &Path) {
+    for (name, relative) in COMPONENTS {
+        let file = engine.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"synthetic").unwrap();
+        fs::write(engine.join(name), digest(&file).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn reject_changed_or_redirected_build_components() {
+    let t = Temp::new();
+    let engine = t.0.canonicalize().unwrap();
+    fixture_components(&engine);
+    for i in 0..200 {
+        let (_, name) = COMPONENTS[i % COMPONENTS.len()];
+        let file = engine.join(name);
+        verify_components(&engine).unwrap();
+        fs::write(&file, i.to_string()).unwrap();
+        assert!(verify_components(&engine).is_err());
+        fs::remove_file(&file).unwrap();
+        symlink(engine.join(COMPONENTS[(i + 1) % COMPONENTS.len()].1), &file).unwrap();
+        assert!(verify_components(&engine).is_err());
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, b"synthetic").unwrap();
     }
 }
 #[test]

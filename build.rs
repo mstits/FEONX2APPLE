@@ -1,5 +1,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=native");
+    for path in ["runner", "installer", "Cargo.toml", "Cargo.lock"] {
+        println!("cargo:rerun-if-changed={path}");
+    }
     let version = std::process::Command::new("/bin/sh")
         .arg("native/id.sh")
         .output()

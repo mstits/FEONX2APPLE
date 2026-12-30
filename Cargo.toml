@@ -11,6 +11,7 @@ objc2-foundation = {version="0.3.2", default-features=false, features=["std","NS
 objc2-app-kit = {version="0.3.2", default-features=false, features=["std","objc2-core-foundation","NSApplication","NSButton","NSButtonCell","NSCell","NSColor","NSControl","NSFont","NSGraphics","NSOpenPanel","NSSavePanel","NSTextField","NSView","NSWindow","NSMenu","NSMenuItem","NSResponder","NSPanel","NSRunningApplication"]}
 objc2-metal = {version="0.3.2",default-features=false,features=["std","MTLDevice","MTLCommandQueue","MTLCommandBuffer"]}
 libc="0.2"
+sha2 = "0.11"
 
 [profile.release]
 lto = true
@@ -18,5 +19,5 @@ codegen-units = 1
 strip = true
 
 [workspace]
-members = ["native"]
+members = ["native","installer","runner"]
 resolver = "3"

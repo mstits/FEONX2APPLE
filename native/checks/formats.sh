@@ -13,20 +13,17 @@ for test in "$tex/tests/t_fmt_mtl.m" native/checks/formats.m; do
         -framework Metal -framework Foundation -o "$work/test"
     "$work/test"
 done
-python3 -B - "$work" <<'PY'
-import sys
-from pathlib import Path
-sys.path.insert(0, 'native')
-import integrate_formats as host
-work = Path(sys.argv[1])
-out = work / 'dm/gfx/nvn/nvn_mtl.m'
-out.parent.mkdir(parents=True)
-text = Path('engine/dm/gfx/nvn/nvn_mtl.m').read_text()
-out.write_text(text)
-host.apply(work)
-(work/'original.h').write_text(text[text.index(host.FIRST):text.index(host.AFTER)])
-(work/'replacement.h').write_text(host.DECLARATIONS)
-PY
+repo=$PWD
+nvn="$work/dm/gfx/nvn"
+mkdir -p "$nvn"
+src=engine/dm/gfx/nvn/nvn_mtl.m
+cp "$src" "$nvn/"
+"$repo/target/release/feo-install" adapt formats "$work"
+# Keep the underlying C functions as an independent reference.
+awk '/^static int rb_packed_shift/ {copy=1} /^\/\/ A zero-copy buffer over/ {exit} copy' \
+    "$src" > "$work/original.h"
+awk '/^extern int rb_packed_shift/ {copy=1} /^\/\/ A zero-copy buffer over/ {exit} copy' \
+    "$nvn/nvn_mtl.m" > "$work/replacement.h"
 clang -mcpu="$cpu" -O2 -Wall -fobjc-arc -I"$tex" -I"$work" -I"$tex/../nvn/include" \
     native/checks/formats_rgb.m "$work/formats.a" -framework Metal -framework Foundation -o "$work/test"
 "$work/test"
