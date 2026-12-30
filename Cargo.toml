@@ -18,6 +18,11 @@ lto = true
 codegen-units = 1
 strip = true
 
+# Xcode 27 can misalign this proc macro's Mach-O string table when stripping
+# symbols. Only rustc loads this library. The shipped binaries stay stripped.
+[profile.release.package.serde_derive]
+strip = "none"
+
 [workspace]
 members = ["native","installer","runner","tools","packer"]
 resolver = "3"

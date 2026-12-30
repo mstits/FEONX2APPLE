@@ -38,7 +38,7 @@ fn decode(raw: Vec<u8>, limit: usize) -> Result<String> {
     Ok(String::from_utf8(bytes)?)
 }
 
-fn read_text(path: &Path) -> Result<String> {
+pub(crate) fn read_text(path: &Path) -> Result<String> {
     let mut raw = Vec::new();
     append(regular(path)?, &mut raw, LIST_LIMIT)?;
     decode(raw, LIST_LIMIT)

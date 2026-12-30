@@ -1,0 +1,90 @@
+//! Adapt the pinned offline Metal pipeline builder. Its run key includes the
+//! Python script, so changes in Rust must invalidate the same quick-reuse path.
+use crate::{hash, pinned, pso_archive, pso_keys, pso_pairs, pso_planner};
+use anyhow::{Context, Result, ensure};
+use std::{fs, path::Path};
+
+const SOURCE: &str = "dm/gfx/tools/pso_offline.py";
+const INPUT: &str = "9a7065cfb254ec0a1f2777a3e752d6ba529cc8fa7663da90285594c830f32120";
+const BRIDGE: &str = r#"
+_FEO_PACK = Path(__file__).resolve().parents[2] / 'mac/feo-pack'
+
+
+def _feo_pso(mode, payload):
+    data = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode()
+    with subprocess.Popen([_FEO_PACK, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as command:
+        output, error = command.communicate(data)
+    if command.returncode:
+        raise ValueError(error.decode('utf-8', 'replace').strip().removeprefix('Error: ') or mode + ' failed')
+    return json.loads(output)
+
+
+"#;
+
+pub(crate) fn adapt_driver(driver: &mut String) -> Result<()> {
+    let start = driver
+        .find("MTL_ARCH_M = ")
+        .context("Missing Metal probe")?;
+    let end = start
+        + driver[start..]
+            .find("def has_mtl4a(")
+            .context("Missing end of Metal probe")?;
+    driver.replace_range(start..end, r#"def mac_gpu_arch(work, env, logs):
+    try: return _feo_command(_FEO_PACK.parents[1] / 'host/feo-compile', 'gpu-architecture')
+    except BuildError as e:
+        raise BuildError(f'Cannot determine GPU architecture ({e}). Use --gpu to name it or none to skip the pipeline archive') from e
+
+
+"#);
+    Ok(())
+}
+
+fn compose(path: &Path) -> Result<String> {
+    let mut script = pinned(path, INPUT)?;
+    pso_pairs::adapt(&mut script).context("Reading pipeline inputs")?;
+    pso_planner::adapt(&mut script).context("Planning Metal pipelines")?;
+    pso_keys::adapt(&mut script).context("Writing pipeline lookup records")?;
+    pso_archive::adapt(&mut script).context("Publishing Metal archives")?;
+    let anchor = "def _say(msg):";
+    ensure!(
+        script.matches(anchor).count() == 1,
+        "Missing Metal builder entry"
+    );
+    let mut helper = String::from(BRIDGE);
+    for source in [
+        include_bytes!("../../packer/src/pso_pairs.rs").as_slice(),
+        include_bytes!("../../packer/src/pso_planner.rs").as_slice(),
+        include_bytes!("../../packer/src/pso_keys.rs").as_slice(),
+        include_bytes!("../../packer/src/pso_archive.rs").as_slice(),
+        include_bytes!("../../native/archive.rs").as_slice(),
+    ] {
+        helper.push_str(&format!("# Rust pipeline input {}\n", hash(source)));
+    }
+    helper.push_str("\n\n");
+    script.insert_str(script.find(anchor).unwrap(), &helper);
+    Ok(script)
+}
+
+pub(crate) fn apply(tree: &Path) -> Result<()> {
+    let path = tree.join(SOURCE);
+    let script = compose(&path)?;
+    fs::write(path, script)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the pinned checkout and Python 3.14"]
+fn compose_metal_builder() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine")
+        .join(SOURCE);
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("pso_offline.py");
+    fs::write(&entry, compose(&path)?)?;
+    crate::run(
+        std::process::Command::new("python3.14")
+            .args(["-I", "-m", "py_compile"])
+            .arg(entry),
+    )
+}

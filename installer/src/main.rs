@@ -21,6 +21,11 @@ mod nacp_meta;
 mod nup_label;
 mod profile_guess;
 mod profile_writer;
+mod pso;
+mod pso_archive;
+mod pso_keys;
+mod pso_pairs;
+mod pso_planner;
 mod seen_shaders;
 mod services;
 mod shader_cache;
@@ -158,6 +163,7 @@ fn reusable(base: &Path, key: &str, stamp: &str) -> Result<()> {
         (".feo-pack", "dm/mac/feo-pack"),
         (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
+        (".feo-pso", "dm/gfx/tools/pso_offline.py"),
         (".feo-nup", "scripts/pack_nup.py"),
         (".feo-dump", "scripts/pack_dump.py"),
     ] {
@@ -275,6 +281,7 @@ fn install(base: &Path) -> Result<()> {
         (".feo-pack", "dm/mac/feo-pack"),
         (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
+        (".feo-pso", "dm/gfx/tools/pso_offline.py"),
         (".feo-nup", "scripts/pack_nup.py"),
         (".feo-dump", "scripts/pack_dump.py"),
     ] {

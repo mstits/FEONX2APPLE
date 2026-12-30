@@ -400,6 +400,7 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("shader_rows", shader_rows::adapt),
     ("seen_shaders", seen_shaders::adapt),
     ("shader_cache", shader_cache::adapt),
+    ("gpu_architecture", pso::adapt_driver),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
@@ -417,7 +418,11 @@ _FEO_PACK = Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack'
 
 
 def _feo_pack(mode, *args):
-    cmd = [_FEO_PACK, mode, *args]
+    return _feo_command(_FEO_PACK, mode, *args)
+
+
+def _feo_command(tool, mode, *args):
+    cmd = [tool, mode, *args]
     try:
         proc = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
     except OSError as e: raise BuildError(str(e)) from e
@@ -756,6 +761,7 @@ def pack(ks, img, say=print, step=lambda s: None):
     let entry = tree.join("scripts/build_ipa_from_nsp.py");
     let driver = prepare_driver(&entry)?;
     mac_driver::tools(tree)?;
+    pso::apply(tree)?;
     profile_guess::apply(tree)?;
     fs::write(entry, driver)?;
     for name in ["feo-runner", "feo-pack"] {

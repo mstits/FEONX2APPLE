@@ -10,6 +10,9 @@ use std::{
 const SHADER_INPUT: &str = "dm/ios/tools/ios_metal.py";
 
 fn unwanted(path: &str) -> bool {
+    if path.starts_with("dm/tools/tests/") {
+        return true;
+    }
     if path.starts_with("dm/ios/") {
         return path != "dm/ios/tools" && path != SHADER_INPUT;
     }
@@ -92,7 +95,7 @@ fn reject_mobile_artifacts_inside_other_directories() {
     assert!(unwanted("dm/ios/project.yml"));
     assert!(unwanted("dm/ios/tools/build_ipa.sh"));
     assert!(!unwanted(SHADER_INPUT));
-    assert!(!unwanted("dm/tools/tests/test_uepak_iostore.py"));
+    assert!(unwanted("dm/tools/tests/test_uepak_iostore.py"));
     let cache = "dm/ios/tools/__pycache__/ios_metal.cpython-314.pyc";
     assert!(unwanted(cache) && shader_cache(cache));
     assert!(!shader_cache(

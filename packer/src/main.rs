@@ -27,6 +27,10 @@ mod plan;
 mod prewarm;
 mod profile_guess;
 mod profile_writer;
+mod pso_archive;
+mod pso_keys;
+mod pso_pairs;
+mod pso_planner;
 mod seen_shaders;
 mod settings;
 mod shader_cache;
@@ -410,6 +414,10 @@ fn main() -> Result<()> {
         Some("seen-shaders") => seen_shaders::run(&paths()),
         Some("shader-cache") => shader_cache::run(&paths()),
         Some("obsolete") => obsolete::run(&paths()),
+        Some("pso-pairs") => pso_pairs::run(&paths()),
+        Some("pso-planner") => pso_planner::run(&paths()),
+        Some("pso-keys") => pso_keys::run(&paths()),
+        Some("pso-archive") => pso_archive::run(&paths()),
         Some("languages") => languages::run(&paths()),
         Some("profile-guess") => profile_guess::run(&paths()),
         Some("write-profile") => profile_writer::run(&paths()),

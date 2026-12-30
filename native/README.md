@@ -46,10 +46,16 @@ The following M4 Max medians compare the pinned Python implementation with indiv
 | Prune a warm shader cache with 32,768 records | 22.18 ms | 10.88 ms |
 | Compare 16,384 shader table rows | 31.39 ms | 13.95 ms |
 | Compare 64 shader table rows | 0.52 ms | 3.63 ms |
+| Write a pipeline lookup index for 32,768 render bases | 183.26 ms | 44.64 ms |
+| Write a pipeline lookup index for 16 render bases | 0.41 ms | 3.46 ms |
 | Scan an image with about 10,240 module inventory entries | 19.03 ms | 3.66 ms |
 | Scan an image with 80–119 entries | 0.31 ms | 2.73 ms |
 
 The small inputs show why the driver batches file lists, metadata and table comparisons. The cache run alternated 200 pairs and checked the retained rows. The shader tests cover malformed input, duplicate rows and first-difference diagnostics.
+
+The index run used precomputed library tags and declarations and compared the published bytes in 200 pairs. The combined times were 10.04 seconds in Python and 3.00 seconds through the isolated Rust adapter. With the installed release on a busy M4 Max, the same comparison took 14.55 seconds and 7.30 seconds. At 32,768 render bases the installed median was 106.16 ms against 266.30 ms in Python.
+
+A separate 200-pair run generated and wrote Metal compiler plans for 256 to 1,024 descriptors. The isolated comparison took 8.94 seconds in Python and 7.80 seconds through the Rust adapter. Under load the installed two-step adapter took 13.00 seconds against 7.72 seconds in Python. That path sends each configuration back to Python before passing it to Rust again for publication. Neither measurement includes the Metal compiler itself.
 
 ## Host and Metal comparisons
 
