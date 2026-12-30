@@ -20,7 +20,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn folder(path: &Path) -> Result<PathBuf> {
+pub(crate) fn folder(path: &Path) -> Result<PathBuf> {
     let path = absolute(path)?;
     File::options()
         .read(true)

@@ -98,31 +98,46 @@ fn nonempty(table: &Table<'_>, root: u32) -> Result<bool> {
     Ok(false)
 }
 
-fn package(table: &Table<'_>, row: &[u8; 64]) -> Result<Package> {
-    let root = word(row, 8);
-    let version = word(row, 20);
-    let changes = table.children(root)?.any(|(name, child)| {
+fn kind_and_changes(table: &Table<'_>, row: &[u8; 64]) -> Result<(u8, bool)> {
+    let changes = table.children(word(row, 8))?.any(|(name, child)| {
         matches!(child, Child::File(_))
             && matches!(name, b"CHANGED-FILES.txt" | b"REMOVED-FILES.txt")
     });
     // Some split containers number the first package as a base even when
     // it describes the changes relative to an earlier version.
-    let kind = if row[24] == BASE && version != 0 && changes {
+    let kind = if row[24] == BASE && word(row, 20) != 0 && changes {
         UPDATE
     } else {
         row[24]
     };
+    Ok((kind, changes))
+}
+
+fn package(table: &Table<'_>, row: &[u8; 64]) -> Result<Package> {
+    let (kind, changes) = kind_and_changes(table, row)?;
     Ok(Package {
         kind,
-        version,
+        version: word(row, 20),
         title_id: wide(row, 0),
         standalone: row[25] & 1 != 0,
         changes,
-        real: kind == BASE && nonempty(table, root)?,
+        real: kind == BASE && nonempty(table, word(row, 8))?,
         romfs: table.rom(row)?.is_some(),
         program: None,
         ids: Default::default(),
     })
+}
+
+fn package_name(path: &Path, row: &[u8; 64], kind: u8) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let label = match kind {
+        BASE => "base".to_owned(),
+        UPDATE => format!("update {}", word(row, 20)),
+        2 => format!("addon {:016X}", wide(row, 0)),
+        3 => "addon_update".to_owned(),
+        _ => "system".to_owned(),
+    };
+    format!("{name} ({label})")
 }
 
 fn read_program(
@@ -130,7 +145,7 @@ fn read_program(
     table: &Table<'_>,
     row: &[u8; 64],
     path: &Path,
-    pkg: &Package,
+    kind: u8,
 ) -> Result<Option<u64>> {
     let dir = word(row, 12);
     if dir == u32::MAX {
@@ -145,16 +160,35 @@ fn read_program(
             )
         })?;
         return npdm.id().map(Some).map_err(|err| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let label = if pkg.kind == BASE {
-                "base".to_owned()
-            } else {
-                format!("update {}", pkg.version)
-            };
-            anyhow::anyhow!("{name} ({label}) exefs/main.npdm: {err}")
+            let name = package_name(path, row, kind);
+            anyhow::anyhow!("{name} exefs/main.npdm: {err}")
         });
     }
     Ok(None)
+}
+
+// Validate the selected package itself even if its staged files match the
+// recorded digests. The source payload may have changed since selection.
+pub(super) fn require_program(
+    table: &Table<'_>,
+    row: &[u8; 64],
+    path: &Path,
+    expected: u64,
+) -> Result<()> {
+    let (kind, _) = kind_and_changes(table, row)?;
+    let name = package_name(path, row, kind);
+    let dir = word(row, 12);
+    let actual = if dir != u32::MAX && table.file(dir, b"main")?.is_some() {
+        read_program(&mut Worker::new(), table, row, path, kind)?
+    } else {
+        None
+    }
+    .with_context(|| format!("{name}: no exefs/main and exefs/main.npdm"))?;
+    ensure!(
+        actual == expected,
+        "{name}: program ID {actual:016X}, the base is {expected:016X}"
+    );
+    Ok(())
 }
 
 pub(super) fn run(program: &Path, layers: &[OsString]) -> Result<()> {
@@ -198,7 +232,7 @@ pub(super) fn run(program: &Path, layers: &[OsString]) -> Result<()> {
             for (index, row) in table.packages.iter().enumerate() {
                 let pkg = &mut packages[first + index];
                 if pkg.kind == kind && (kind == UPDATE || pkg.real) {
-                    pkg.program = read_program(&mut worker, &table, row, path, pkg)?;
+                    pkg.program = read_program(&mut worker, &table, row, path, kind)?;
                 }
             }
         }

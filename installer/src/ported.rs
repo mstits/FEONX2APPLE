@@ -1,6 +1,7 @@
 // Omitted from the Mac build. Also checked against the final linker map.
 const EXCLUDED: &[&str] = &[
     "gfx/hle_nv.c",
+    "gfx/nvn/dmsh_chain.c",
     "gfx/nvn/host_msl.m",
     "gfx/nvn/msl_mount.c",
     "gfx/nvn/nvn_arch_trim.c",
@@ -16,16 +17,23 @@ const EXCLUDED: &[&str] = &[
     "host/audio_input_mac.m",
     "host/dualsense_mic_mac.c",
     "host/game_profile.c",
+    "host/hle_account.c",
     "host/hle_account_users.c",
     "host/hle_bt_sv.c",
     "host/hle_err.c",
+    "host/hle_fdstat.c",
+    "host/hle_friends.c",
+    "host/hle_glslc.c",
     "host/hle_guestthread.c",
     "host/hle_haptics.c",
     "host/hle_hid_sv.c",
     "host/hle_irs.c",
+    "host/hle_mods.c",
     "host/hle_nvdrv.c",
+    "host/hle_offline.c",
     "host/hle_sdkinit.c",
     "host/hle_stack_alloc.c",
+    "host/hle_table.c",
     "host/hle_touch.c",
     "host/memstat.m",
     "host/save_sync_apple.m",
@@ -36,14 +44,33 @@ const EXCLUDED: &[&str] = &[
 
 // Static tables in the section consumed by the guest service resolver.
 const REGISTRATIONS: &[&str] = &[
+    "feo_account_services",
+    "feo_friends_services",
+    "feo_glslc_services",
+    "feo_libc_services",
+    "feo_offline_services",
     "feo_nv_services",
     "feo_error_services",
     "feo_stack_services",
     "feo_init_services",
 ];
 
+fn registration_section(symbol: &str) -> &'static str {
+    match symbol {
+        "feo_libc_services" => " (__DATA,swhle)",
+        _ => " (__DATA,swforce)",
+    }
+}
+
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "dm_account_pushed_users",
+    "dm_account_teardown",
+    "dm_glslc_gpu_code",
+    "dm_glslc_serve_maybe",
+    "dm_mods_report",
+    "dm_sh_chain",
+    "feo_fdstat_init",
     "dm_account_users",
     "dm_account_users_reload",
     "dm_account_user",

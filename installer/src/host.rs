@@ -4,6 +4,54 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/main.c",
+        "0bdb3cf3517f177c905a95e758a88577dc877091d66ff5c31623277d18db0ba1",
+    ),
+    (
+        "host/hle_account.c",
+        "bf753190e91ed102fb4241a4a684ef94e9108ab82cf004ee472fcaf1a40fa339",
+    ),
+    (
+        "host/hle_fdstat.c",
+        "498196023b174a809c43fd9fa46e68d74358dfd6596ff6db6ad0214c047bae14",
+    ),
+    (
+        "host/hle_friends.c",
+        "0c358e6f9ba785847bdebb04db4502aea4fad5a3ca3fc6478556f001bdacf94f",
+    ),
+    (
+        "host/hle_glslc.c",
+        "5d3e7e91bdd5b2ab381c370f2120a6b11c9ee5ca03e4c82504629002059b1f10",
+    ),
+    (
+        "host/hle_mods.c",
+        "ce69c210b1477dca5105a433897aa802f7151714c543cc9676bd584e3ac458b4",
+    ),
+    (
+        "host/hle_offline.c",
+        "8ad8a950fb45597d11d598ae4bc9782d392033df8d588c99298ac706b86459c8",
+    ),
+    (
+        "host/hle_table.c",
+        "4794c421197a32a3d46e7416e31282186106c63894cb94230efd8f537a45dc1d",
+    ),
+    (
+        "gfx/nvn/dmsh_chain.c",
+        "fe2bc9ce09dcdba4cc82d511fb90dc0fb69bd70a241eaec5066218956c02d1c4",
+    ),
+    (
+        "gfx/nvn/dmsh_chain.h",
+        "5fdb6a5c05e5f6bc16c351d87e5b1cd8d019c93143dbc5424356051ad2a84803",
+    ),
+    (
+        "host/net_socket.h",
+        "76a18ceae537951cb56d44f06e8e458b7be8c21b99f6f2fc9122795af831b621",
+    ),
+    (
+        "host/hle_net.h",
+        "998148a739af5fb9c9abef953f067efbb1ee5b8ae3165d1f772ae511f35a736b",
+    ),
+    (
         "host/hle_sf.c",
         "8ebb5e5361f2efb53aff295d353089f45c20cb063014c8be3424de158e63de72",
     ),
@@ -364,13 +412,14 @@ fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
     if value not in ('packed', 'kept', 'verified'): raise Error(f'Invalid {mode} result')
     return value
 
-def _feo_unpack(mode, dst, ks, siblings=None):
+def _feo_unpack(mode, dst, ks, siblings=None, *, expected=None):
     groups, args = [('-', ks)], []
     if siblings is not None: groups.extend(siblings.items())
     for scope, layers in groups:
         for k in layers:
             args.extend([k.nup.path, str(k.index), '1' if k.partial else '0', k.nup.toc_sha.hex()])
             if siblings is not None: args.append(str(scope))
+    if expected is not None: args.append(str(expected))
     return _feo_run(mode, dst, args)
 
 def romfs_bytes(n, k, base):
@@ -383,8 +432,8 @@ def survey(n, k, base, dst):
         (
             "def exefs(k, dst):",
             "\ndef display_label(k):",
-            r#"def exefs(k, dst):
-    _feo_unpack('nup-exefs', dst, [k])
+            r#"def exefs(k, dst, expected=None):
+    _feo_unpack('nup-exefs', dst, [k], expected=expected)
 
 def pack(ks, img, say=print, step=lambda s: None):
     step('checking the image' if img.is_file() else 'unpacking')
@@ -426,6 +475,21 @@ def pack(ks, img, say=print, step=lambda s: None):
         let end = start + package[start..].find(to).context("Missing NUP boundary")?;
         package.replace_range(start..end, body);
     }
+    // Validate the selected program with a bounded NPDM reader inside the
+    // same Rust operation that publishes ExeFS, including on cache hits.
+    replace(
+        &mut package,
+        "    npdm = require_code(k)\n    if (pid := program_id(k.nup.read(npdm), f'{k.name} exefs/main.npdm')) != app: raise Error(f'{k.name}: program ID {pid:016X}, the base is {app:016X}')",
+        "    require_code(k)",
+    )?;
+    let from = package
+        .find("    _remove_entry(out / 'extract.key')")
+        .context("Missing NSP cache marker")?;
+    let to = from
+        + package[from..]
+            .find("    how = pack(own,")
+            .context("Missing RomFS publication")?;
+    package.replace_range(from..to, "    exefs(k, out / 'ExeFS', expected=app)\n");
     fs::write(path, package)?;
     let folder = tree.join("dm/mac");
     let entry = tree.join("scripts/build_ipa_from_nsp.py");
@@ -481,6 +545,34 @@ def survey_dump(src, out, under=None, siblings=None):
                 .with_context(|| format!("Missing {to}"))?;
         driver.replace_range(start..end, body);
     }
+    // Reuse the Rust folder index for program lookups and add-on ownership.
+    // The profile resolver still decides which edition to present by default.
+    replace(
+        &mut driver,
+        "        app, vers, dlc = pack_dump.scan(dump)\n        progs = pack_dump.programs(dump)",
+        r#"        index = json.loads(_feo_pack('dump-scan', dump))
+        app, aoc_base = index['app'], index['aoc_base']
+        base = Path(index['base']) if index['base'] is not None else None
+        vers = {v: Path(p) for v, p in index['updates']}
+        dlc = {tid: Path(p) for tid, p in index['dlc']}
+        progs = {i: Path(p) for i, p, _ in index['programs']}
+        ids = {i: pid for i, _, pid in index['programs']}"#,
+    )?;
+    for line in [
+        "            _, aoc_base = pack_dump.identities(dump, app, vers)\n",
+        "        _, aoc_base = pack_dump.identities(dump, app, vers)\n",
+        "        base = pack_dump.base_of(dump)\n",
+    ] {
+        replace(&mut driver, line, "")?;
+    }
+    replace(
+        &mut driver,
+        "for i, p in sorted(progs.items()) if pack_dump.program_id(p / 'exefs/main.npdm') == first",
+        "for i in sorted(ids) if ids[i] == first",
+    )?;
+    let program = "pack_dump.program_id(progs[sel] / 'exefs/main.npdm')";
+    ensure!(driver.matches(program).count() == 2, "Missing edition IDs");
+    driver = driver.replace(program, "ids[sel]");
     let survey = driver
         .find("def survey_nup(")
         .context("Missing NUP survey")?;
@@ -552,6 +644,17 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     for unit in PARTS {
         adapt(tree, unit).with_context(|| format!("Adapting {unit}"))?;
     }
+    // Start the optional descriptor sampler only in the executable. A
+    // constructor on the Rust archive would also start it in GPU-only dylibs
+    // that have no host logger and may be unloaded while it is running.
+    let entry = host.join("main.c");
+    let mut source = fs::read_to_string(&entry)?;
+    replace(
+        &mut source,
+        "int main(int argc, char **argv) {",
+        "int main(int argc, char **argv) {\n    extern void feo_fdstat_init(void);\n    feo_fdstat_init();",
+    )?;
+    fs::write(entry, source)?;
     // Worker stacks are offsets in the current ARM32 auxiliary pool. Drop
     // cached offsets before that pool is reused by a new guest.
     let arm32 = host.join("hle_arm32.c");
@@ -632,9 +735,15 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         table.symlink_metadata()?.is_file(),
         "Missing Metal library table"
     );
+    // Bind the same pinned translation-chain tag used by the offline tools.
+    let header = fs::read_to_string(tree.join("dm/gfx/nvn/dmsh_chain.h"))?;
+    let chain = Regex::new(r#"(?m)^#define DMSH_CHAIN "([0-9a-f]{12})"$"#)?
+        .captures(&header)
+        .context("Missing shader translation chain")?;
     let lib = host.join("libfeo.a");
     run(Command::new("rustc")
         .env("FEO_MSL_TABLE", &table)
+        .env("FEO_SHADER_CHAIN", &chain[1])
         .args([
             "--cfg",
             "feo_host_msl",

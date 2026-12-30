@@ -15,6 +15,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cpu=$(cat "$tree/.feo-cpu")
 # The input stub must be the only device backend in the audio fixture.
+export FEO_SHADER_CHAIN=$(awk -F'"' '/^#define DMSH_CHAIN / {print $2}' "$gfx/nvn/dmsh_chain.h")
 FEO_MSL_TABLE="$host/gen/msl-macosx/host_msl_gen.rs" rustc --edition=2024 \
     --crate-type=staticlib --emit=metadata --cfg feo_host_msl -Dwarnings \
     -Cpanic=abort -Ctarget-cpu="$cpu" native/lib.rs -o "$work/production.rmeta"
@@ -39,6 +40,19 @@ run fs_case -I.. t_fs_case.c ../hle_bigstack.c ../save_sync.c
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c
 run sparse t_sparse_layout.c
+cat >"$work/chain.c" <<'C'
+#include "dmsh_chain.h"
+#include <string.h>
+extern const char *dm_sh_chain(void);
+int main(void) {
+    const char *chain = dm_sh_chain();
+    if (!chain || strcmp(chain, DMSH_CHAIN)) return 1;
+    for (int i = 0; i < 200; ++i)
+        if (dm_sh_chain() != chain) return 1;
+    return 0;
+}
+C
+run chain -I../nvn "$work/chain.c"
 i=0
 while [ "$i" -lt 200 ]; do
     "$host/gen/dmhost" --check-tables >"$work/tables" 2>&1

@@ -4,7 +4,7 @@ The target is a Rust application and game host on Apple silicon macOS. The AppKi
 
 ## Measure what remains
 
-The latest M4 Max inventory contains 56 C, 12 Objective-C, one C++ and four assembly objects. The 69 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
+The latest M4 Max inventory contains 48 C, 12 Objective-C, one C++ and four assembly objects. The 61 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
 
 Run `./setup.sh` from this branch, then inspect the actual host with the package test.
 
@@ -23,15 +23,15 @@ The report lists first-party C, Objective-C, C++ and assembly objects by path. I
 
 ### Where to continue
 
-Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. The staged 32-bit teardown resets the worker stack pool before another session. The account registry and haptics routing are Rust. Account service calls and the physical haptics backend still use the upstream host.
+Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. The staged 32-bit teardown resets the worker stack pool before another session. Rust also owns the account registry and guest account services, friends and offline service handlers, module diagnostics and the libc import table. The descriptor sampler starts at host entry only when `DM_FD_LOG` requests it. Haptics routing is Rust. The physical haptics backend, front end and much of the thread scheduler remain in the upstream host.
 
-Use `native/force.rs` and `native/checks/stack_alloc.sh` for callbacks in the Mach-O `__DATA,swforce` section. Include tables in `REGISTRATIONS` so the linker retains them. Check ordinary and guarded stacks. The service dispatcher reads a different section, `__DATA,swsf`. The installer and package test verify its four Rust registrations and the private audio entry form a contiguous array.
+Use `native/force.rs` and `native/checks/stack_alloc.sh` for callbacks in the Mach-O `__DATA,swforce` section. Include tables in `REGISTRATIONS` so the linker retains them. Direct libc imports use `__DATA,swhle` and 16-byte entries. Check ordinary and guarded stacks. The service dispatcher reads a different section, `__DATA,swsf`. The installer and package test verify its four Rust registrations and the private audio entry form a contiguous array. The package test also checks the byte size of each of the three sections against the pinned inventory.
 
-The Metal adapter redirects five pinned headers to Rust for pipeline formats, D16 clears, sampler borders, GPU clock policy and GPU memory maps. Header changes do not remove a linked object. The standalone C prewarm parser still uses inline format helpers. Most of `nvn_mtl.m`, the GL and Vulkan front ends and the SPIR-V adapter remain.
+Rust supplies the shader translation-chain ID from the pinned header and handles the guest GLSLC callbacks. The Metal adapter redirects five pinned headers to Rust for pipeline formats, D16 clears, sampler borders, GPU clock policy and GPU memory maps. Header changes do not remove a linked object. The standalone C prewarm parser still uses inline format helpers. Most of `nvn_mtl.m`, the GL and Vulkan front ends and the SPIR-V adapter remain.
 
 ## Game preparation
 
-The Rust packer validates NUP tables, resolves programs and update chains, stages control data, decodes selected files, builds and verifies filesystem images, writes survey manifests and stages add-ons. Full verification streams all records and reports damaged entries. The extracted-folder survey publishes a new directory after staging the executable files, NROs, control data and manifest. The prewarm merger preserves first-use order across plain and gzip lists. It warns and skips damaged inputs, including lists over 128 MiB stored or expanded.
+The Rust packer validates NUP tables, resolves programs and update chains, stages control data, decodes selected files, builds and verifies filesystem images, writes survey manifests and stages add-ons. Full verification streams all records and reports damaged entries. Version extraction rechecks the selected program ID before touching the destination, even for a cache hit. It invalidates the previous extraction key under the output lock before publishing code. The folder scanner resolves flat, layered and two-program folders, including add-on ownership. The extracted-folder survey publishes a new directory after staging the executable files, NROs, control data and manifest. The prewarm merger preserves first-use order across plain and gzip lists. It warns and skips damaged inputs, including lists over 128 MiB stored or expanded.
 
 Run these checks after setup.
 

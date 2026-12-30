@@ -18,10 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SLOTS: usize = 8;
+pub(crate) const SLOTS: usize = 8;
 const MAX_NAME: usize = 32;
-const UID_BASE: u64 = 0x7862_6c00_0000_0001;
-const UID_NAMESPACE: u64 = 0x5357_4e41_5449_5645;
+pub(crate) const UID_BASE: u64 = 0x7862_6c00_0000_0001;
+pub(crate) const UID_NAMESPACE: u64 = 0x5357_4e41_5449_5645;
 const DEFAULT_NAMES: [&[u8]; SLOTS] = [
     b"Player",
     b"Player 2",

@@ -5,6 +5,7 @@ mod capabilities;
 mod codec;
 mod dump;
 mod dump_files;
+mod dump_index;
 mod extraction;
 mod files;
 mod host;
@@ -379,6 +380,7 @@ fn main() -> Result<()> {
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),
         Some("dump-survey") => dump::run(&paths()),
+        Some("dump-scan") => dump_index::run(&paths()),
         Some("host") => {
             let root = exe
                 .ancestors()

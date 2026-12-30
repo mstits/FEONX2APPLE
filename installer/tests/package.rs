@@ -113,7 +113,7 @@ impl Fixture<'_> {
                 let expected = if services::REGISTRATIONS.contains(&symbol) {
                     " (__DATA,swsf)"
                 } else if REGISTRATIONS.contains(&symbol) {
-                    " (__DATA,swforce)"
+                    registration_section(symbol)
                 } else {
                     " (__TEXT,__text)"
                 };
@@ -335,6 +335,17 @@ fn package() -> Result<()> {
     );
     fixture.kernels(&lib, &packed)?;
     services::validate(&packed)?;
+    // The resolver walks these sections in fixed strides. A table can be
+    // present by name even when a member is missing or a retired C table
+    // survived the link. Preserve the pinned host's complete inventories.
+    let sections = fixture.run(Command::new("/usr/bin/size").arg("-m").arg(&packed))?;
+    for (section, entries, bytes) in [("swforce", 1475, 32), ("swhle", 602, 16), ("swsf", 5, 16)] {
+        let row = format!("Section {section}: {}", entries * bytes);
+        ensure!(
+            sections.lines().filter(|s| s.trim() == row).count() == 1,
+            "Expected {entries} entries in {section}"
+        );
+    }
     ensure!(
         fixture
             .run(&mut pack)?

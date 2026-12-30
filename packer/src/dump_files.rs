@@ -27,6 +27,62 @@ fn file(path: PathBuf) -> Result<Option<PathBuf>> {
     Ok(kind(&path)?.is_some_and(|t| t.is_file()).then_some(path))
 }
 
+pub(crate) fn directory(path: &Path) -> Result<bool> {
+    Ok(kind(path)?.is_some_and(|t| t.is_dir()))
+}
+
+pub(crate) fn code(src: &Path) -> Result<Option<PathBuf>> {
+    let exefs = src.join("exefs");
+    if directory(&exefs)? {
+        file(exefs.join("main.npdm"))
+    } else {
+        Ok(None)
+    }
+}
+
+fn read_npdm(path: &Path) -> Result<Npdm> {
+    let mut npdm = Npdm::new();
+    io::copy(&mut regular(path)?, &mut npdm)?;
+    Ok(npdm)
+}
+
+pub(crate) fn program_id(path: &Path) -> Result<u64> {
+    read_npdm(path)?
+        .id()
+        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
+}
+
+fn control_dirs(src: &Path, ounce: bool) -> Result<Vec<PathBuf>> {
+    let ctrl = src.join("control");
+    let mut dirs = Vec::new();
+    if directory(&ctrl)? {
+        let edition = ctrl.join("Acd_1");
+        if ounce && directory(&edition)? {
+            dirs.push(edition);
+        }
+        dirs.push(ctrl);
+    }
+    dirs.push(src.to_owned());
+    Ok(dirs)
+}
+
+fn nacp(dirs: &[PathBuf]) -> Result<Option<PathBuf>> {
+    for dir in dirs {
+        if let Some(path) = file(dir.join("control.nacp"))? {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn control(src: &Path, app: u64) -> Result<Option<PathBuf>> {
+    let id = code(src)?
+        .as_deref()
+        .and_then(|path| program_id(path).ok())
+        .unwrap_or(app);
+    nacp(&control_dirs(src, id >> 56 == 4)?)
+}
+
 fn pick_icon(dir: &Path) -> Result<Option<PathBuf>> {
     for label in LABELS {
         let name = format!("icon_{}.dat", label.replace(' ', ""));
@@ -67,27 +123,16 @@ pub(crate) fn stage(src: &Path, out: &Path) -> Result<()> {
 
     // Use the staged NPDM, so the metadata choice matches the copied code.
     // An unrecognized NPDM falls back to the standard control directory.
-    let mut npdm = Npdm::new();
-    io::copy(&mut regular(&exefs.join("main.npdm"))?, &mut npdm)?;
-    let ctrl = src.join("control");
-    let mut dirs = Vec::new();
-    if kind(&ctrl)?.is_some_and(|t| t.is_dir()) {
-        let edition = ctrl.join("Acd_1");
-        if npdm.id().is_ok_and(|id| id >> 56 == 4) && kind(&edition)?.is_some_and(|t| t.is_dir()) {
-            dirs.push(edition);
-        }
-        dirs.push(ctrl);
-    }
-    dirs.push(src.to_owned());
+    let npdm = read_npdm(&exefs.join("main.npdm"))?;
+    let dirs = control_dirs(src, npdm.id().is_ok_and(|id| id >> 56 == 4))?;
 
     // A partial edition directory can supply one file without the other.
-    let (mut nacp, mut icon) = (None, None);
+    let nacp = nacp(&dirs)?;
+    let mut icon = None;
     for dir in dirs {
-        if nacp.is_none() {
-            nacp = file(dir.join("control.nacp"))?;
-        }
-        if icon.is_none() {
-            icon = pick_icon(&dir)?;
+        icon = pick_icon(&dir)?;
+        if icon.is_some() {
+            break;
         }
     }
     if icon.is_none() {

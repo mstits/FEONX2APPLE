@@ -402,7 +402,7 @@ fn identity(path: &Path) -> Result<[u64; 4]> {
             .wrapping_add(m.ctime_nsec() as u64),
     ])
 }
-fn exefs(table: &Table<'_>, p: &[u8], out: &Path) -> Result<&'static str> {
+fn exefs(table: &Table<'_>, p: &[u8], out: &Path, version: bool) -> Result<&'static str> {
     ensure!(
         out.file_name() == Some(OsStr::new("ExeFS")),
         "Unexpected module output path"
@@ -419,6 +419,21 @@ fn exefs(table: &Table<'_>, p: &[u8], out: &Path) -> Result<&'static str> {
         }
     }
     ensure!(!modules.is_empty(), "Empty ExeFS");
+    // A previous NSP extraction may have used this version directory. Drop
+    // its cache marker under the output lock before publishing NUP modules,
+    // even when ExeFS itself is reusable. A cancelled build must never leave
+    // a valid NSP key beside a mixture of new code and old data.
+    let invalidate = || -> Result<()> {
+        if version {
+            let key = out.with_file_name("extract.key");
+            if let Err(err) = fs::remove_file(&key)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(err).context("Cannot invalidate previous extraction");
+            }
+        }
+        Ok(())
+    };
     let old = exists(out)?;
     if old {
         let children = files::children(out)?;
@@ -442,6 +457,7 @@ fn exefs(table: &Table<'_>, p: &[u8], out: &Path) -> Result<&'static str> {
             }
         }
         if reuse {
+            invalidate()?;
             return Ok("kept");
         }
     }
@@ -456,6 +472,7 @@ fn exefs(table: &Table<'_>, p: &[u8], out: &Path) -> Result<&'static str> {
         worker.copy(&x, &mut file)?;
         file.sync_all()?;
     }
+    invalidate()?;
     files::swap(stage.path(), out, old)?;
     Ok("packed")
 }
@@ -489,6 +506,17 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     }
     let parent = out.parent().context("No output parent")?;
     let survey = mode == "nup-survey" || mode == "nup-size";
+    // The build driver supplies the selected program ID after its package.
+    // Standalone extractions without a selection keep the four-field form.
+    let (layers, expected) = if mode == "nup-exefs" && layers.len() == 5 {
+        let program = layers[4]
+            .to_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .context("Invalid expected program ID")?;
+        (&layers[..4], Some(program))
+    } else {
+        (layers, None)
+    };
     let width = if survey { 5 } else { 4 };
     ensure!(
         !layers.is_empty() && layers.len().is_multiple_of(width) && layers.len() <= 64 * width,
@@ -540,6 +568,17 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         }
         return Ok(());
     }
+    if mode == "nup-exefs" {
+        ensure!(selected.len() == 1, "Expected one ExeFS package");
+        if let Some(expected) = expected {
+            scan::require_program(
+                &selected[0].0,
+                selected[0].1,
+                Path::new(&layers[0]),
+                expected,
+            )?;
+        }
+    }
     fs::create_dir_all(parent)?;
     // Sibling programs and DLC share a folder that is also enumerated and
     // pruned by the build driver. Never place lock files among the images.
@@ -549,8 +588,10 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         .open(parent)?;
     lock.try_lock().context("Another NUP build is active")?;
     if mode == "nup-exefs" {
-        ensure!(selected.len() == 1, "Expected one ExeFS package");
-        println!("{}", exefs(&selected[0].0, selected[0].1, &out)?);
+        println!(
+            "{}",
+            exefs(&selected[0].0, selected[0].1, &out, expected.is_some())?
+        );
         return Ok(());
     }
     ensure!(

@@ -2,6 +2,8 @@
 //! dmhost, independently of the small AppKit application.
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("Apple silicon macOS only");
+#[cfg(feo_host_msl)]
+mod account;
 mod account_users;
 mod archive;
 mod audio;
@@ -13,10 +15,16 @@ mod dualsense;
 #[cfg(feo_host_msl)]
 mod error_dialog;
 #[cfg(feo_host_msl)]
+mod fdstat;
+#[cfg(feo_host_msl)]
 mod force;
 mod formats;
+#[cfg(feo_host_msl)]
+mod friends;
 mod game_profile;
 mod gestures;
+#[cfg(feo_host_msl)]
+mod glslc;
 mod gmem;
 #[cfg(feo_host_msl)]
 mod gpu_archive;
@@ -29,6 +37,8 @@ mod input;
 mod input_stream;
 mod irs_service;
 mod layout;
+#[cfg(feo_host_msl)]
+mod libc_table;
 mod mapping;
 #[cfg(feo_host_msl)]
 mod memstat;
@@ -39,10 +49,14 @@ mod mic;
 #[cfg(feo_host_msl)]
 mod mic_usb;
 mod mixer;
+#[cfg(feo_host_msl)]
+mod mod_overlays;
 mod msl_mount;
 #[cfg(feo_host_msl)]
 mod nv_bridge;
 mod nvn_capture;
+#[cfg(feo_host_msl)]
+mod offline;
 mod pacing;
 mod pipeline;
 mod present;
@@ -58,6 +72,8 @@ mod sdk_init;
 mod sdk_worker;
 mod service;
 mod session_events;
+#[cfg(feo_host_msl)]
+mod shader_chain;
 #[cfg(feo_host_msl)]
 mod stack_alloc;
 #[cfg(feo_host_msl)]

@@ -229,7 +229,7 @@ fn install(base: &Path) -> Result<()> {
     services::validate(&host.join("gen/dmhost"))?;
     let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
     for symbol in REGISTRATIONS {
-        let suffix = format!(" (__DATA,swforce) external _{symbol}");
+        let suffix = format!("{} external _{symbol}", registration_section(symbol));
         ensure!(
             syms.lines().any(|s| s.ends_with(&suffix)),
             "Missing registration table {symbol}"
