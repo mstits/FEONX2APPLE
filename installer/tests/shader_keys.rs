@@ -99,6 +99,9 @@ else:
     assert Path(api.__file__) == root / 'scripts/build_ipa_from_nsp.py'
     modes = []
     def audit(event, args):
+        if event == 'subprocess.Popen' and args[1][1:2] == ['fingerprints']:
+            assert Path(args[0]) == packer
+            modes.append('fingerprints')
         if event == 'subprocess.Popen' and args[1][1:2] == ['shader-key']:
             assert Path(args[0]) == packer
             modes.append(args[1][2])
@@ -120,7 +123,7 @@ for seed in (0, 1, 2, 3, 5, 6, 10, 11, 12, 31, 32, 63):
     stage = api.fingerprint('stage', ('files', files), ('tree', pkg), False, tool)
     print(seed, key, generated, side, stage)
 if not reference:
-    assert set(modes) == {'package', 'output', 'files'}, modes
+    assert set(modes) == {'package', 'output', 'fingerprints'}, modes
 
 # A warm split reads the original Python stamps. Exercise generated tables
 # and both possible sources of side tables, including a profile that already

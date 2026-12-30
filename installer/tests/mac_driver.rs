@@ -1,15 +1,14 @@
 //! Exercise the installed Python boundary without a title, GPU work, network
 //! access, or a write to the runtime. Only the fixture's temp folder is used.
-use anyhow::{Context, Result, ensure};
-use sha2::{Digest, Sha256};
-use std::{env, fmt::Write, fs, path::PathBuf, process::Command};
+mod support;
+use anyhow::{Result, ensure};
 
 const TRIALS: &str = r#"
 import contextlib, io, sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
-root, scratch = map(Path, sys.argv[1:])
+root, scratch = Path(sys.argv[1]), Path.cwd()
 sys.path.insert(0, str(root / 'scripts'))
 import build_ipa_from_nsp as d
 
@@ -39,18 +38,25 @@ lock.xlate_embedded = lambda: 'fixture'
 def metal(argv, **kw):
     assert argv == ['xcrun', '-sdk', 'macosx', 'metal', '--version'], argv
     return SimpleNamespace(stdout='Apple metal version 32023.100', returncode=0)
+original_run = d.subprocess.run
 d.subprocess.run = Mock(side_effect=metal)
 assert [row[0] for row in own.other_metal()] == ['metal_macosx']
 assert [k for k in lock.tools_now() if k.startswith('metal_')] == ['metal_macosx']
 assert 'metal_macosx' not in lock.tools_now(False)
 assert d.subprocess.run.call_count == 2
-d.subprocess.run = Mock(side_effect=AssertionError('unexpected external command'))
+def run_cache(argv, **kwargs):
+    assert Path(argv[0]) == root / 'dm/mac/feo-pack' and argv[1] == 'shader-cache', argv
+    assert Path(argv[3]).is_relative_to(scratch) and argv[2] in ('libraries', 'entries')
+    result = original_run(argv, **kwargs)
+    assert result.returncode == 0, result.stderr
+    return result
+d.subprocess.run = Mock(side_effect=run_cache)
 
 # Stub translation and profile probing, retaining the actual reuse decisions,
 # Mac shader library image writer, cache pruning and validation of layer files.
 d.PROG = Mock()
 d.say = lambda message: None
-d.shader_regressions = d.prune_shader_cache = lambda *args: None
+d.shader_regressions = lambda *args: None
 d._seed_hooks.seed_shader_reuse_note = lambda *args: args[8]
 d.chain_files = lambda _: []
 d.translator_key = d.shader_profile_key = d.stale_shaders = lambda *args: None
@@ -103,34 +109,15 @@ for i in range(200):
         assert d.layer_shaders(sys.executable, root, api, api, [], sh, key, work, env, True, mac_out=dest) == dest
     assert d.run.call_count == 1
     assert list(mobile.iterdir()) == [sentinel] and sentinel.read_bytes() == b'leave me alone'
+assert d.subprocess.run.call_count == 160 * 2 * 2  # cold and warm, two checks per full build
 "#;
 
 #[test]
 #[ignore = "requires the installed Mac-only driver"]
 fn mac_driver() -> Result<()> {
-    let base = PathBuf::from(env::var_os("HOME").context("Missing HOME")?)
-        .join("Library/Application Support/NX2AppleRust");
-    let runtime = base.join("runtime").canonicalize()?;
-    let entry = runtime.join("scripts/build_ipa_from_nsp.py");
-    ensure!(entry.symlink_metadata()?.is_file(), "Invalid build driver");
-    let mut digest = String::with_capacity(64);
-    for byte in Sha256::digest(fs::read(&entry)?) {
-        write!(digest, "{byte:02x}")?;
-    }
-    ensure!(
-        fs::read_to_string(runtime.join(".feo-script"))?.trim() == digest,
-        "Changed build driver"
-    );
+    let h = support::Harness::load(&[])?;
     let scratch = tempfile::tempdir()?;
-    let status = Command::new(base.join("python/bin/python3"))
-        .env_clear()
-        .env("HOME", scratch.path())
-        .env("CFFIXED_USER_HOME", scratch.path())
-        .current_dir(scratch.path())
-        .args(["-I", "-B", "-c", TRIALS])
-        .arg(&runtime)
-        .arg(scratch.path())
-        .status()?;
+    let status = h.command(scratch.path(), TRIALS, "installed")?.status()?;
     ensure!(status.success(), "Mac-only driver test failed");
     println!("Mac SDK checks and 200 Mac target, shader build and warm cache rounds passed");
     Ok(())

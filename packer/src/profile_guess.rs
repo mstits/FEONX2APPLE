@@ -12,7 +12,7 @@ type Keys = Vec<(&'static str, String, String)>;
 // Module name, kind, distant patch area, BSS size, shared import IDs.
 type Module = (String, String, bool, u64, Vec<u64>);
 
-fn load_order(name: &str) -> (u8, usize, &str) {
+pub(crate) fn load_order(name: &str) -> (u8, usize, &str) {
     let group = match name {
         "main" => 0,
         "sdk" => 2,

@@ -8,6 +8,7 @@ mod dlc;
 mod index;
 #[path = "nup_labels.rs"]
 mod nup_labels;
+pub(crate) use nup_labels::numeric_prefix;
 #[path = "scan.rs"]
 mod scan;
 #[path = "selection.rs"]

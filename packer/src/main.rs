@@ -4,6 +4,7 @@ compile_error!("The game packer only supports Apple silicon macOS");
 mod capabilities;
 mod check_formats;
 mod codec;
+mod derive;
 mod dump;
 mod dump_files;
 mod dump_image;
@@ -11,19 +12,29 @@ mod dump_index;
 mod dump_prune;
 mod dump_stage;
 mod dump_tree;
+mod existing_build;
 mod extraction;
 mod files;
+mod fingerprints;
 mod host;
 mod languages;
+mod mac_manifest;
 mod metadata;
+mod module_plan;
+mod nacp_meta;
+mod obsolete;
 mod plan;
 mod prewarm;
 mod profile_guess;
 mod profile_writer;
+mod seen_shaders;
 mod settings;
+mod shader_cache;
 mod shader_keys;
+mod shader_rows;
 mod shaders;
 mod versions;
+
 use anyhow::{Context, Result, bail, ensure};
 use files::{Stamp, copies, transfer};
 use plan::Plan;
@@ -389,6 +400,16 @@ fn main() -> Result<()> {
         ) => extraction::run(env::args_os().skip(1).collect()),
         Some("shader-key") => shader_keys::run(&paths()),
         Some("check-formats") => check_formats::run(&paths()),
+        Some("existing-build") => existing_build::run(&paths()),
+        Some("nacp-meta") => nacp_meta::run(&paths()),
+        Some("derive") => derive::run(&paths()),
+        Some("fingerprints") => fingerprints::run(&paths()),
+        Some("module-plan") => module_plan::run(&paths()),
+        Some("mac-manifest") => mac_manifest::run(&paths()),
+        Some("shader-rows") => shader_rows::run(&paths()),
+        Some("seen-shaders") => seen_shaders::run(&paths()),
+        Some("shader-cache") => shader_cache::run(&paths()),
+        Some("obsolete") => obsolete::run(&paths()),
         Some("languages") => languages::run(&paths()),
         Some("profile-guess") => profile_guess::run(&paths()),
         Some("write-profile") => profile_writer::run(&paths()),

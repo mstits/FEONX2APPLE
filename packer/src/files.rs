@@ -155,6 +155,22 @@ impl Stamp {
     }
 }
 
+// Match str.splitlines() for profile and module tables, including old Mac CR.
+pub(crate) fn lines(s: &str) -> impl Iterator<Item = &str> {
+    const EXTRA: [char; 9] = [
+        '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    let mut rows = s.lines().flat_map(|row| row.split(EXTRA)).peekable();
+    std::iter::from_fn(move || {
+        let row = rows.next()?;
+        if row.is_empty() && rows.peek().is_none() && s.ends_with(EXTRA) {
+            None
+        } else {
+            Some(row)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

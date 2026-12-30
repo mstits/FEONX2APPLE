@@ -16,7 +16,16 @@ python="$base/python/bin/python3"
 "$python" -B -I dm/tools/tests/test_nsp_registered_update.py
 "$python" -B -I dm/tools/tests/test_nsp_incremental.py \
     ProvisionalVersionSelection ProvisionalModules SplitShaders ShaderToolFiles \
-    ShaderProfileKey StreamedFingerprints ExtractAocCleanup
+    ShaderProfileKey StreamedFingerprints ExtractAocCleanup \
+    CollectNrosDiscovery DlcOnlyShaders ComputeReaderAdditions
+"$python" -B -I dm/tools/tests/test_nsp_scan.py Scan
+"$python" -B -I dm/tools/tests/test_nsp_existing_build.py \
+    ExistingBuild.test_detects_and_scans_versions_in_numeric_order \
+    ExistingBuild.test_selects_the_requested_version_without_copying_it \
+    ExistingBuild.test_rejects_invalid_missing_mixed_or_corrupt_sibling_build_folder \
+    ExistingBuild.test_packages_take_precedence_over_extract_folder \
+    ExistingBuild.test_refuses_a_different_work_folder_and_accepts_same_work_folder \
+    ExistingBuild.test_main_asks_for_no_keys_and_skips_extraction
 "$python" -B -I dm/tools/tests/test_languages.py
 "$python" -B -I dm/tools/tests/test_profile_guess.py
 "$python" -B -I dm/tools/tests/test_nsp_alias.py
@@ -27,9 +36,12 @@ python="$base/python/bin/python3"
 # update's control file or profile, Mac uses the update label, even if
 # the base has a different version (upstream #953). Only the phone
 # shell packaging test requires a script absent from the Mac export.
+# Give Rust the actual 16 mock ID bytes that the Python test injects
+# into build_id() so both implementations see the same ExeFS metadata.
 sed -e 's/^REPO = Path(__file__).*/REPO = Path.cwd()/' \
     -e "s/'--platform', 'ios'/'--platform', 'mac-app'/" \
     -e "s/('1.2.3', '?', META, label)/('1.1.1', '?', META, label)/" \
+    -e "/^    def test_app_version_is_never_the_base_games_for_an_update/,/^    def test_ipa_settings_read_/s/write_bytes(b'main')/write_bytes(bytes(64) + bytes.fromhex('aa' * 16))/" \
     -e 's/^    def test_ipa_settings_read_/    def phone_only_settings_read_/' \
     dm/tools/tests/test_nsp_nup.py >"$work/nup_mac.py"
 "$python" -B -I "$work/nup_mac.py" \

@@ -44,7 +44,9 @@ pub(crate) const LANGS: [&str; 18] = [
     "zh-Hant", "zh-Hans", "pt-BR", "pl", "th",
 ];
 
-fn names(path: &Path) -> Result<Dictionary> {
+// Empty slots and invalid text have different meanings to the app title
+// selector. Keep all 32 compressed slots even though only 18 have locale tags.
+pub(crate) fn control_titles(path: &Path) -> Result<Vec<Option<String>>> {
     static INVALID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\pL\pM\pN\pP\pS ]").unwrap());
     let mut data = Vec::new();
     regular(path)?
@@ -67,12 +69,23 @@ fn names(path: &Path) -> Result<Dictionary> {
             area = &inflated[..0x6000];
         }
     }
+    Ok(area
+        .chunks_exact(0x300)
+        .map(|entry| {
+            let bytes = entry[..0x200].split(|b| *b == 0).next().unwrap();
+            std::str::from_utf8(bytes)
+                .ok()
+                .filter(|s| !INVALID.is_match(s))
+                .map(str::to_owned)
+        })
+        .collect())
+}
+
+fn names(path: &Path) -> Result<Dictionary> {
     let mut result = Dictionary::new();
-    for (lang, entry) in LANGS.into_iter().zip(area.chunks_exact(0x300)) {
-        let bytes = entry[..0x200].split(|b| *b == 0).next().unwrap();
-        if let Ok(name) = std::str::from_utf8(bytes)
+    for (lang, entry) in LANGS.into_iter().zip(control_titles(path)?) {
+        if let Some(name) = entry
             && !name.is_empty()
-            && !INVALID.is_match(name)
         {
             result.insert(lang.into(), name.into());
         }

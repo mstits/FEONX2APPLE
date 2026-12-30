@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const TABLES: [&str; 4] = [
+pub(crate) const TABLES: [&str; 4] = [
     "shader_map.tsv",
     "shader_facts.tsv",
     "shader_pairs.tsv",
@@ -158,7 +158,7 @@ fn render(input: &Value) -> Result<String> {
     Ok(out)
 }
 
-fn exists(path: &Path) -> Result<bool> {
+pub(crate) fn exists(path: &Path) -> Result<bool> {
     match path.symlink_metadata() {
         Ok(meta) => {
             ensure!(meta.is_file(), "Invalid profile file {}", path.display());

@@ -452,17 +452,18 @@ fn shaders(driver: &mut String) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn apply(tree: &Path) -> Result<()> {
-    let entry = tree.join("scripts/build_ipa_from_nsp.py");
-    let mut script = fs::read_to_string(&entry)?;
+pub(crate) fn adapt(script: &mut String) -> Result<()> {
+    settings(script)?;
+    pipeline(script)?;
+    shaders(script)
+}
+
+pub(crate) fn tools(tree: &Path) -> Result<()> {
     let hooks = tree.join("dm/tools/build_seed_hooks.py");
     let mut seed = crate::pinned(
         &hooks,
         "09c492b541d2b37c5eacb7178583019bee2ff2751376109495222029c9a3f139",
     )?;
-    settings(&mut script)?;
-    pipeline(&mut script)?;
-    shaders(&mut script)?;
     edit(
         &mut seed,
         &[
@@ -555,6 +556,5 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         fs::write(path, source)?;
     }
     fs::write(hooks, seed)?;
-    fs::write(entry, script)?;
     Ok(())
 }

@@ -124,7 +124,12 @@ pub(crate) fn stage(src: &Path, out: &Path) -> Result<Npdm> {
     // Use the staged NPDM, so the metadata choice matches the copied code.
     // An unrecognized NPDM falls back to the standard control directory.
     let npdm = read_npdm(&exefs.join("main.npdm"))?;
-    let dirs = control_dirs(src, npdm.id().is_ok_and(|id| id >> 56 == 4))?;
+    stage_control(src, out, npdm.id().is_ok_and(|id| id >> 56 == 4))?;
+    Ok(npdm)
+}
+
+pub(crate) fn stage_control(src: &Path, out: &Path, ounce: bool) -> Result<()> {
+    let dirs = control_dirs(src, ounce)?;
 
     // A partial edition directory can supply one file without the other.
     let nacp = nacp(&dirs)?;
@@ -143,7 +148,7 @@ pub(crate) fn stage(src: &Path, out: &Path) -> Result<Npdm> {
             files::transfer(&source, &out.join(dest))?;
         }
     }
-    Ok(npdm)
+    Ok(())
 }
 
 #[cfg(test)]

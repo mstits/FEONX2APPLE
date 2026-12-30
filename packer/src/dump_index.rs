@@ -45,7 +45,7 @@ impl Paths {
     }
 }
 
-fn updates(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
+pub(crate) fn updates(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
     let mut paths = Paths::default();
     for dir in directories(&root.join("updates"))? {
         let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
@@ -67,7 +67,7 @@ fn complete(src: &Path) -> Result<bool> {
 }
 
 // Only a valid pair takes precedence over base/ or a flat folder.
-fn programs(root: &Path) -> Result<Vec<(u64, PathBuf, u64)>> {
+pub(crate) fn programs(root: &Path) -> Result<Vec<(u64, PathBuf, u64)>> {
     let first = root.join("game_switch1");
     let second = root.join("game_switch2");
     if complete(&first)?
