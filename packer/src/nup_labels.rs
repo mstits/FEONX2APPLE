@@ -10,7 +10,7 @@ use std::{
 
 // NACP versions may have a build suffix. Only their leading one to three
 // decimal components are part of the bundle version.
-fn numeric_prefix(bytes: &[u8]) -> &str {
+pub(crate) fn numeric_prefix(bytes: &[u8]) -> &str {
     let mut end = 0;
     for component in 0..3 {
         let mut next = end;

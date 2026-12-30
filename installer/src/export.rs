@@ -132,6 +132,8 @@ fn mac_input(name: &str) -> bool {
             fixture,
             "test_nsp_alias.py"
                 | "test_nsp_dump.py"
+                | "test_nsp_existing_build.py"
+                | "test_nsp_scan.py"
                 | "test_nsp_incremental.py"
                 | "test_nsp_nup.py"
                 | "test_nsp_registered_update.py"

@@ -37,6 +37,20 @@ cargo test --locked --release -p feo-pack --test folder_benchmark -- --ignored -
 
 The test alternates which packer goes first across ten workloads, with 100 flat and 100 layered image pairs. It compares the output bytes, input digest and report. Timings include process startup and publication. The test does not require a speedup to pass.
 
+## Mac build operations
+
+The following M4 Max medians compare the pinned Python implementation with individual Rust commands on synthetic data. Each measurement includes Rust process startup. These are separate operations, so their timings do not predict how long a whole build takes.
+
+| Operation | Python | Rust |
+| --- | ---: | ---: |
+| Prune a warm shader cache with 32,768 records | 22.18 ms | 10.88 ms |
+| Compare 16,384 shader table rows | 31.39 ms | 13.95 ms |
+| Compare 64 shader table rows | 0.52 ms | 3.63 ms |
+| Scan an image with about 10,240 module inventory entries | 19.03 ms | 3.66 ms |
+| Scan an image with 80–119 entries | 0.31 ms | 2.73 ms |
+
+The small inputs show why the driver batches file lists, metadata and table comparisons. The cache run alternated 200 pairs and checked the retained rows. The shader tests cover malformed input, duplicate rows and first-difference diagnostics.
+
 ## Host and Metal comparisons
 
 The dispatcher tests compare 200 batches of guest calls and 200 import sets. Counter reads into x29 or x30 must update the saved guest pair on the guest stack. Writing the host frame's x30 slot would replace the gate return address. The assembly fixture tests that intentional difference from the previous host along with x18 and the zero register. Four clock timebases each receive 256 trials.

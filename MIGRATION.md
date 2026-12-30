@@ -47,17 +47,23 @@ The Rust version planner chooses the newest numeric version by default, checks f
 
 Rust selects the language from update or base control data, then falls back to the seed language list. It chooses provisional profile settings from the survey and publishes a new `game.tsv` after the tables. Existing hand edits survive. A Mac update uses its own display version or registered version, then its update label. The Mac test harness runs the six synthetic update cases with that rule and leaves out the phone shell packaging test.
 
+The Mac driver now batches file fingerprints, existing-build discovery, derived profile publication, executable module inventories, sibling plans, version and icon selection, and last-build records through `feo-pack`. It still obtains some facts through Python, including virtual RomFS streams, live NUP objects, module imports and constants in profile scripts. A profile cache hit preserves the current shader tables and manual edits. Do not change the order of the driver adapters without rerunning `compose_mac_driver` against the pinned tree.
+
+Rust compares generated shader tables, detects optional and compute changes, selects previously seen shaders, checks reports and prunes the active Mac cache using the system SQLite library. A busy cache, malformed usage list or damaged image defers cleanup. Only dated build and pipeline generations older than the current build are candidates for removal from `obsolete/`. Unknown entries stay in place. Redirected cleanup directories are refused.
+
 Run these checks after setup.
 
 ```sh
 cargo test --locked -p feo-pack
 cargo test --locked --release -p feo-install --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
+cargo test --locked -p feo-install --bin feo-install -- --include-ignored
+cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
 ```
 
 The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The Mac checks cover 268 profile surveys, 200 provisional writes and retries, 252 control selections, 81 language spellings and 200 build target and shader cache rounds.
 
-Python still coordinates the build, gathers module and filesystem facts, locates and derives profiles, rewrites guest modules and manages shader conversion. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
+Python still coordinates the build, gathers module and filesystem facts, locates profiles, rewrites guest modules and manages shader conversion and pipeline compilation. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
 
 Synthetic packaging and a GPU round trip do not establish title compatibility. Keep package contents, personal settings, hardware logs and save data out of Git.

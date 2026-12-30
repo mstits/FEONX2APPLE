@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_INDEX: u64 = 512 << 20;
+pub(crate) const MAX_INDEX: u64 = 512 << 20;
 const MAX_STAMP: u64 = 128 << 20;
 const MAX_PATH: usize = 64 << 10;
 const EXAMPLES: usize = 20;
@@ -115,7 +115,7 @@ fn cached(file: File, ident: &str) -> Result<Option<Report>> {
     }
 }
 
-fn guest_path(image: &Image, parents: &[u32], mut index: u32) -> Result<String> {
+pub(crate) fn guest_path(image: &Image, parents: &[u32], mut index: u32) -> Result<String> {
     let mut parts = Vec::new();
     let mut length = 0;
     while index != 0 {

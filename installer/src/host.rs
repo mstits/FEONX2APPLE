@@ -384,167 +384,28 @@ fn redirect(path: &Path, names: &[&str], suffix: &str) -> Result<()> {
     fs::write(path, text)?;
     Ok(())
 }
-fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
-    dump_adapter::apply(tree)?;
-    let path = tree.join("scripts/pack_nup.py");
-    let mut package = pinned(
-        &path,
-        "a929bc4cd6a3035ecbb6019a81960ef272beba75178af58cd0d0f98daadf6839",
-    )?;
-    // The driver retains Package objects for downstream callers. Rust selects
-    // the layout from the original inputs, checking their table digests each
-    // time. Map positions back to those objects without copying game data.
-    for (from, to, body) in [
-        (
-            "class Sink:",
-            "\ndef program_id(",
-            r#"def verify(n, say=print):
-    import subprocess
-    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', 'nup-verify', n.path, n.toc_sha.hex()]
-    try:
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace') as proc:
-            last = ''
-            for line in proc.stdout:
-                last = line.rstrip('\n')
-                if not last.isdecimal(): say(last)
-            if proc.wait() or not last.isdecimal(): raise Error(f'{n.path}: NUP verification failed')
-            return int(last)
-    except OSError as e: raise Error(str(e)) from e
+type Adapter = fn(&mut String) -> Result<()>;
+const DRIVER_STAGES: &[(&str, Adapter)] = &[
+    ("shader_keys", shader_keys::adapt),
+    ("versions", versions::adapt),
+    ("languages", languages::adapt),
+    ("profile_writer", profile_writer::adapt),
+    ("mac_driver", mac_driver::adapt),
+    ("existing_build", existing_build::adapt),
+    ("nacp_meta", nacp_meta::adapt),
+    ("derive", derive::adapt),
+    ("fingerprints", fingerprints::adapt),
+    ("module_plan", module_plan::adapt),
+    ("mac_manifest", mac_manifest::adapt),
+    ("shader_rows", shader_rows::adapt),
+    ("seen_shaders", seen_shaders::adapt),
+    ("shader_cache", shader_cache::adapt),
+];
 
-"#,
-        ),
-        (
-            "def nacp_ids(k):",
-            "\ndef sibling_romfs(",
-            r#"def scan(n, program=None):
-    args = []
-    for source in getattr(n, 'nups', (n,)):
-        args.extend([source.path, source.toc_sha.hex()])
-    result = _feo_run('nup-scan', '-' if program is None else str(program), args)
-    def package(i): return None if i is None else n.packages[i]
-    def mapping(items): return {key: package(i) for key, i in items}
-    layout = {idx: (pid, package(base), mapping(versions))
-              for idx, pid, base, versions in result['programs']}
-    for i, partial, under in result['updates']:
-        n.packages[i].partial, n.packages[i].under = partial, package(under)
-    app, base, versions = layout.pop(result['selected'])
-    n.application, n.aoc_base = result['application'], result['aoc_base']
-    n.siblings, n.multi_program = layout, result['multi_program']
-    return app, base, versions, mapping(result['dlc'])
-
-"#,
-        ),
-        (
-            "def romfs_bytes(n, k, base):",
-            "\ndef require_code(k):",
-            r#"def _feo_run(mode, dst, args):
-    import json, subprocess
-    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, dst, *args]
-    try:
-        result = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
-    except OSError as e:
-        raise Error(str(e)) from e
-    value = result.stdout.strip()
-    if result.returncode: raise Error(result.stderr.strip().removeprefix('Error: ') or f'{mode} failed')
-    if mode in ('nup-scan', 'nup-control', 'nup-label'):
-        try: return json.loads(value)
-        except ValueError as e: raise Error(f'Invalid {mode} result') from e
-    if mode in ('nup-size', 'nup-survey') and value.isdecimal(): return int(value)
-    if value not in ('packed', 'kept', 'verified'): raise Error(f'Invalid {mode} result')
-    return value
-
-def _feo_unpack(mode, dst, ks, siblings=None, *, expected=None):
-    groups, args = [('-', ks)], []
-    if siblings is not None: groups.extend(siblings.items())
-    for scope, layers in groups:
-        for k in layers:
-            args.extend([k.nup.path, str(k.index), '1' if k.partial else '0', k.nup.toc_sha.hex()])
-            if siblings is not None: args.append(str(scope))
-    if expected is not None: args.append(str(expected))
-    return _feo_run(mode, dst, args)
-
-def romfs_bytes(n, k, base):
-    return _feo_unpack('nup-size', '-', romfs_of(k, base), sibling_romfs(n, k))
-
-def survey(n, k, base, dst):
-    return _feo_unpack('nup-survey', dst, romfs_of(k, base), sibling_romfs(n, k))
-"#,
-        ),
-        (
-            "def exefs(k, dst):",
-            "\ndef display_label(k):",
-            r#"def exefs(k, dst, expected=None):
-    _feo_unpack('nup-exefs', dst, [k], expected=expected)
-
-def pack(ks, img, say=print, step=lambda s: None):
-    step('checking the image' if img.is_file() else 'unpacking')
-    return _feo_unpack('nup-romfs', img, ks)
-"#,
-        ),
-        (
-            "def icon_of(meta):",
-            "\ndef romfs_of(k, base):",
-            r#"def control(k, out, fallback=None, base=None, *, say=print):
-    sources = {'fallback': fallback, 'selected': k, 'base': base}
-    args = []
-    for role, src in sources.items():
-        if src is not None and (role == 'selected' or src is not k):
-            args.extend([role, src.nup.path, str(src.index), src.nup.toc_sha.hex()])
-    report = _feo_run('nup-control', out, args)
-    for role, src in sources.items():
-        if role in report and say is not None and not src._meta_reported:
-            for msg in report[role]: say(f'{src.name}: {msg}')
-            src._meta_reported = True
-
-"#,
-        ),
-        (
-            "def pack_dlc(n, app, dlc, aoc, say=print):",
-            "\ndef main():",
-            r#"def pack_dlc(n, app, dlc, aoc, say=print):
-    args = [str(n.aoc_base if n.aoc_base is not None else app + 0x1000)]
-    groups = {}
-    for k in dlc.values():
-        groups.setdefault(k.nup, []).append(str(k.index))
-    for source, indexes in groups.items():
-        args.extend([source.path, source.toc_sha.hex(), ','.join(indexes)])
-    _feo_run('nup-dlc', aoc, args)
-"#,
-        ),
-    ] {
-        let start = package.find(from).context("Missing NUP entry")?;
-        let end = start + package[start..].find(to).context("Missing NUP boundary")?;
-        package.replace_range(start..end, body);
-    }
-    // Validate the selected program with a bounded NPDM reader inside the
-    // same Rust operation that publishes ExeFS, including on cache hits.
-    replace(
-        &mut package,
-        "    npdm = require_code(k)\n    if (pid := program_id(k.nup.read(npdm), f'{k.name} exefs/main.npdm')) != app: raise Error(f'{k.name}: program ID {pid:016X}, the base is {app:016X}')",
-        "    require_code(k)",
-    )?;
-    let from = package
-        .find("    _remove_entry(out / 'extract.key')")
-        .context("Missing NSP cache marker")?;
-    let to = from
-        + package[from..]
-            .find("    how = pack(own,")
-            .context("Missing RomFS publication")?;
-    package.replace_range(from..to, "    exefs(k, out / 'ExeFS', expected=app)\n");
-    nup_label::adapt(&mut package)?;
-    fs::write(path, package)?;
-    let folder = tree.join("dm/mac");
-    let entry = tree.join("scripts/build_ipa_from_nsp.py");
+fn prepare_driver(entry: &Path) -> Result<String> {
     let mut driver = pinned(
-        &entry,
+        entry,
         "eec1e259d8a906c51bd3fcb8f53c337b89c80c56f189e93aa250213c6008721d",
-    )?;
-    // Only resolve edition metadata from the family the user selected. This
-    // includes packages from split inputs, but excludes detached records.
-    replace(
-        &mut driver,
-        "        if k is None: return None\n        app_pkg = pack_nup.app_package(n)",
-        "        if k not in n.packages or (sbase is not None and sbase not in n.packages): return None\n        app_pkg = pack_nup.app_package(n)",
     )?;
     for (from, to, body) in [
         (
@@ -717,13 +578,186 @@ def build_mac_host(repo, out, env, logs, g):
         "            rmtree(work / stale)",
         "            if stale == 'aoc' and fam.get('dump'): pack_dump.pack_dlc(app, {}, work / 'aoc')\n            else: rmtree(work / stale)",
     )?;
-    shader_keys::adapt(&mut driver)?;
-    versions::adapt(&mut driver)?;
-    languages::adapt(&mut driver)?;
-    profile_writer::adapt(&mut driver)?;
-    fs::write(entry, driver)?;
+    // Work on one in-memory script. Earlier stages establish the Mac ABI
+    // that later ones consume. Never publish a partially adapted driver.
+    for (stage, adapt) in DRIVER_STAGES {
+        adapt(&mut driver).with_context(|| format!("Preparing Mac build stage {stage}"))?;
+    }
+    // Invalidate table promotion proofs if the Rust comparator changes.
+    let rows = hash(include_bytes!("../../packer/src/shader_rows.rs"));
+    driver.push_str(&format!("\n# feo shader tables {rows}\n"));
+    Ok(driver)
+}
+
+#[test]
+#[ignore = "requires the pinned checkout and Python 3.14"]
+fn compose_mac_driver() -> Result<()> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/scripts/build_ipa_from_nsp.py");
+    let driver = prepare_driver(&path)?;
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("build.py");
+    fs::write(&entry, driver)?;
+    run(Command::new("python3.14")
+        .args(["-I", "-m", "py_compile"])
+        .arg(entry))
+}
+
+fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
+    dump_adapter::apply(tree)?;
+    let path = tree.join("scripts/pack_nup.py");
+    let mut package = pinned(
+        &path,
+        "a929bc4cd6a3035ecbb6019a81960ef272beba75178af58cd0d0f98daadf6839",
+    )?;
+    // The driver retains Package objects for downstream callers. Rust selects
+    // the layout from the original inputs, checking their table digests each
+    // time. Map positions back to those objects without copying game data.
+    for (from, to, body) in [
+        (
+            "class Sink:",
+            "\ndef program_id(",
+            r#"def verify(n, say=print):
+    import subprocess
+    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', 'nup-verify', n.path, n.toc_sha.hex()]
+    try:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace') as proc:
+            last = ''
+            for line in proc.stdout:
+                last = line.rstrip('\n')
+                if not last.isdecimal(): say(last)
+            if proc.wait() or not last.isdecimal(): raise Error(f'{n.path}: NUP verification failed')
+            return int(last)
+    except OSError as e: raise Error(str(e)) from e
+
+"#,
+        ),
+        (
+            "def nacp_ids(k):",
+            "\ndef sibling_romfs(",
+            r#"def scan(n, program=None):
+    args = []
+    for source in getattr(n, 'nups', (n,)):
+        args.extend([source.path, source.toc_sha.hex()])
+    result = _feo_run('nup-scan', '-' if program is None else str(program), args)
+    def package(i): return None if i is None else n.packages[i]
+    def mapping(items): return {key: package(i) for key, i in items}
+    layout = {idx: (pid, package(base), mapping(versions))
+              for idx, pid, base, versions in result['programs']}
+    for i, partial, under in result['updates']:
+        n.packages[i].partial, n.packages[i].under = partial, package(under)
+    app, base, versions = layout.pop(result['selected'])
+    n.application, n.aoc_base = result['application'], result['aoc_base']
+    n.siblings, n.multi_program = layout, result['multi_program']
+    return app, base, versions, mapping(result['dlc'])
+
+"#,
+        ),
+        (
+            "def romfs_bytes(n, k, base):",
+            "\ndef require_code(k):",
+            r#"def _feo_run(mode, dst, args):
+    import json, subprocess
+    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, dst, *args]
+    try:
+        result = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
+    except OSError as e:
+        raise Error(str(e)) from e
+    value = result.stdout.strip()
+    if result.returncode: raise Error(result.stderr.strip().removeprefix('Error: ') or f'{mode} failed')
+    if mode in ('nup-scan', 'nup-control', 'nup-label'):
+        try: return json.loads(value)
+        except ValueError as e: raise Error(f'Invalid {mode} result') from e
+    if mode in ('nup-size', 'nup-survey') and value.isdecimal(): return int(value)
+    if value not in ('packed', 'kept', 'verified'): raise Error(f'Invalid {mode} result')
+    return value
+
+def _feo_unpack(mode, dst, ks, siblings=None, *, expected=None):
+    groups, args = [('-', ks)], []
+    if siblings is not None: groups.extend(siblings.items())
+    for scope, layers in groups:
+        for k in layers:
+            args.extend([k.nup.path, str(k.index), '1' if k.partial else '0', k.nup.toc_sha.hex()])
+            if siblings is not None: args.append(str(scope))
+    if expected is not None: args.append(str(expected))
+    return _feo_run(mode, dst, args)
+
+def romfs_bytes(n, k, base):
+    return _feo_unpack('nup-size', '-', romfs_of(k, base), sibling_romfs(n, k))
+
+def survey(n, k, base, dst):
+    return _feo_unpack('nup-survey', dst, romfs_of(k, base), sibling_romfs(n, k))
+"#,
+        ),
+        (
+            "def exefs(k, dst):",
+            "\ndef display_label(k):",
+            r#"def exefs(k, dst, expected=None):
+    _feo_unpack('nup-exefs', dst, [k], expected=expected)
+
+def pack(ks, img, say=print, step=lambda s: None):
+    step('checking the image' if img.is_file() else 'unpacking')
+    return _feo_unpack('nup-romfs', img, ks)
+"#,
+        ),
+        (
+            "def icon_of(meta):",
+            "\ndef romfs_of(k, base):",
+            r#"def control(k, out, fallback=None, base=None, *, say=print):
+    sources = {'fallback': fallback, 'selected': k, 'base': base}
+    args = []
+    for role, src in sources.items():
+        if src is not None and (role == 'selected' or src is not k):
+            args.extend([role, src.nup.path, str(src.index), src.nup.toc_sha.hex()])
+    report = _feo_run('nup-control', out, args)
+    for role, src in sources.items():
+        if role in report and say is not None and not src._meta_reported:
+            for msg in report[role]: say(f'{src.name}: {msg}')
+            src._meta_reported = True
+
+"#,
+        ),
+        (
+            "def pack_dlc(n, app, dlc, aoc, say=print):",
+            "\ndef main():",
+            r#"def pack_dlc(n, app, dlc, aoc, say=print):
+    args = [str(n.aoc_base if n.aoc_base is not None else app + 0x1000)]
+    groups = {}
+    for k in dlc.values():
+        groups.setdefault(k.nup, []).append(str(k.index))
+    for source, indexes in groups.items():
+        args.extend([source.path, source.toc_sha.hex(), ','.join(indexes)])
+    _feo_run('nup-dlc', aoc, args)
+"#,
+        ),
+    ] {
+        let start = package.find(from).context("Missing NUP entry")?;
+        let end = start + package[start..].find(to).context("Missing NUP boundary")?;
+        package.replace_range(start..end, body);
+    }
+    // Validate the selected program with a bounded NPDM reader inside the
+    // same Rust operation that publishes ExeFS, including on cache hits.
+    replace(
+        &mut package,
+        "    npdm = require_code(k)\n    if (pid := program_id(k.nup.read(npdm), f'{k.name} exefs/main.npdm')) != app: raise Error(f'{k.name}: program ID {pid:016X}, the base is {app:016X}')",
+        "    require_code(k)",
+    )?;
+    let from = package
+        .find("    _remove_entry(out / 'extract.key')")
+        .context("Missing NSP cache marker")?;
+    let to = from
+        + package[from..]
+            .find("    how = pack(own,")
+            .context("Missing RomFS publication")?;
+    package.replace_range(from..to, "    exefs(k, out / 'ExeFS', expected=app)\n");
+    nup_label::adapt(&mut package)?;
+    fs::write(path, package)?;
+    let folder = tree.join("dm/mac");
+    let entry = tree.join("scripts/build_ipa_from_nsp.py");
+    let driver = prepare_driver(&entry)?;
+    mac_driver::tools(tree)?;
     profile_guess::apply(tree)?;
-    mac_driver::apply(tree)?;
+    fs::write(entry, driver)?;
     for name in ["feo-runner", "feo-pack"] {
         run(Command::new("cargo")
             .env("MACOSX_DEPLOYMENT_TARGET", "26.6")

@@ -46,7 +46,7 @@ pub(crate) struct Entry<'a> {
     pub(crate) start: u64,
     pub(crate) size: u64,
     pub(crate) directory: bool,
-    damaged: bool,
+    pub(crate) damaged: bool,
 }
 
 impl Image {
@@ -125,7 +125,7 @@ impl Image {
             damaged: row[23] != 0,
         }
     }
-    fn contains(&self, marker: &str) -> Result<bool> {
+    pub(crate) fn contains(&self, marker: &str) -> Result<bool> {
         ensure!(
             !marker.starts_with(['/', '\\']) && !marker.contains('\0'),
             "Invalid marker"

@@ -14,7 +14,7 @@ use std::{
 
 // Python repr(str) quotes and escapes each path in the package's name list.
 // Unicode separators and controls are nonprinting, except ordinary space.
-fn quoted(out: &mut String, s: &str) {
+pub(crate) fn quoted(out: &mut String, s: &str) {
     static HIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}]").unwrap());
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -47,7 +47,7 @@ fn quoted(out: &mut String, s: &str) {
     out.push(quote);
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut result = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         write!(result, "{byte:02x}").unwrap();
@@ -55,7 +55,7 @@ fn hex(bytes: &[u8]) -> String {
     result
 }
 
-fn digest(path: &Path, buf: &mut [u8]) -> io::Result<sha2::digest::Output<Sha256>> {
+pub(crate) fn digest(path: &Path, buf: &mut [u8]) -> io::Result<sha2::digest::Output<Sha256>> {
     let mut file = File::options()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)

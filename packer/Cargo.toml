@@ -16,3 +16,4 @@ tempfile = "3"
 flate2 = "1"
 ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
 lz4_flex = { version = "1.0.1", default-features = false, features = ["std"] }
+rusqlite = { version = "0.44.0", default-features = false }
