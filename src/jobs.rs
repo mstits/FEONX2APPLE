@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const ENGINE: &str = "94bb0371e3642edfda683d71a9e68686cacf34f3-5d4ba22e7a2e";
+const ENGINE: &str = include_str!("../native/engine-id");
 pub fn root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
         .ok_or_else(|| Error::other("Home folder unavailable"))?
@@ -47,15 +47,46 @@ fn dump(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Result<Command> {
-    let engine = root.join("engine");
-    if fs::read_to_string(engine.join(".engine-id"))
-        .unwrap_or_default()
-        .trim()
-        != ENGINE
+fn installed(root: &Path) -> Result<PathBuf> {
+    let error = || Error::other("Install the matching engine with setup.sh");
+    let root = root.canonicalize().map_err(|_| error())?;
+    let engine = root.join("runtime").canonicalize().map_err(|_| error())?;
+    if engine.parent() != Some(root.as_path())
+        || !engine
+            .file_name()
+            .is_some_and(|s| s.as_encoded_bytes().starts_with(b"host-"))
+        || fs::read_to_string(engine.join(".engine-id"))
+            .unwrap_or_default()
+            .trim()
+            != ENGINE.trim()
+        || fs::read_to_string(engine.join(".feo-revision"))
+            .unwrap_or_default()
+            .trim()
+            != env!("FEO_REVISION")
+        || !engine
+            .join("dm/host/gen/dmhost")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
     {
-        return Err(Error::other("Install the matching engine with setup.sh"));
+        return Err(error());
     }
+    Ok(engine)
+}
+
+pub fn runtime_label() -> &'static str {
+    let cpu = root()
+        .and_then(|root| installed(&root))
+        .and_then(|p| fs::read_to_string(p.join(".feo-cpu")))
+        .unwrap_or_default();
+    match cpu.trim() {
+        "apple-m4" => "Rust host  ·  M4 Max",
+        "apple-m1" => "Rust host  ·  Apple silicon",
+        _ => "Setup required for builds",
+    }
+}
+
+fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Result<Command> {
+    let engine = installed(root)?;
     let cache = root.join("Cache");
     DirBuilder::new()
         .recursive(true)

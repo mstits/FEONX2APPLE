@@ -1,0 +1,11 @@
+fn main() {
+    println!("cargo:rerun-if-changed=native");
+    let version = std::process::Command::new("/bin/sh")
+        .arg("native/id.sh")
+        .output()
+        .expect("calculate the local engine revision");
+    assert!(version.status.success());
+    let id = std::str::from_utf8(&version.stdout).unwrap().trim();
+    assert!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    println!("cargo:rustc-env=FEO_REVISION={id}");
+}

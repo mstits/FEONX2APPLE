@@ -65,7 +65,8 @@ pub fn summary() -> String {
         .map(|d| d.name().to_string())
         .unwrap_or_else(|| "Unavailable".into());
     format!(
-        "Metal     {gpu}\nCoreAudio     {}",
+        "Metal     {gpu}      ·      {}\nCoreAudio     {}",
+        crate::jobs::runtime_label(),
         audio().unwrap_or_else(|| "Default output unavailable".into())
     )
 }
@@ -76,10 +77,12 @@ fn device_smoke() {
     use objc2_metal::{MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue};
     let device = MTLCreateSystemDefaultDevice().unwrap();
     let q = device.newCommandQueue().unwrap();
-    let b = q.commandBuffer().unwrap();
-    b.commit();
-    b.waitUntilCompleted();
-    assert_eq!(b.status(), MTLCommandBufferStatus::Completed);
+    for _ in 0..200 {
+        let b = q.commandBuffer().unwrap();
+        b.commit();
+        b.waitUntilCompleted();
+        assert_eq!(b.status(), MTLCommandBufferStatus::Completed);
+        assert!(audio().is_some());
+    }
     println!("{}", summary());
-    assert!(audio().is_some());
 }

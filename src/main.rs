@@ -58,10 +58,12 @@ define_class!(
  fn launch(&self,_:&NSNotification){self.show();
      if std::env::args_os().nth(1).is_some_and(|a|a=="--smoke-test"){
          let panel=self.panel();
-         panel.busy(true,true);
+         for _ in 0..200{
+             panel.busy(true,true);
          assert!(!panel.play.isEnabled() && panel.cancel.isEnabled());
          panel.busy(false,false);
          assert!(panel.build.isEnabled() && panel.bake.state()==1);
+         }
          println!("{}",panel.devices.stringValue());
          NSApplication::sharedApplication(self.mtm()).terminate(None);
      }

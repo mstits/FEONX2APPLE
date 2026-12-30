@@ -25,7 +25,7 @@ Check = namedtuple('Check', 'name prefixes command cwd sync')
 CHECKS = (
     Check('patch queue', ('patches/', '.upstream-ref'), 'python3 tools/engine.py check', '.', False),
     Check('tools', ('tools/',), 'python3 -m unittest discover tools/tests', '.', True),
-    Check('Mac launcher', ('src/', 'Cargo.', 'package.sh', 'setup.sh', '.github/workflows/macos.yml'), 'cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && ./package.sh', '.', False),
+    Check('Mac launcher', ('src/', 'native/', 'build.rs', 'Cargo.', 'package.sh', 'setup.sh', '.github/workflows/macos.yml'), 'cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace && ./package.sh', '.', False),
 )
 
 

@@ -47,7 +47,7 @@ class ChecksFor(unittest.TestCase):
 
     def test_each_area_runs_its_own_check(self):
         self.assertEqual(names(['tools/engine.py']), ['tools'])
-        for path in ['Cargo.toml','Cargo.lock','src/jobs.rs','package.sh','setup.sh']:
+        for path in ['Cargo.toml','Cargo.lock','build.rs','native/lib.rs','src/jobs.rs','package.sh','setup.sh']:
             self.assertEqual(names([path]), ['Mac launcher'])
         self.assertEqual(names(['patches/series','tools/engine.py','src/main.rs']), ['patch queue','tools','Mac launcher'])
         self.assertIn('cargo test --locked', H.CHECKS[-1].command)

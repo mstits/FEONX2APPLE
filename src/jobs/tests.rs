@@ -47,10 +47,17 @@ fn dump_layout_and_symlink() {
 fn command_is_mac_only_with_literal_paths() {
     let t = Temp::new();
     let root = &t.0;
-    fs::create_dir(root.join("engine")).unwrap();
+    let engine = root.join("host-fixture");
+    fs::create_dir_all(engine.join("dm/host/gen")).unwrap();
+    symlink(&engine, root.join("runtime")).unwrap();
     let path = root.join("$(whoami) & name");
     assert!(build_command(root, &path, root, true).is_err());
-    fs::write(root.join("engine/.engine-id"), ENGINE).unwrap();
+    fs::write(engine.join(".engine-id"), ENGINE).unwrap();
+    assert!(installed(root).is_err());
+    fs::write(engine.join("dm/host/gen/dmhost"), b"test").unwrap();
+    fs::write(engine.join(".feo-revision"), "old").unwrap();
+    assert!(installed(root).is_err());
+    fs::write(engine.join(".feo-revision"), env!("FEO_REVISION")).unwrap();
     for bake in [true, false] {
         let cmd = build_command(root, &path, root, bake).unwrap();
         let args = cmd.get_args().collect::<Vec<_>>();
