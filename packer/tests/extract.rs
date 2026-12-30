@@ -507,3 +507,190 @@ fn outputs_do_not_follow_links_or_replace_unrelated_data() -> Result<()> {
     assert_eq!(fs::read(&target)?, b"important");
     Ok(())
 }
+
+fn probe(root: &Path, mode: &str, layers: &[(&Layer, &str)]) -> Result<std::process::Output> {
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_feo-pack"));
+    cli.current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .arg(mode)
+        .arg(root);
+    for (layer, scope) in layers {
+        cli.arg(&layer.path)
+            .arg(layer.index.to_string())
+            .arg(if layer.partial { "1" } else { "0" })
+            .arg(&layer.digest)
+            .arg(scope);
+    }
+    Ok(cli.output()?)
+}
+#[test]
+fn survey_and_disk_estimates() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let base = fixture(
+        root,
+        "base.nup",
+        &[(b"romfs/a", b"keep"), (b"romfs/x/hidden", b"pruned")],
+        false,
+    )?;
+    let other = fixture(
+        root,
+        "second.nup",
+        &[(b"romfs/a", b"conflict"), (b"romfs/z", b"Z")],
+        true,
+    )?;
+    for i in 0..200usize {
+        let run = tempfile::tempdir_in(root)?;
+        let out = run.path();
+        let bytes = vec![i as u8; i];
+        let mut patch = fixture(
+            root,
+            "patch.nup",
+            &[
+                (b"REMOVED-FILES.txt", b"x/hidden\n"),
+                (b"romfs/dir/m.NRO", &bytes),
+            ],
+            i % 2 == 1,
+        )?;
+        patch.partial = true;
+        let layers = [(&base, "-"), (&patch, "-"), (&other, "2")];
+        let estimate = probe(out, "nup-size", &layers)?;
+        assert!(estimate.status.success(), "{estimate:?}");
+        assert_eq!(String::from_utf8(estimate.stdout)?, format!("{}\n", 13 + i));
+        assert_eq!(fs::read_dir(out)?.count(), 0);
+        let survey = probe(out, "nup-survey", &layers)?;
+        assert!(survey.status.success(), "{survey:?}");
+        assert_eq!(survey.stdout, b"3\n");
+        let prefix = format!("{i:02x}").repeat(i.min(32));
+        assert_eq!(
+            fs::read_to_string(out.join("romfs_manifest.tsv"))?,
+            format!(
+                "# path\tbytes\tfirst 32 bytes (hex)\n/a\t4\t6b656570\n/dir/m.NRO\t{i}\t{prefix}\n/z\t1\t5a\tprogram:2\n"
+            )
+        );
+        assert_eq!(fs::read(out.join("romfs_nro/dir/m.NRO"))?, bytes);
+        assert_eq!(fs::read_dir(out)?.count(), 2);
+    }
+    Ok(())
+}
+#[test]
+fn invalid_survey_leaves_no_modules() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let out = tempfile::tempdir_in(root)?;
+    let module = fixture(
+        root,
+        "corrupt module.nup",
+        &[(b"romfs/z.nro", b"data")],
+        false,
+    )?;
+    File::options()
+        .write(true)
+        .open(&module.path)?
+        .write_all_at(b"x", module.blob as u64)?;
+    let malformed = fixture(root, "bad name.nup", &[(b"romfs/bad\trow", b"data")], true)?;
+    for (layer, scope) in [
+        (&module, "-"),
+        (&malformed, "-"),
+        (&module, "4096"),
+        (&module, "1"),
+    ] {
+        let survey = probe(out.path(), "nup-survey", &[(layer, scope)])?;
+        assert_eq!(survey.status.code(), Some(1));
+        assert_eq!(fs::read_dir(out.path())?.count(), 0);
+    }
+    Ok(())
+}
+
+fn addon(root: &Path, slot: usize, bytes: &[u8]) -> Result<Layer> {
+    let mut layer = fixture(
+        root,
+        &format!("extra-{slot}.nup"),
+        &[(b"romfs/data", bytes)],
+        false,
+    )?;
+    let mut body = fs::read(&layer.path)?;
+    let end = 128 + size(&body, 16);
+    set64(&mut body, 128 + 48, 0x1000 + slot);
+    body[128 + 48 + 24] = 2;
+    let digest = Sha256::digest(&body[128..end]);
+    body[24..56].copy_from_slice(&digest);
+    layer.digest.clear();
+    for b in digest {
+        write!(layer.digest, "{b:02x}")?;
+    }
+    fs::write(&layer.path, body)?;
+    Ok(layer)
+}
+
+fn run_dlc(root: &Path, groups: &[&Layer], expected: &str) -> Result<()> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_feo-pack"));
+    cmd.current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .args(["nup-dlc", "aoc", "4096"]);
+    for l in groups {
+        cmd.arg(&l.path).arg(&l.digest).arg("0");
+    }
+    let out = cmd.output()?;
+    if expected == "error" {
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+    } else {
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout)?.trim(), expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn addon_set_publish_and_repair() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let out = root.join("aoc");
+    fs::create_dir(&out)?;
+    fs::write(out.join("1.img"), b"old cache")?;
+    fs::write(out.join("8.img"), b"removed")?;
+    let fixed = addon(root, 1, b"base")?;
+    for i in 0..200 {
+        let data = format!("test {i}");
+        let current = addon(root, 2, data.as_bytes())?;
+        run_dlc(root, &[&fixed, &current], "packed")?;
+        let id = fs::metadata(&out)?.ino();
+        run_dlc(root, &[&current, &fixed], "kept")?;
+        assert_eq!(id, fs::metadata(&out)?.ino());
+        assert_eq!(fs::read_dir(&out)?.count(), 4);
+        assert_eq!(
+            image(&fs::read(out.join("1.img"))?)[b"data".as_slice()],
+            b"base"
+        );
+        assert_eq!(
+            image(&fs::read(out.join("2.img"))?)[b"data".as_slice()],
+            data.as_bytes()
+        );
+    }
+    let old = fs::read(out.join("1.img"))?;
+    let id = fs::metadata(&out)?.ino();
+    let other = addon(root, 3, b"lost")?;
+    File::options()
+        .write(true)
+        .open(&other.path)?
+        .write_all_at(b"!", other.blob as u64)?;
+    run_dlc(root, &[&fixed, &other], "error")?;
+    run_dlc(root, &[&fixed, &fixed], "error")?;
+    assert_eq!(fs::metadata(&out)?.ino(), id);
+    assert_eq!(fs::read(out.join("1.img"))?, old);
+    let link = out.join("5.img");
+    symlink(&fixed.path, &link)?;
+    run_dlc(root, &[&fixed], "error")?;
+    assert_eq!(fs::read_link(&link)?, fixed.path);
+    fs::remove_file(link)?;
+    fs::write(out.join("keep"), b"unrelated")?;
+    run_dlc(root, &[&fixed], "error")?;
+    assert_eq!(fs::read(out.join("keep"))?, b"unrelated");
+    fs::remove_file(out.join("keep"))?;
+    run_dlc(root, &[&fixed], "packed")?;
+    assert_eq!(fs::read_dir(&out)?.count(), 2);
+    Ok(())
+}

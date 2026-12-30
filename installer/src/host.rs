@@ -4,6 +4,70 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/memstat.m",
+        "cf474c6a1b9c2a2d6994e3791badff72c97565659fa957a9e962d44409fac1ef",
+    ),
+    (
+        "host/dm.h",
+        "90efc845b4086ec77a07a6e8799882953a57f4e1dd3bffb3a9710047429d7ce0",
+    ),
+    (
+        "host/hle_haptics.c",
+        "8808df05fd4c211eae5ac56c7a016df0f413bc8272d44d721a43052678618ce3",
+    ),
+    (
+        "host/hle_haptics.h",
+        "42f74969d8dcd0113fd34218d251b4b3b6326bba9160fc8d3b6064bb1c4a2070",
+    ),
+    (
+        "host/dm_input.h",
+        "e4af2b61cd57a52f36b2f647df6d1aebb385a792b3d89eeb7fca118ff2087f1b",
+    ),
+    (
+        "gfx/nvn/nvn_capture.c",
+        "84d908008dfeae1bc84f8a6711279fdaad0a1134648c649e7a28a3d6c8d228ed",
+    ),
+    (
+        "gfx/nvn/nvn_capture.h",
+        "12d11ecf5aafd233b47bf441f95dfb046119504cec914b98ccfc3e69e1600a5c",
+    ),
+    (
+        "gfx/nvn/nvn_obj.h",
+        "3d284ca8cf516bf55c38adc81fe2491b5c0acd344df76472a76cad5d96356db9",
+    ),
+    (
+        "gfx/nvn/nvn_accel.h",
+        "4301609b9ba62b4d13819076be7d8700643dfc04ca44e54cf6defdc3b86bc389",
+    ),
+    (
+        "gfx/nvn/nvn_raytrace.h",
+        "d7775219accedf35ba836bc99f48dde100cf8b204b2fba68c4f223cbdfe0839d",
+    ),
+    (
+        "host/sysprof.m",
+        "665ebe157bd77c2f46d9a05a8e38128707621107941baf3a25f9a563648d6ed0",
+    ),
+    (
+        "host/sysprof.h",
+        "2ac4a128bc976950470ec93640507e6e512cdb54c9b0edc29567cd4b2c12dc2b",
+    ),
+    (
+        "host/audio_input.c",
+        "c8df2fe973b949694fae149c869de8392cb74840e91902d4d96854be1f61b859",
+    ),
+    (
+        "gfx/nvn/msl_mount.c",
+        "6d6c932279247686efafb7d7dc86dd193e46ea36ce200526d7fad228321c9cf0",
+    ),
+    (
+        "gfx/nvn/msl_image.h",
+        "f108e556b37d2a1ecdbae330f6fc3cda0964e48311a87f4188d57bed2450a9aa",
+    ),
+    (
+        "gfx/msl_mount.h",
+        "39c53a3d4ed62f426cb31c464eb0a0ff7db00b32c1e0a68663c1d920e3998288",
+    ),
+    (
         "host/game_profile.c",
         "5d9e718b206aceaaf1e6993de0c4be2a01be9b092e5084c8350c753dd599719b",
     ),
@@ -158,32 +222,61 @@ fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
     // across the boundary. The packer reopens and validates each input.
     for (from, to, body) in [
         (
-            "def exefs(k, dst):",
-            "\ndef tree(ks):",
-            r#"def _feo_unpack(mode, dst, ks):
+            "def romfs_bytes(n, k, base):",
+            "\ndef require_code(k):",
+            r#"def _feo_run(mode, dst, args):
     import subprocess
-    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, dst]
-    for k in ks:
-        cmd.extend([k.nup.path, str(k.index), '1' if k.partial else '0', k.nup.toc_sha.hex()])
+    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, dst, *args]
     try:
         result = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
     except OSError as e:
         raise Error(str(e)) from e
     value = result.stdout.strip()
+    if mode in ('nup-size', 'nup-survey') and not result.returncode and value.isdecimal(): return int(value)
     if result.returncode or value not in ('packed', 'kept', 'verified'):
         raise Error(result.stderr.strip() or 'NUP extraction failed')
     return value
 
-def exefs(k, dst):
-    _feo_unpack('nup-exefs', dst, [k])
+def _feo_unpack(mode, dst, ks, siblings=None):
+    groups, args = [('-', ks)], []
+    if siblings is not None: groups.extend(siblings.items())
+    for scope, layers in groups:
+        for k in layers:
+            args.extend([k.nup.path, str(k.index), '1' if k.partial else '0', k.nup.toc_sha.hex()])
+            if siblings is not None: args.append(str(scope))
+    return _feo_run(mode, dst, args)
+
+def romfs_bytes(n, k, base):
+    return _feo_unpack('nup-size', '-', romfs_of(k, base), sibling_romfs(n, k))
+
+def survey(n, k, base, dst):
+    return _feo_unpack('nup-survey', dst, romfs_of(k, base), sibling_romfs(n, k))
 "#,
         ),
         (
-            "def entries(ks):",
+            "def exefs(k, dst):",
             "\ndef localized(payload):",
-            r#"def pack(ks, img, say=print, step=lambda s: None):
+            r#"def exefs(k, dst):
+    _feo_unpack('nup-exefs', dst, [k])
+
+def pack(ks, img, say=print, step=lambda s: None):
     step('checking the image' if img.is_file() else 'unpacking')
     return _feo_unpack('nup-romfs', img, ks)
+"#,
+        ),
+        ("def removed_files(k):", "\ndef romfs_of(k, base):", ""),
+        (
+            "def pack_dlc(n, app, dlc, aoc, say=print):",
+            "\ndef main():",
+            r#"def pack_dlc(n, app, dlc, aoc, say=print):
+    if not dlc: return
+    args = [str(n.aoc_base if n.aoc_base is not None else app + 0x1000)]
+    groups = {}
+    for k in dlc.values():
+        groups.setdefault(k.nup, []).append(str(k.index))
+    for source, indexes in groups.items():
+        args.extend([source.path, source.toc_sha.hex(), ','.join(indexes)])
+    _feo_run('nup-dlc', aoc, args)
 "#,
         ),
     ] {
@@ -198,6 +291,27 @@ def exefs(k, dst):
         &entry,
         "eec1e259d8a906c51bd3fcb8f53c337b89c80c56f189e93aa250213c6008721d",
     )?;
+    let survey = driver
+        .find("def survey_nup(")
+        .context("Missing NUP survey")?;
+    let start = survey
+        + driver[survey..]
+            .find("    rows, seen =")
+            .context("Missing NUP survey walk")?;
+    let end = start
+        + driver[start..]
+            .find("\ndef check_aarch64(")
+            .context("Missing NUP survey boundary")?;
+    driver.replace_range(
+        start..end,
+        r#"    try:
+        count = pack_nup.survey(n, k, base, out)
+        pack_nup.control(k, out, pack_nup.app_package(n) if base is None else base, say=say)
+        return count
+    except pack_nup.Error as e: raise BuildError(str(e)) from e
+
+"#,
+    );
     // The validated per-machine host is independent of the game profile.
     let start = driver
         .find("\nHOST_DIRS = ")
@@ -339,10 +453,24 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     fs::write(tree.join(".feo-library"), format!("{archive}\n"))?;
     let path = host.join("Makefile");
     let mut text = fs::read_to_string(&path)?;
+    let mut excluded = Vec::new();
+    for &file in EXCLUDED {
+        ensure!(
+            file == "host/audio_input_ios.m" || PINS.iter().any(|pin| pin.0 == file),
+            "Missing source pin for {file}"
+        );
+        excluded.push(match file.strip_prefix("host/") {
+            Some(leaf) => leaf.to_owned(),
+            None => format!("../{file}"),
+        });
+    }
     replace(
         &mut text,
         "HOST_SRC = $(SRC) $(GFX)",
-        "HOST_SRC = $(filter-out audio_input_ios.m dualsense_mic_mac.c session_events.c game_profile.c save_sync_apple.m audio_input_dualsense_mac.m audio_input_mac.m,$(SRC)) $(filter-out ../gfx/nvn/nvn_tex.c ../gfx/tex/nvn_deswizzle.c ../gfx/nvn/nvn_arch_trim.c ../gfx/tex/nvn_fmt_mtl.c ../gfx/nvn/host_msl.m ../gfx/tex/nvn_deswizzle_gpu.m ../gfx/nvn/nvn_gpuarchiver.m,$(GFX))",
+        &format!(
+            "HOST_SRC = $(filter-out {},$(SRC) $(GFX))",
+            excluded.join(" ")
+        ),
     )?;
     replace(
         &mut text,

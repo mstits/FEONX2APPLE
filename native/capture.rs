@@ -22,39 +22,39 @@ const MAX_CAPACITY: u32 = 96_000;
 // span concurrent accesses by the producer and consumer.
 #[repr(C)]
 pub struct Ring {
-    samples: *mut i16,
-    capacity: u32,
-    mask: u32,
-    head: *const AtomicU32,
-    tail: *const AtomicU32,
+    pub(crate) samples: *mut i16,
+    pub(crate) capacity: u32,
+    pub(crate) mask: u32,
+    pub(crate) head: *const AtomicU32,
+    pub(crate) tail: *const AtomicU32,
 }
 
 #[repr(C)]
 pub struct Stream {
-    ring: Ring,
-    state: *const AtomicI32,
-    gain: *const AtomicU32,
-    user_gain: *const AtomicU32,
-    captured: *const AtomicU64,
-    dropped: *const AtomicU64,
+    pub(crate) ring: Ring,
+    pub(crate) state: *const AtomicI32,
+    pub(crate) gain: *const AtomicU32,
+    pub(crate) user_gain: *const AtomicU32,
+    pub(crate) captured: *const AtomicU64,
+    pub(crate) dropped: *const AtomicU64,
 }
 
 #[repr(C)]
 pub struct Clock {
-    rate: f64,
-    next_output: f64,
-    frame: u64,
-    previous: f32,
-    initialized: u32,
+    pub(crate) rate: f64,
+    pub(crate) next_output: f64,
+    pub(crate) frame: u64,
+    pub(crate) previous: f32,
+    pub(crate) initialized: u32,
 }
 
 #[repr(C)]
 pub struct Levels {
-    samples: u64,
-    pre_squares: u64,
-    post_squares: u64,
-    pre_peak: u32,
-    post_peak: u32,
+    pub(crate) samples: u64,
+    pub(crate) pre_squares: u64,
+    pub(crate) post_squares: u64,
+    pub(crate) pre_peak: u32,
+    pub(crate) post_peak: u32,
 }
 
 const _: () = {

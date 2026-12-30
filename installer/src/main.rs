@@ -78,7 +78,6 @@ const PARTS: &[&str] = &[
     "pacing",
     "mapping",
     "primitive",
-    "capture",
     "formats",
     "video",
     "renderer",
@@ -94,7 +93,7 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
     match unit {
         "mixer" => mixer::apply(tree),
         "controls" | "mapping" => controls::apply(tree, unit),
-        "audio" | "capture" | "video" => media::apply(tree, unit),
+        "audio" | "video" => media::apply(tree, unit),
         "formats" | "renderer" | "pacing" | "primitive" => graphics::apply(tree, unit),
         _ => bail!("Unknown component {unit}"),
     }

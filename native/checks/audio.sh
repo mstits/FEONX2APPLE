@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
-mode=${1:-audio}
+mode=audio
 cpu=${FEO_CPU:-native}
 install=${FEO_INSTALL:-"$PWD/target/release/feo-install"}
 host="$work/dm/host"
@@ -81,32 +81,6 @@ trial_run() {
         "$work/trials" "$@"
     fi
 }
-
-capture_trials() {
-    # Expose the fixture clock and timer for deterministic diagnostic samples.
-    # t_audio_input provides in-process stubs for every recording platform hook.
-    sed -i '' -e '/^static uint64_t monotonic_ns(/s/^static //' \
-        -e '/^static feo_capture_clock capture_clock;/s/^static //' "$host/audio_input.c"
-    clang $flags -O2 -mcpu="$cpu" -Wall -Werror -Dmain=mock_suite \
-        -c "$tests/t_audio_input.c" -o "$work/input.o"
-    trial_build -C link-arg="$work/input.o" "$@"
-    DM_MIC=1 DM_MIC_GAIN=1.375 trial_run
-    DM_MIC=1 trial_run stress
-}
-
-if [ "$mode" = capture ]; then
-    capture_trials > "$work/reference"
-    cp engine/dm/host/audio_input.c "$host/"
-    "$install" adapt capture "$work"
-    "$install" adapt audio "$work"
-    capture_trials --cfg feo_host -C link-arg="$lib" > "$work/result"
-    test -s "$work/reference"
-    cmp "$work/reference" "$work/result"
-    echo 'Capture bit-exact, 200 trials × 6 rates × 4 channel layouts with 3 streams'
-    echo 'SPSC concurrent wraparound passed with 100000 ordered samples'
-    run_suite audio-input audio-in
-    exit 0
-fi
 
 # Export only the fixtures used by the comparison. Both versions take the
 # same SDK command list and traverse the same hardware-free test interfaces.

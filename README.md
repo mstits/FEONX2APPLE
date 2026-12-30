@@ -40,14 +40,16 @@ During extraction the Rust packer rechecks the selected table and verifies the l
 
 ## Migration status
 
+See [the porting checklist](MIGRATION.md) for how to reproduce the inventory from the linked executable and test another replacement.
+
 | Component | Current implementation |
 | --- | --- |
 | Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
-| Graphics | Rust Metal library loading and device cache, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
-| Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture queue processing, DualSense USB microphone setup and YUV conversion |
-| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, touch tracking, game profile loading, coordinated save access, session events, NUP validation and extraction |
+| Graphics | Rust Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
+| Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
+| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP validation, manifests, extraction and DLC image publication |
 | Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, shader selection, game app assembly and code signing |
 | Remaining work | The external build pipeline uses Python for package selection, profile discovery, game module rewriting, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 

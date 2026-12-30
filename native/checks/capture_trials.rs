@@ -40,15 +40,6 @@ struct Counters {
     last_report_ns: AtomicU64,
 }
 const _: () = assert!(size_of::<Counters>() == 128);
-#[cfg(feo_host)]
-#[repr(C)]
-struct Clock {
-    rate: f64,
-    next_output: f64,
-    frame: u64,
-    previous: f32,
-    initialized: u32,
-}
 type Notify = unsafe extern "C" fn(*mut c_void);
 unsafe extern "C" {
     fn dm_audio_input_open(format: i32, ch: i32, rate: i32, n: i32) -> *mut Counters;
@@ -62,7 +53,7 @@ unsafe extern "C" {
     fn dm_audio_input_set_notify(s: *mut Counters, callback: Option<Notify>, ctx: *mut c_void);
     fn monotonic_ns() -> u64;
     #[cfg(feo_host)]
-    static mut capture_clock: Clock;
+    fn invalidate_capture_clock();
 }
 
 struct Stream(NonNull<Counters>);
@@ -268,7 +259,7 @@ fn malformed() {
     assert_eq!((s.read(&mut out), out), (0, [0, 0]));
     unsafe {
         dm_audio_input_purge(s.ptr());
-        capture_clock.next_output = f64::NEG_INFINITY;
+        invalidate_capture_clock();
     }
     feed(0.25);
     assert_eq!((s.read(&mut out), out), (1, [8192, 0]));

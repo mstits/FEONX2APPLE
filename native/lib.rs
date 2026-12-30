@@ -11,9 +11,13 @@ mod formats;
 mod game_profile;
 #[cfg(feo_host_msl)]
 mod gpu_archive;
+mod haptics;
 mod input;
+mod input_stream;
 mod layout;
 mod mapping;
+#[cfg(feo_host_msl)]
+mod memstat;
 #[cfg(feo_host_msl)]
 mod metal_library;
 #[cfg(feo_host_msl)]
@@ -21,6 +25,8 @@ mod mic;
 #[cfg(feo_host_msl)]
 mod mic_usb;
 mod mixer;
+mod msl_mount;
+mod nvn_capture;
 mod pacing;
 mod present;
 mod primitive;
@@ -30,5 +36,7 @@ mod romfs;
 #[cfg(feo_host_msl)]
 mod save_location;
 mod session_events;
+#[cfg(feo_host_msl)]
+mod sysprof;
 mod texture;
 mod video;

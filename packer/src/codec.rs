@@ -113,7 +113,7 @@ impl Worker {
                     );
                 }
             }
-            2 => self.lz4(x, &mut out)?,
+            2 => self.lz4(x, false, |plain| out.put(plain))?,
             _ => bail!("Unknown package codec"),
         }
         ensure!(
@@ -122,7 +122,33 @@ impl Worker {
         );
         Ok(())
     }
-    fn lz4(&mut self, x: &Extent<'_>, out: &mut Checked<'_, impl Write>) -> Result<()> {
+    // Classification only. Full-file authentication is deferred to copy().
+    pub fn prefix(&mut self, x: &Extent<'_>, buf: &mut [u8; 32]) -> Result<usize> {
+        let n = x.size.min(32) as usize;
+        if n == 0 {
+            return Ok(0);
+        }
+        match x.codec {
+            0 => x.view()?.read_exact(&mut buf[..n])?,
+            1 => StreamingDecoder::new_with_decoder(
+                BufReader::with_capacity(64 << 10, x.view()?),
+                &mut self.zstd,
+            )?
+            .read_exact(&mut buf[..n])?,
+            2 => self.lz4(x, true, |plain| {
+                buf[..n].copy_from_slice(&plain[..n]);
+                Ok(())
+            })?,
+            _ => bail!("Unknown package codec"),
+        }
+        Ok(n)
+    }
+    fn lz4(
+        &mut self,
+        x: &Extent<'_>,
+        prefix: bool,
+        mut consume: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
         let mut table = BufReader::with_capacity(8192, x.view()?);
         let mut h = [0; 16];
         table.read_exact(&mut h)?;
@@ -144,24 +170,27 @@ impl Worker {
         ensure!(pos == start, "Invalid first LZ4B offset");
         let mut payload = x.view()?;
         payload.pos += start;
-        let mut payload = BufReader::with_capacity(128 << 10, payload);
-        for _ in 0..count {
+        let mut payload = BufReader::with_capacity(if prefix { 0 } else { 128 << 10 }, payload);
+        for i in 0..count {
             table.read_exact(&mut bytes)?;
             let end = u64::from_le_bytes(bytes);
             let n = end.checked_sub(pos).context("Reversed LZ4B offsets")?;
-            let size = block.min(out.left);
+            let size = block.min(x.size - i * block);
             ensure!(n > 0 && n <= size && end <= x.stored, "Invalid LZ4B block");
             let input = &mut self.compressed[..n as usize];
             payload.read_exact(input)?;
             if n == size {
-                out.put(input)?
+                consume(input)?
             } else {
                 let plain = &mut self.raw[..size as usize];
                 ensure!(
                     lz4_flex::block::decompress_into(input, plain)? == plain.len(),
                     "Short LZ4B block"
                 );
-                out.put(plain)?;
+                consume(plain)?;
+            }
+            if prefix {
+                return Ok(());
             }
             pos = end;
         }
@@ -220,6 +249,9 @@ mod tests {
                     digest: Sha256::digest(&data).into(),
                 };
                 let mut output = vec![];
+                let mut buf = [0; 32];
+                assert_eq!(worker.prefix(&x, &mut buf)?, 32);
+                assert_eq!(buf, data[..32]);
                 worker.copy(&x, &mut output)?;
                 assert_eq!(output, data);
                 x.stored -= 1;

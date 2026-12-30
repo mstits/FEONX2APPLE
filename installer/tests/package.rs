@@ -154,6 +154,7 @@ fn package() -> Result<()> {
     let runtime = base.join("runtime").canonicalize()?;
     let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
     let packer = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
+    installed(&runtime, ".feo-nup", "scripts/pack_nup.py")?;
     let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
     // Check the linker map as well as the presence of each Rust symbol. A
     // second implementation can otherwise survive behind a weak definition.
@@ -166,23 +167,11 @@ fn package() -> Result<()> {
         .filter_map(|s| s.split_once("/dm/host/gen/obj/").map(|(_, unit)| unit))
         .collect();
     ensure!(!units.is_empty(), "Empty host debug map");
-    for path in [
-        "host/dualsense_mic_mac.c.o",
-        "host/session_events.c.o",
-        "host/audio_input_ios.m.o",
-        "host/game_profile.c.o",
-        "host/save_sync_apple.m.o",
-        "host/audio_input_mac.m.o",
-        "host/audio_input_dualsense_mac.m.o",
-        "gfx/nvn/nvn_gpuarchiver.m.o",
-        "gfx/tex/nvn_deswizzle_gpu.m.o",
-        "gfx/nvn/host_msl.m.o",
-        "gfx/nvn/nvn_tex.c.o",
-        "gfx/nvn/nvn_arch_trim.c.o",
-        "gfx/tex/nvn_fmt_mtl.c.o",
-        "gfx/tex/nvn_deswizzle.c.o",
-    ] {
-        ensure!(!units.contains(path), "Unexpected linked source {path}");
+    for path in EXCLUDED {
+        ensure!(
+            !units.contains(format!("{path}.o").as_str()),
+            "Unexpected linked source {path}"
+        );
     }
     for (label, suffix) in [
         ("C", ".c.o"),
@@ -190,9 +179,15 @@ fn package() -> Result<()> {
         ("C++", ".cpp.o"),
         ("assembly", ".S.o"),
     ] {
+        let mut names: Vec<_> = units
+            .iter()
+            .filter_map(|p| p.strip_suffix(suffix))
+            .collect();
+        names.sort_unstable();
         println!(
-            "First-party {label} objects linked in the game host: {}",
-            units.iter().filter(|p| p.ends_with(suffix)).count()
+            "First-party {label} objects linked in the game host: {}\n  {}",
+            names.len(),
+            names.join(", ")
         );
     }
     let archive = fs::read_to_string(runtime.join(".feo-library"))?;

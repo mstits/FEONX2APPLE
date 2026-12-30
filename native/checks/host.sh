@@ -28,7 +28,7 @@ run presentation t_front_present.c
 run profile -DDM_GAME_PROFILE_IMPL -I.. t_game_profile.c
 run fs -I.. t_fs.c t_fs_stub.c ../hle_bigstack.c ../save_sync.c ../hle_account_users.c
 run fs_case -I.. t_fs_case.c ../hle_bigstack.c ../save_sync.c ../hle_account_users.c
-(lib="$work/headless.a"; run audio -I.. t_audio.c ../hle_bigstack.c ../audio_input.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation)
+(lib="$work/headless.a"; run audio -I.. t_audio.c ../hle_bigstack.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation)
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c
 run sparse t_sparse_layout.c

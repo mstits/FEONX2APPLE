@@ -1,3 +1,3 @@
 #!/bin/sh
-# Share the Rust audio library build and sanitizer flags with the output tests.
-exec "$(dirname "$0")/audio.sh" capture
+# Capture conversions now run against the full Rust stream lifecycle.
+exec "$(dirname "$0")/input_stream.sh"

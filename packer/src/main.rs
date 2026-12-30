@@ -363,7 +363,9 @@ impl Plan {
 fn main() -> Result<()> {
     let exe = env::current_exe()?;
     match env::args().nth(1).as_deref() {
-        Some("nup-exefs" | "nup-romfs") => extraction::run(env::args_os().skip(1).collect()),
+        Some("nup-exefs" | "nup-romfs" | "nup-survey" | "nup-size" | "nup-dlc") => {
+            extraction::run(env::args_os().skip(1).collect())
+        }
         Some("settings") => settings::run(
             &env::args_os()
                 .skip(2)

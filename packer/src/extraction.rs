@@ -1,7 +1,11 @@
 //! Pack the selected program or update layers from a validated NUP inventory.
 //! Names remain bytes. Only ExeFS leaves are ever materialized as local paths.
+#[path = "dlc.rs"]
+mod dlc;
 #[path = "../../src/jobs/nup.rs"]
 mod index;
+#[path = "survey.rs"]
+mod survey;
 use crate::{
     codec::{Extent, Worker},
     files,
@@ -452,14 +456,20 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         anyhow::bail!("Missing NUP output")
     };
     let out = std::env::current_dir()?.join(dest);
+    if mode == "nup-dlc" {
+        println!("{}", dlc::run(&out, layers)?);
+        return Ok(());
+    }
     let parent = out.parent().context("No output parent")?;
+    let survey = mode == "nup-survey" || mode == "nup-size";
+    let width = if survey { 5 } else { 4 };
     ensure!(
-        !layers.is_empty() && layers.len().is_multiple_of(4) && layers.len() <= 256,
+        !layers.is_empty() && layers.len().is_multiple_of(width) && layers.len() <= 64 * width,
         "Invalid NUP layer arguments"
     );
     let mut sources = HashMap::new();
     let mut total = 0usize;
-    for layer in layers.chunks_exact(4) {
+    for layer in layers.chunks_exact(width) {
         let path = PathBuf::from(&layer[0]);
         if let std::collections::hash_map::Entry::Vacant(e) = sources.entry(path.clone()) {
             let source = Source::open(&path)?;
@@ -471,7 +481,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     let mut selected = Vec::new();
     let mut hash = Sha256::new();
     hash.update(b"FEONX2APPLE RomFS v1");
-    for layer in layers.chunks_exact(4) {
+    for layer in layers.chunks_exact(width) {
         let source = &sources[Path::new(&layer[0])];
         let table = source.table()?;
         let index = layer[1]
@@ -492,6 +502,16 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
         hash.update(index.to_le_bytes());
         hash.update([partial as u8]);
         selected.push((table, p, partial));
+    }
+    if survey {
+        let scopes = layers.chunks_exact(width).map(|row| row[4].as_os_str());
+        let groups = survey::groups(selected, scopes)?;
+        if mode == "nup-size" {
+            println!("{}", survey::size(&groups)?);
+        } else {
+            println!("{}", survey::write(&groups, &out)?);
+        }
+        return Ok(());
     }
     fs::create_dir_all(parent)?;
     // Sibling programs and DLC share a folder that is also enumerated and
