@@ -31,22 +31,27 @@ pub(crate) fn folder(path: &Path) -> Result<PathBuf> {
 }
 
 // Resolve the existing part of the destination before creating any missing
-// parent directories. The final rename is exclusive even if another process
-// creates the destination during the survey.
-fn destination(out: &Path, src: &Path, inputs: &[PathBuf]) -> Result<PathBuf> {
+// parent directories. A survey requires a fresh directory. A version build
+// can reuse an existing output, but may never cover any of its image roots.
+pub(crate) fn destination(
+    out: &Path,
+    src: &Path,
+    inputs: &[PathBuf],
+    fresh: bool,
+) -> Result<PathBuf> {
     let out = absolute(out)?;
     let mut parent = out.as_path();
     loop {
         match parent.symlink_metadata() {
             Ok(_) => break,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                ensure!(parent.file_name().is_some(), "Invalid survey destination");
-                parent = parent.parent().context("Invalid survey parent")?;
+                ensure!(parent.file_name().is_some(), "Invalid dump destination");
+                parent = parent.parent().context("Invalid dump parent")?;
             }
             Err(e) => return Err(e.into()),
         }
     }
-    ensure!(parent != out, "Survey output exists");
+    ensure!(!fresh || parent != out, "Survey output exists");
     let dest = folder(parent)?.join(out.strip_prefix(parent)?);
     // Control is optional. Reserve its name even when the folder has yet
     // to be created, including case variants on the default APFS volume.
@@ -56,12 +61,16 @@ fn destination(out: &Path, src: &Path, inputs: &[PathBuf]) -> Result<PathBuf> {
         .and_then(|relative| relative.iter().next())
         .is_some_and(|top| top.eq_ignore_ascii_case("control"));
     ensure!(
-        !control && !inputs.iter().any(|input| dest.starts_with(input)),
-        "Survey output would be inside an input folder"
+        !control
+            && !src.starts_with(&dest)
+            && !inputs
+                .iter()
+                .any(|input| dest.starts_with(input) || input.starts_with(&dest)),
+        "Dump output would overlap an input folder"
     );
-    let parent = dest.parent().context("Invalid survey parent")?;
+    let parent = dest.parent().context("Invalid dump parent")?;
     fs::create_dir_all(parent)?;
-    Ok(folder(parent)?.join(dest.file_name().context("Invalid survey destination")?))
+    Ok(folder(parent)?.join(dest.file_name().context("Invalid dump destination")?))
 }
 
 fn row(rows: &mut impl Write, path: &Path, name: &str, tag: &str) -> Result<()> {
@@ -179,7 +188,7 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
 
     let mut inputs = vec![folder(&exefs)?];
     inputs.extend(roots.iter().map(|(dir, _)| dir.clone()));
-    let dest = destination(out, &src, &inputs)?;
+    let dest = destination(out, &src, &inputs, true)?;
     let stage = tempfile::tempdir_in(dest.parent().unwrap())?;
     dump_files::stage(&src, stage.path())?;
     let count = manifest(stage.path(), &roots)?;

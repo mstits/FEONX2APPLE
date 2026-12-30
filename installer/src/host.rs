@@ -4,6 +4,22 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/hle_album.c",
+        "d21329ee7fbdace9c92f472d3e3894d7076de8e8858e757dfe91fea843d8a60c",
+    ),
+    (
+        "host/hle_mii.c",
+        "3b23a23c80ebd28ca986287a67b0208f712d8dfee01b4691f80cbc3bbeba1e58",
+    ),
+    (
+        "host/hle_swkbd.c",
+        "9c0a216e573e8cd8cbaa2fd7f2e234af7dbf505a9c86b01c9110d13fc8b1ff78",
+    ),
+    (
+        "host/hle_web.c",
+        "8bb1470dff8d07f70cc4820495d020dd696a13da458d139f8a89a1c8d0a7f445",
+    ),
+    (
         "host/main.c",
         "0bdb3cf3517f177c905a95e758a88577dc877091d66ff5c31623277d18db0ba1",
     ),
@@ -345,6 +361,7 @@ fn redirect(path: &Path, names: &[&str], suffix: &str) -> Result<()> {
     Ok(())
 }
 fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
+    dump_adapter::apply(tree)?;
     let path = tree.join("scripts/pack_nup.py");
     let mut package = pinned(
         &path,
@@ -550,13 +567,7 @@ def survey_dump(src, out, under=None, siblings=None):
     replace(
         &mut driver,
         "        app, vers, dlc = pack_dump.scan(dump)\n        progs = pack_dump.programs(dump)",
-        r#"        index = json.loads(_feo_pack('dump-scan', dump))
-        app, aoc_base = index['app'], index['aoc_base']
-        base = Path(index['base']) if index['base'] is not None else None
-        vers = {v: Path(p) for v, p in index['updates']}
-        dlc = {tid: Path(p) for tid, p in index['dlc']}
-        progs = {i: Path(p) for i, p, _ in index['programs']}
-        ids = {i: pid for i, _, pid in index['programs']}"#,
+        "        app, vers, dlc, base, aoc_base, progs, ids = pack_dump.inventory(dump)",
     )?;
     for line in [
         "            _, aoc_base = pack_dump.identities(dump, app, vers)\n",

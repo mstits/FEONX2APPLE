@@ -19,6 +19,7 @@ const EXCLUDED: &[&str] = &[
     "host/game_profile.c",
     "host/hle_account.c",
     "host/hle_account_users.c",
+    "host/hle_album.c",
     "host/hle_bt_sv.c",
     "host/hle_err.c",
     "host/hle_fdstat.c",
@@ -28,13 +29,16 @@ const EXCLUDED: &[&str] = &[
     "host/hle_haptics.c",
     "host/hle_hid_sv.c",
     "host/hle_irs.c",
+    "host/hle_mii.c",
     "host/hle_mods.c",
     "host/hle_nvdrv.c",
     "host/hle_offline.c",
     "host/hle_sdkinit.c",
     "host/hle_stack_alloc.c",
+    "host/hle_swkbd.c",
     "host/hle_table.c",
     "host/hle_touch.c",
+    "host/hle_web.c",
     "host/memstat.m",
     "host/save_sync_apple.m",
     "host/session_events.c",
@@ -44,6 +48,10 @@ const EXCLUDED: &[&str] = &[
 
 // Static tables in the section consumed by the guest service resolver.
 const REGISTRATIONS: &[&str] = &[
+    "feo_album_services",
+    "feo_keyboard_services",
+    "feo_profile_services",
+    "feo_web_services",
     "feo_account_services",
     "feo_friends_services",
     "feo_glslc_services",
@@ -64,6 +72,15 @@ fn registration_section(symbol: &str) -> &'static str {
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "dm_mii_default_charinfo",
+    "dm_mii_standin",
+    "dm_web_message",
+    "dm_web_ended",
+    "dm_web_failed",
+    "dm_web_wake_teardown",
+    "swkbd_show",
+    "swkbd_u8_to_u16",
+    "swkbd_u16_to_u8",
     "dm_account_pushed_users",
     "dm_account_teardown",
     "dm_glslc_gpu_code",

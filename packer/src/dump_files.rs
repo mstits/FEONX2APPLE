@@ -1,4 +1,4 @@
-//! Stage a version's executable files and control metadata in a fresh survey.
+//! Stage a version's executable files and control metadata in a private folder.
 use crate::{extraction::Npdm, files, metadata::regular, settings::LABELS};
 use anyhow::{Result, ensure};
 use std::{
@@ -23,7 +23,7 @@ fn kind(path: &Path) -> Result<Option<fs::FileType>> {
     }
 }
 
-fn file(path: PathBuf) -> Result<Option<PathBuf>> {
+pub(crate) fn file(path: PathBuf) -> Result<Option<PathBuf>> {
     Ok(kind(&path)?.is_some_and(|t| t.is_file()).then_some(path))
 }
 
@@ -103,7 +103,7 @@ fn pick_icon(dir: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-pub(crate) fn stage(src: &Path, out: &Path) -> Result<()> {
+pub(crate) fn stage(src: &Path, out: &Path) -> Result<Npdm> {
     for dir in [src, out] {
         ensure!(
             kind(dir)?.is_some_and(|t| t.is_dir()),
@@ -143,7 +143,7 @@ pub(crate) fn stage(src: &Path, out: &Path) -> Result<()> {
             files::transfer(&source, &out.join(dest))?;
         }
     }
-    Ok(())
+    Ok(npdm)
 }
 
 #[cfg(test)]

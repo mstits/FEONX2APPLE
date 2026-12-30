@@ -177,6 +177,7 @@ fn package() -> Result<()> {
     let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
     let packer = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
     installed(&runtime, ".feo-nup", "scripts/pack_nup.py")?;
+    installed(&runtime, ".feo-dump", "scripts/pack_dump.py")?;
     let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
     // Check the linker map as well as the presence of each Rust symbol. A
     // second implementation can otherwise survive behind a weak definition.

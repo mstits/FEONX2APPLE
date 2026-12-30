@@ -5,6 +5,8 @@ compile_error!("Apple silicon macOS only");
 #[cfg(feo_host_msl)]
 mod account;
 mod account_users;
+#[cfg(feo_host_msl)]
+mod album;
 mod archive;
 mod audio;
 mod border;
@@ -36,6 +38,8 @@ mod hid_service;
 mod input;
 mod input_stream;
 mod irs_service;
+#[cfg(feo_host_msl)]
+mod keyboard;
 mod layout;
 #[cfg(feo_host_msl)]
 mod libc_table;
@@ -62,6 +66,8 @@ mod pipeline;
 mod present;
 mod primitive;
 mod profile;
+#[cfg(feo_host_msl)]
+mod profile_db;
 mod renderer;
 mod romfs;
 #[cfg(feo_host_msl)]
@@ -81,3 +87,5 @@ mod sysprof;
 mod texture;
 mod touch;
 mod video;
+#[cfg(feo_host_msl)]
+mod web_applet;

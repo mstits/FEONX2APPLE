@@ -3,6 +3,7 @@
 compile_error!("FEONX2APPLE requires Apple silicon macOS");
 mod compiler;
 mod controls;
+mod dump_adapter;
 mod export;
 mod graphics;
 mod host;
@@ -137,6 +138,7 @@ fn reusable(base: &Path, key: &str, stamp: &str) -> Result<()> {
         (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
         (".feo-nup", "scripts/pack_nup.py"),
+        (".feo-dump", "scripts/pack_dump.py"),
     ] {
         let path = tree.join(relative);
         ensure!(
@@ -266,6 +268,7 @@ fn install(base: &Path) -> Result<()> {
         (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
         (".feo-nup", "scripts/pack_nup.py"),
+        (".feo-dump", "scripts/pack_dump.py"),
     ] {
         fs::write(tree.join(name), hash(&fs::read(tree.join(relative))?))?;
     }

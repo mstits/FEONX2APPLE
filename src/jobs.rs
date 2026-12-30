@@ -147,6 +147,7 @@ pub fn runtime_label() -> &'static str {
 const COMPONENTS: &[(&str, &str)] = &[
     (".feo-script", "scripts/build_ipa_from_nsp.py"),
     (".feo-nup", "scripts/pack_nup.py"),
+    (".feo-dump", "scripts/pack_dump.py"),
     (".feo-pack", "dm/mac/feo-pack"),
     (".feo-compile", "dm/host/feo-compile"),
     (".feo-executable", "dm/host/gen/dmhost"),

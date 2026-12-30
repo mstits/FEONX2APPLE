@@ -27,6 +27,8 @@ Audio, video and texture timing tests use 200 paired samples. Index expansion us
 
 The service checks cover all 41 account handlers, 51 friends handlers, 98 offline handlers and 63 libc entries. The friends checks include 400 contention trials that require wait and resume notifications around contested SDK event creation. Other fixtures exercise the Mach-O dispatcher, offline Bluetooth, HID and infrared requests, SDK worker lifetimes, error dialogs, stack guards, touch and gesture histories. Synthetic callbacks cover these paths without pairing a device or launching a game.
 
+The keyboard checks cover 1,024 simulated input scenarios and 8,448 encoding cases. The offline web checks exercise simultaneous starts, session teardown and callback ordering with a simulated viewer. The profile fixtures use temporary databases. Album checks encode synthetic pixel arrays and compare the decoded output across image sizes and orientations. No screen capture, network session or personal file is required.
+
 On M4 Max the Metal comparisons matched 1,042 fragment depths through both clear paths and passed 1,298 pipeline checks across two encoder modes and both compiler paths. The border fixture checks the corrections in a synthetic shader. The memory map test covers 512 randomized inputs plus boundaries. The clock policy test compares 196,608 steps in 256 synthetic histories. These timing inputs do not measure GPU power.
 
 ## Updating the engine
