@@ -247,8 +247,8 @@ class Rules(unittest.TestCase):
     def test_this_checkout_has_the_inputs(self):
         c = B.context(B.REPO)
         self.assertTrue(c['patch_paths'], 'no patch file read')
-        self.assertIn('DM_FPS_TARGET', c['launch_vars'])
-        self.assertTrue(c['fragments'], 'no failure row read from BuildFailureClassifier.swift')
+        self.assertTrue({'DM_AUDIO_MUTE','MTL_HUD_ENABLED'} <= c['launch_vars'])
+        self.assertTrue(any(f.search('the Metal compiler does not run') for f in c['fragments']))
 
 
 class Sources(unittest.TestCase):

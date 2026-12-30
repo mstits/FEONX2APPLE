@@ -1,0 +1,286 @@
+use std::{
+    fs::{self, DirBuilder, OpenOptions},
+    io::{self, Error, Result},
+    os::unix::{
+        fs::{DirBuilderExt, OpenOptionsExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc::{self, Receiver, Sender},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const ENGINE: &str = "94bb0371e3642edfda683d71a9e68686cacf34f3-5d4ba22e7a2e";
+pub fn root() -> Result<PathBuf> {
+    Ok(std::env::home_dir()
+        .ok_or_else(|| Error::other("Home folder unavailable"))?
+        .join("Library/Application Support/NX2AppleRust"))
+}
+fn check_dir(path: &Path) -> Result<()> {
+    if !path.symlink_metadata()?.is_dir() {
+        return Err(Error::other("Choose a folder, without a symbolic link"));
+    }
+    Ok(())
+}
+fn dump(path: &Path) -> Result<()> {
+    check_dir(path)?;
+    let base = if path.join("base").exists() {
+        path.join("base")
+    } else {
+        path.to_owned()
+    };
+    for p in [&base, &base.join("exefs"), &base.join("romfs")] {
+        check_dir(p)
+            .map_err(|_| Error::other("Choose an extracted game with exefs and romfs folders"))?;
+    }
+    for file in ["main", "main.npdm"] {
+        if !base
+            .join("exefs")
+            .join(file)
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+        {
+            return Err(Error::other(format!("Missing or invalid exefs/{file}")));
+        }
+    }
+    Ok(())
+}
+fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Result<Command> {
+    let engine = root.join("engine");
+    if fs::read_to_string(engine.join(".engine-id"))
+        .unwrap_or_default()
+        .trim()
+        != ENGINE
+    {
+        return Err(Error::other("Install the matching engine with setup.sh"));
+    }
+    let cache = root.join("Cache");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&cache)?;
+    check_dir(&cache)?;
+    let bin = root.join("python/bin");
+    let mut cmd = Command::new(bin.join("python3"));
+    cmd.env_clear()
+        .env(
+            "HOME",
+            std::env::home_dir().ok_or_else(|| Error::other("Missing home"))?,
+        )
+        .env(
+            "PATH",
+            std::env::join_paths([
+                bin,
+                PathBuf::from("/opt/homebrew/bin"),
+                "/usr/local/bin".into(),
+                "/usr/bin".into(),
+                "/bin".into(),
+                "/usr/sbin".into(),
+                "/sbin".into(),
+            ])
+            .map_err(Error::other)?,
+        )
+        .env("LANG", "en_US.UTF-8")
+        .current_dir(&engine)
+        .args(["-I", "-u", "scripts/build_ipa_from_nsp.py"])
+        .arg(source)
+        .args(["--platform", "mac-app", "--out"])
+        .arg(out)
+        .arg("--build-root")
+        .arg(root.join("Cache"))
+        .arg(if prebake { "--prebake" } else { "--no-prebake" });
+    Ok(cmd)
+}
+fn build(source: &Path, prebake: bool, cancel: Receiver<()>) -> Result<String> {
+    dump(source)?;
+    let root = root()?;
+    check_dir(&root)?;
+    let games = root.join("Games");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&games)?;
+    check_dir(&games)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(root.join("build.lock"))?;
+    lock.try_lock()
+        .map_err(|_| Error::other("Another build is active"))?;
+    let run = games.join(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(Error::other)?
+            .as_millis()
+            .to_string(),
+    );
+    DirBuilder::new().mode(0o700).create(&run)?;
+    let name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.starts_with('.') && n.len() <= 120 && !n.contains([':', '\n', '\r']))
+        .unwrap_or("Game");
+    let out = run.join(format!("{name}.app"));
+    let log = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(run.join("build.log"))?;
+    let mut cmd = build_command(&root, source, &out, prebake)?;
+    cmd.stdout(log.try_clone()?)
+        .stderr(log)
+        .stdin(Stdio::null());
+    if let Err(error) = run_build(cmd, cancel) {
+        if error.kind() != io::ErrorKind::Interrupted
+            && let Ok(reason) = failure_reason(&run.join("build.log"))
+        {
+            return Err(Error::other(format!("{reason}. See build.log in Games.")));
+        }
+        return Err(error);
+    }
+    verify(&out)?;
+    Ok("Build complete. Choose Play and select the app in the newest Games folder.".into())
+}
+fn run_build(mut cmd: Command, cancel: Receiver<()>) -> Result<()> {
+    let mut child = cmd.process_group(0).spawn()?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(Error::other(format!(
+                    "Build failed ({status}). See build.log in Games."
+                )))
+            };
+        }
+        if !matches!(
+            cancel.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            // The child leads a new process group. Keep it unreaped until signaling is done so the PID cannot be reused.
+            let group = -(child.id() as i32);
+            unsafe {
+                libc::kill(group, libc::SIGTERM);
+            }
+            thread::sleep(Duration::from_secs(2));
+            unsafe {
+                libc::kill(group, libc::SIGKILL);
+            }
+            child.wait()?;
+            return Err(Error::new(
+                io::ErrorKind::Interrupted,
+                "Build cancelled. Partial files retained in Games.",
+            ));
+        }
+    }
+}
+fn verify(app: &Path) -> Result<()> {
+    check_dir(app)?;
+    if app.extension().is_none_or(|s| s != "app")
+        || !app
+            .join("Contents/MacOS/nxnative")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+    {
+        return Err(Error::other("Choose a Mac app built by nxnative"));
+    }
+    check_dir(&app.join("Contents"))?;
+    check_dir(&app.join("Contents/MacOS"))?;
+    let plist = app.join("Contents/Info.plist");
+    if !plist.symlink_metadata()?.is_file() {
+        return Err(Error::other("Invalid bundle metadata"));
+    }
+    let exe = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
+        .arg(plist)
+        .output()?;
+    if !exe.status.success() || exe.stdout.strip_suffix(b"\n").unwrap_or(&exe.stdout) != b"nxnative"
+    {
+        return Err(Error::other("Unexpected app executable"));
+    }
+    if !Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--deep"])
+        .arg(app)
+        .status()?
+        .success()
+    {
+        return Err(Error::other(
+            "Signature verification failed. Rebuild the app.",
+        ));
+    }
+    Ok(())
+}
+fn play(app: &Path, hud: bool, mute: bool) -> Result<String> {
+    verify(app)?;
+    let mut cmd = Command::new("/usr/bin/open");
+    for setting in [
+        "DM_LAUNCHER=0",
+        "DM_AUDIO=1",
+        if mute {
+            "DM_AUDIO_MUTE=1"
+        } else {
+            "DM_AUDIO_MUTE=0"
+        },
+        if hud {
+            "MTL_HUD_ENABLED=1"
+        } else {
+            "MTL_HUD_ENABLED=0"
+        },
+        if hud {
+            "DM_METAL_HUD=1"
+        } else {
+            "DM_METAL_HUD=0"
+        },
+    ] {
+        cmd.arg("--env").arg(setting);
+    }
+    if !cmd.arg(app).status()?.success() {
+        return Err(Error::other("macOS declined the launch"));
+    }
+    Ok("Launch request accepted by macOS.".into())
+}
+
+pub enum Job {
+    Build(PathBuf, bool),
+    Play(PathBuf, bool, bool),
+}
+pub struct Running {
+    pub cancel: Sender<()>,
+    pub result: Receiver<Result<String>>,
+}
+impl Job {
+    pub fn start(self) -> Result<Running> {
+        let (cancel, rx) = mpsc::channel();
+        let (tx, result) = mpsc::channel();
+        thread::Builder::new()
+            .name("nx-worker".into())
+            .spawn(move || {
+                let _ = tx.send(match self {
+                    Self::Build(path, bake) => build(&path, bake, rx),
+                    Self::Play(path, hud, mute) => play(&path, hud, mute),
+                });
+            })?;
+        Ok(Running { cancel, result })
+    }
+}
+
+fn failure_reason(log: &Path) -> Result<&'static str> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(log)?;
+    let offset = file.metadata()?.len().saturating_sub(16384);
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(16384).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    include_str!("failures.txt")
+        .lines()
+        .find(|s| text.contains(s))
+        .ok_or_else(|| Error::other("Unclassified failure"))
+}
+#[cfg(test)]
+mod tests;

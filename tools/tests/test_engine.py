@@ -627,30 +627,12 @@ class Tree(Fixture):
 
 
 class StampKey(Fixture):
-    def test_the_qt_front_end_computes_the_same_key(self):
-        sys.path.insert(0, str(REPO / 'frontend-qt'))
-        qt_engine = importlib.import_module('nspb_qt.engine')
-        self.tool('sync')
-        self.assertEqual(qt_engine.stamp_key(self.r), E.stamp_key(self.r))
-        self.assertEqual(qt_engine.engine_root(str(self.r)), str(self.eng))
-        (self.r / 'patches/fork_env_switches.tsv').write_text('# name\tclass\twhere\tmeaning\nDM_TEST_SW\tdebug\tdm/a.c\ttest\n')
-        self.assertEqual(qt_engine.stamp_key(self.r), E.stamp_key(self.r))
-        self.assertTrue(qt_engine.is_stale(str(self.r)))
-        self.assertIn('patches/ changed', self.tool('stale', expect=1))
-        self.tool('sync')
-        self.assertFalse(qt_engine.is_stale(str(self.r)))
-        self.add_patch('0002-b.patch', 'dm/b.c', 'b1\nb2 fork\n', 'Change b2', header=HEADER.replace('#1', '#2'))
-        self.assertTrue(qt_engine.is_stale(str(self.r)))
-
     def test_crlf_patch_and_switches_produce_same_stamp_key_and_engine_id(self):
-        sys.path.insert(0, str(REPO / 'frontend-qt'))
-        qt_engine = importlib.import_module('nspb_qt.engine')
         sw = self.r / 'patches/fork_env_switches.tsv'
         sw.write_bytes(b'name\tclass\tmeaning\nDM_TEST_SW\tdebug\ttest\n')
 
         lf_key = E.stamp_key(self.r)
         lf_eid = E.engine_id(self.r)
-        self.assertEqual(qt_engine.stamp_key(self.r), lf_key)
 
         for rel in ('.upstream-ref', 'patches/series', 'patches/0001-line-2.patch', 'patches/fork_env_switches.tsv'):
             p = self.r / rel
@@ -660,22 +642,11 @@ class StampKey(Fixture):
 
         self.assertEqual(E.stamp_key(self.r), lf_key)
         self.assertEqual(E.engine_id(self.r), lf_eid)
-        self.assertEqual(qt_engine.stamp_key(self.r), lf_key)
 
         self.tool('sync')
-        self.assertFalse(qt_engine.is_stale(str(self.r)))
         out = self.tmp / 'tree-crlf'
         self.tool('tree', '--out', str(out))
         self.assertEqual((out / '.engine-id').read_bytes(), (lf_eid + '\n').encode('utf-8'))
-
-    def test_build_qt_workflow_disables_autocrlf_before_checkout(self):
-        wf = (REPO / '.github' / 'workflows' / 'build-qt.yml').read_text(encoding='utf-8')
-        win_part = wf.split('runs-on: windows-latest', 1)[1]
-        cfg_pos = win_part.find('core.autocrlf false')
-        co_pos = win_part.find('actions/checkout@')
-        self.assertGreater(cfg_pos, -1, 'build-qt.yml Windows job must disable core.autocrlf')
-        self.assertGreater(co_pos, cfg_pos, 'core.autocrlf false must run before actions/checkout')
-
 
 if __name__ == '__main__':
     unittest.main()

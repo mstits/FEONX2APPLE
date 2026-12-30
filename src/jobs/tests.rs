@@ -1,0 +1,166 @@
+use super::*;
+use std::os::unix::fs::symlink;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "nx test {}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+fn sample(p: &Path) {
+    fs::create_dir_all(p.join("exefs")).unwrap();
+    fs::create_dir_all(p.join("romfs")).unwrap();
+    for file in ["main", "main.npdm"] {
+        fs::write(p.join("exefs").join(file), b"invalid fixture").unwrap()
+    }
+}
+#[test]
+fn dump_layout_and_symlink() {
+    let t = Temp::new();
+    assert!(dump(&t.0).is_err());
+    let base = t.0.join("base");
+    sample(&base);
+    dump(&t.0).unwrap();
+    dump(&base).unwrap();
+    let main = base.join("exefs/main");
+    fs::remove_file(&main).unwrap();
+    symlink("main.npdm", &main).unwrap();
+    assert!(dump(&t.0).is_err());
+}
+#[test]
+fn command_is_mac_only_with_literal_paths() {
+    let t = Temp::new();
+    let root = &t.0;
+    fs::create_dir(root.join("engine")).unwrap();
+    let path = root.join("$(whoami) & name");
+    assert!(build_command(root, &path, root, true).is_err());
+    fs::write(root.join("engine/.engine-id"), ENGINE).unwrap();
+    for bake in [true, false] {
+        let cmd = build_command(root, &path, root, bake).unwrap();
+        let args = cmd.get_args().collect::<Vec<_>>();
+        assert_eq!(args[3], path.as_os_str());
+        assert_eq!(args[5], "mac-app");
+        assert_eq!(
+            *args.last().unwrap(),
+            if bake { "--prebake" } else { "--no-prebake" }
+        );
+        assert_eq!(cmd.get_envs().count(), 3);
+    }
+}
+#[test]
+fn unsigned_or_unrelated_app_refused() {
+    let t = Temp::new();
+    let app = t.0.join("Fake.app");
+    fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    assert!(verify(&app).is_err());
+    fs::write(app.join("Contents/MacOS/nxnative"), b"fake").unwrap();
+    assert!(verify(&app).is_err());
+}
+#[test]
+fn build_exit_handling() {
+    for (binary, ok) in [("/usr/bin/true", true), ("/usr/bin/false", false)] {
+        let (_tx, rx) = mpsc::channel();
+        assert_eq!(run_build(Command::new(binary), rx).is_ok(), ok);
+    }
+}
+#[test]
+fn cancel_and_reap() {
+    let (tx, rx) = mpsc::channel();
+    tx.send(()).unwrap();
+    let mut cmd = Command::new("/bin/sleep");
+    cmd.arg("60");
+    assert_eq!(
+        run_build(cmd, rx).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+}
+#[test]
+fn logs_are_bounded() {
+    let t = Temp::new();
+    let log = t.0.join("log");
+    fs::write(
+        &log,
+        format!("glslangValidator not found{}", "x".repeat(18000)),
+    )
+    .unwrap();
+    assert!(failure_reason(&log).is_err());
+    fs::write(&log, b"[RED] the Metal compiler does not run").unwrap();
+    assert_eq!(
+        failure_reason(&log).unwrap(),
+        "the Metal compiler does not run"
+    );
+}
+#[test]
+#[ignore = "requires setup.sh and Xcode"]
+fn engine_rejects_invalid_dump() {
+    let t = Temp::new();
+    sample(&t.0);
+    let result = build_command(&root().unwrap(), &t.0, &t.0.join("Game.app"), true)
+        .unwrap()
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("{log}");
+    assert!(!result.status.success() && !t.0.join("Game.app").exists());
+    assert!(log.contains("npdm") || log.contains("NPDM"));
+}
+
+#[test]
+fn signature_and_entrypoint_are_both_required() {
+    let t = Temp::new();
+    let app = t.0.join("Fixture.app");
+    let contents = app.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).unwrap();
+    fs::copy(
+        std::env::current_exe().unwrap(),
+        contents.join("MacOS/nxnative"),
+    )
+    .unwrap();
+    let plist = contents.join("Info.plist");
+    fs::write(
+        &plist,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.example.fixture</string>
+<key>CFBundleExecutable</key><string>nxnative</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("/usr/bin/codesign")
+            .args(["-f", "-s", "-"])
+            .arg(&app)
+            .status()
+            .unwrap()
+            .success()
+    );
+    verify(&app).unwrap();
+    fs::write(contents.join("MacOS/nxnative"), b"changed").unwrap();
+    assert!(verify(&app).is_err());
+    fs::write(
+        plist,
+        "<plist><dict><key>CFBundleExecutable</key><string>other</string></dict></plist>",
+    )
+    .unwrap();
+    assert!(verify(&app).unwrap_err().to_string().contains("Unexpected"));
+}

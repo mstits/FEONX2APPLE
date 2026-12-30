@@ -8,7 +8,6 @@ That check reads the working tree, so both hooks stop when patches/ or .upstream
 Install the hooks with `git config core.hooksPath .githooks`: tools/engine.py does it for you.
 """
 import os
-import shutil
 import subprocess
 import sys
 from collections import namedtuple
@@ -25,34 +24,13 @@ Check = namedtuple('Check', 'name prefixes command cwd sync')
 
 CHECKS = (
     Check('patch queue', ('patches/', '.upstream-ref'), 'python3 tools/engine.py check', '.', False),
-    Check('Qt front end', ('frontend-qt/', 'frontend/l10n/', 'frontend/Sources/', 'frontend/Tests/l10n-key-rules.json'), 'python3 -m unittest discover -s frontend-qt/tests', '.', True),
     Check('tools', ('tools/',), 'python3 -m unittest discover tools/tests', '.', True),
-    Check('triage scripts', ('.github/scripts/',), 'python3 -m unittest discover -s .github/scripts/tests', '.', True),
-    Check('Mac launcher (slow)', ('frontend/',), "swift build && swift test --skip 'LauncherControlWidthTests|LauncherPerformanceTests'", 'frontend', True),
-    Check('iOS shell (slow)', ('frontend-ios/',), 'swift build && swift test', 'frontend-ios', True),
+    Check('Mac launcher', ('src/', 'Cargo.', 'package.sh', 'setup.sh', '.github/workflows/macos.yml'), 'cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && ./package.sh', '.', False),
 )
 
 
-def _is_frontend_doc(path):
-    """True for standalone top-level docs under frontend/ (matches tests.yml changes filter)."""
-    if not path.startswith('frontend/'):
-        return False
-    rel = path[len('frontend/'):]
-    if '/' in rel:
-        return False
-    return rel.lower().endswith('.md') or rel.startswith('README')
-
-
 def checks_for(paths):
-    """The checks a change to these paths needs, cheapest first."""
-    return [
-        c for c in CHECKS
-        if any(
-            p.startswith(c.prefixes)
-            for p in paths
-            if not (c.cwd == 'frontend' and (p.startswith('frontend/l10n/') or _is_frontend_doc(p)))
-        )
-    ]
+    return [c for c in CHECKS if any(p.startswith(c.prefixes) for p in paths)]
 
 
 def git(*a, env=None):
@@ -234,9 +212,6 @@ def run(hook, todo):
             print(f'{hook}: engine/ could not be synced, {stop} stopped. Reproduce: {SYNC}\n{emergency}', file=sys.stderr)
             return 1
     for c in todo:
-        if c.cwd in ('frontend', 'frontend-ios') and not shutil.which('swift'):
-            print(f'{hook}: {c.name} skipped, swift is not installed. CI runs it.')
-            continue
         print(f'{hook}: {c.name}: {c.command}', flush=True)
         if sh(c.command, ROOT / c.cwd):
             repro = c.command if c.cwd == '.' else f'cd {c.cwd} && {c.command}'

@@ -129,11 +129,17 @@ def launch_vars(root):
         p = Path(root) / rel
         if p.is_file():
             found.update(re.findall(r'launch\.set\.([A-Z][A-Z0-9_]*)', p.read_text(errors='replace')))
+    rust = Path(root) / 'src/jobs.rs'
+    if rust.is_file():
+        found.update(re.findall(r'"((?:DM|MTL)_[A-Z0-9_]+)=', rust.read_text()))
     return found
 
 
 def failure_fragments(root):
     """The texts that the failure rows match (the third field of each row in BuildFailureClassifier.swift), as compiled regexes."""
+    patterns = Path(root) / 'src/failures.txt'
+    if patterns.is_file():
+        return [re.compile(re.escape(line)) for line in patterns.read_text().splitlines() if line]
     p = Path(root) / BUILD_FAILURE
     if not p.is_file(): return []
     out = []
