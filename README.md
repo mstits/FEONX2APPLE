@@ -1,6 +1,18 @@
 # FEONX2APPLE for Apple silicon
 
-FEONX2APPLE builds and opens macOS game apps. The desktop launcher uses Rust and AppKit. A separate Rust runner starts each newly packaged game. The [nxnative engine](https://github.com/seedds/nxnative) is being ported in stages. This fork targets arm64 macOS exclusively.
+FEONX2APPLE is a macOS-only fork of [NX2Apple](https://github.com/LNPANDY/NX2Apple). We're rebuilding the launcher, game preparation tools and game host in Rust for Apple silicon. The goal is to take a local, unencrypted game package or extracted folder all the way to a playable Mac app without requiring Swift or Python.
+
+**The launcher and game runner are Rust today. Preparing a new game still requires Python.** The host migration is in progress, and we haven't verified a real title on this build.
+
+## What changed in this fork
+
+The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6fd60fc5b91427953b451b43) tracked 1,015 Swift files and 189 Python files across several platforms. This tree tracks zero of either. We dropped the other platforms, replaced the desktop UI with Rust calling AppKit directly, and moved repository tools and Mac app packaging into Rust. Some upstream features, including cloud sync and the pregame settings window, are absent.
+
+Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnative) into a separate checkout. The installer verifies it, builds a private working copy and links our Rust implementations in place of the upstream ones. That separate build explains why GitHub's language chart can't tell you how much of the host has moved to Rust.
+
+On the M4 Max we count what the finished executable actually links. The latest package check found **57 first-party C-family units** and four assembly objects. It verified **198 Rust entry points** and 17 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+
+We compare Rust replacements with the pinned implementation using synthetic inputs, then check the signed app, Metal device and audio output on a Mac. See [migration status](#migration-status) for the component breakdown and [the porting checklist](MIGRATION.md) to reproduce the counts.
 
 ## Build on a Mac
 
