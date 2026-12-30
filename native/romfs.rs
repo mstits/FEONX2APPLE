@@ -6,7 +6,7 @@ use core::slice;
 fn word(bytes: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
 }
-fn valid_trailer(f: &[u8; 64], base_end: u64, footer_at: u64) -> bool {
+pub(crate) fn valid_trailer(f: &[u8; 64], base_end: u64, footer_at: u64) -> bool {
     let start = word(f, 24);
     let size = word(f, 32);
     let length = u16::from_le_bytes([f[14], f[15]]) as usize;
@@ -31,7 +31,7 @@ unsafe extern "C" fn feo_trailer(f: *const [u8; 64], base_end: u64, footer_at: u
 }
 
 const ENTRY: usize = 24;
-fn validate(data: &[u8], count: usize, limit: u64) -> Option<u64> {
+pub(crate) fn validate(data: &[u8], count: usize, limit: u64) -> Option<u64> {
     if count == 0 || count > u32::MAX as usize || limit < 32 {
         return None;
     }

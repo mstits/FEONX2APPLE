@@ -79,8 +79,8 @@ pub fn runtime_label() -> &'static str {
         .and_then(|p| fs::read_to_string(p.join(".feo-cpu")))
         .unwrap_or_default();
     match cpu.trim() {
-        "apple-m4" => "Rust host  ·  M4 Max",
-        "apple-m1" => "Rust host  ·  Apple silicon",
+        "apple-m4" => "Game host  ·  M4 Max",
+        "apple-m1" => "Game host  ·  Apple silicon",
         _ => "Setup required for builds",
     }
 }
@@ -88,7 +88,8 @@ pub fn runtime_label() -> &'static str {
 // Check these in the build worker. The UI only reads small version markers.
 const COMPONENTS: &[(&str, &str)] = &[
     (".feo-script", "scripts/build_ipa_from_nsp.py"),
-    (".feo-pack", "dm/mac/pack_app.py"),
+    (".feo-pack", "dm/mac/feo-pack"),
+    (".feo-compile", "dm/host/feo-compile"),
     (".feo-executable", "dm/host/gen/dmhost"),
     (".feo-runner", "dm/mac/feo-runner"),
 ];

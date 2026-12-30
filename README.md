@@ -38,7 +38,8 @@ Builds, the cache and the installed host live under `~/Library/Application Suppo
 | Graphics | Rust texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
 | Audio and video | Rust mixing, routing, resampling, capture queue processing and YUV conversion |
 | Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, touch tracking, game profiles and archive validation |
-| Remaining work | Python checkout and patch tools, game build scripts, shader preparation and app packing. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, shader selection, game app assembly and code signing |
+| Remaining work | The external build pipeline uses Python for game preparation, profile discovery, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
@@ -52,7 +53,8 @@ Use trusted local inputs, tools and apps. Building can execute third-party tools
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-python3 -m unittest discover tools/tests
+cargo test --locked -p feo-tools -- --ignored
+./tools/feo check
 ./package.sh
 dist/FEONX2APPLE.app/Contents/MacOS/feonx2apple --smoke-test
 ```
@@ -66,4 +68,10 @@ native/checks/host.sh
 native/checks/suite.sh
 ```
 
-The host checks use the actual Metal device and a silent CoreAudio recovery test. The package and runner tests use temporary synthetic apps. The comparison suite builds C and Objective-C reference tests against the pinned source. See [the measurement notes](native/README.md) for scope and reproducible commands.
+The host checks use the actual Metal device and a silent CoreAudio recovery test. The package and runner tests use temporary synthetic apps. The Rust comparison programs link against reference objects compiled from the pinned engine. See [the measurement notes](native/README.md) for scope and reproducible commands.
+
+### What runs during a build
+
+Setup compiles one version of the host for the selected Mac, including the Metal libraries. The Rust packer validates that host and the profile compiler before staging a game. Repeated builds reuse an unchanged executable. The launcher settings come from the primary program's resolved profile, control data and the capabilities detected across its programs. Profile changes do not require compiling the host again.
+
+The packer clones files on APFS where supported and falls back to copying on other volumes. It signs up to four independent resource bundles at once and verifies the entire app before replacement. It checks the title ID before replacing an existing app. A failed cache write restores the previous bundle. The tests include 200 warm requests, secondary program changes, damage to packaged data, contention for the build lock and rollback after signing.

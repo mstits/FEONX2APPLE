@@ -2,9 +2,11 @@
 //! from the parent hook's index, object database and worktree.
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 compile_error!("Apple silicon macOS only");
+pub mod candidates;
 mod generate;
 pub mod guard;
 pub mod hooks;
+pub mod maintain;
 pub mod queue;
 pub mod sync;
 pub mod tree;

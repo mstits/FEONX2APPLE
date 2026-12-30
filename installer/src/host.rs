@@ -52,16 +52,7 @@ fn replace(text: &mut String, old: &str, new: &str) -> Result<()> {
     *text = text.replacen(old, new, 1);
     Ok(())
 }
-fn section(text: &mut String, start: &str, after: &str, new: &str) -> Result<()> {
-    let a = text
-        .find(start)
-        .with_context(|| format!("Missing {start}"))?;
-    let b = a + text[a..]
-        .find(after)
-        .with_context(|| format!("Missing {after}"))?;
-    text.replace_range(a..b, new);
-    Ok(())
-}
+
 fn redirect(path: &Path, names: &[&str], suffix: &str) -> Result<()> {
     let mut text = fs::read_to_string(path)?;
     for name in names {
@@ -95,59 +86,51 @@ fn redirect(path: &Path, names: &[&str], suffix: &str) -> Result<()> {
 }
 fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
     let folder = tree.join("dm/mac");
-    let file = folder.join("pack_app.py");
-    let mut text = pinned(
-        &file,
-        "27ef9d503ff0e65b5b3642dcbe4a2dbcf050ddc22ace32f3f31b51cacdebe613",
+    let entry = tree.join("scripts/build_ipa_from_nsp.py");
+    let mut driver = pinned(
+        &entry,
+        "eec1e259d8a906c51bd3fcb8f53c337b89c80c56f189e93aa250213c6008721d",
     )?;
-    section(&mut text, "def launcher_sources()", "def icon_png(", "")?;
-    section(
-        &mut text,
-        "        clang = Path(run(",
-        "        sdk = Path(run(",
-        "",
-    )?;
-    section(
-        &mut text,
-        "        if not clang.is_file()",
-        "        codesign = shutil.which(",
-        "",
-    )?;
-    replace(&mut text, "*launcher_sources(),", "HERE / 'feo-runner',")?;
-    replace(&mut text, " + swift_sources()", "")?;
-    section(
-        &mut text,
-        "'tools': [[str(c),",
-        "str(sdk), run(",
-        "'tools': [",
-    )?;
+    // The validated per-machine host is independent of the game profile.
+    let start = driver
+        .find("\nHOST_DIRS = ")
+        .context("Missing host inventory")?;
+    let end = driver[start..]
+        .find("\ndef boot_mac(")
+        .context("Missing host boundary")?
+        + start;
+    driver.replace_range(
+        start..end,
+        r#"
+def build_mac_host(repo, out, env, logs, g):
+    run([repo / 'dm/mac/feo-pack', 'host', g.id, out], logs / 'mac_host_build.log', env=env)
+    return out
+
+"#,
+    );
     replace(
-        &mut text,
-        "build_launcher(mac / EXE, minos, clang, swiftc, sdk)",
-        "shutil.copy(HERE / 'feo-runner', mac / EXE)",
+        &mut driver,
+        "run([py, repo / 'dm/games/settings.py', g.id, patched, control or game / 'control.nacp', settings,",
+        "run([repo / 'dm/mac/feo-pack', 'settings', repo / 'dm/games/settings.tsv', g.dir / 'game.tsv', host.with_name('game_profile.tsv'), patched, control or game / 'control.nacp', settings,",
     )?;
-    section(
-        &mut text,
-        "        if runtime_python:\n",
-        "        # --program:",
-        "        if runtime_python: raise SystemExit('FEONX2APPLE uses offline shader builds only')\n",
+    // The last step now invokes the native packer directly.
+    replace(
+        &mut driver,
+        "cmd = [py, repo / 'dm/mac/pack_app.py', out,",
+        "cmd = [repo / 'dm/mac/feo-pack', out,",
     )?;
-    fs::write(file, text)?;
-    // Prebuild the game entry point once. Every game pack hashes the same
-    // binary in its reuse key and copies it into the signed application.
-    run(Command::new("cargo")
-        .env("MACOSX_DEPLOYMENT_TARGET", "26.6")
-        .args([
-            "rustc",
-            "--release",
-            "--locked",
-            "-p",
-            "feo-runner",
-            "--",
-            "-C",
-        ])
-        .arg(format!("target-cpu={cpu}")))?;
-    fs::copy("target/release/feo-runner", folder.join("feo-runner"))?;
+    fs::write(entry, driver)?;
+    for name in ["feo-runner", "feo-pack"] {
+        run(Command::new("cargo")
+            .env("MACOSX_DEPLOYMENT_TARGET", "26.6")
+            .args(["rustc", "--release", "--locked", "-p", name, "--", "-C"])
+            .arg(format!("target-cpu={cpu}")))?;
+        fs::copy(Path::new("target/release").join(name), folder.join(name))?;
+    }
+    // Only this private staged export is pruned. The pinned checkout stays intact.
+    for name in ["Launcher.swift", "launcher.c", "pack_app.py"] {
+        fs::remove_file(folder.join(name))?;
+    }
     Ok(())
 }
 pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {

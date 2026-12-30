@@ -21,6 +21,7 @@ impl Checks {
             "native/",
             "installer/",
             "runner/",
+            "packer/",
             "build.rs",
             "Cargo.",
             "package.sh",
@@ -259,7 +260,7 @@ mod tests {
             assert!(c.tools && !c.mac && !c.queue);
             c.add(&format!("patches/{i}.patch"));
             assert!(c.queue);
-            for area in ["native", "src", "runner", "installer"] {
+            for area in ["native", "src", "runner", "installer", "packer"] {
                 let mut m = Checks::default();
                 m.add(&format!("{area}/x{i}.rs"));
                 assert!(m.mac);

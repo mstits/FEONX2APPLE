@@ -32,6 +32,8 @@ fn main() -> Result<()> {
     }
     match args.first().map(String::as_str) {
         Some("sync") => sync::sync(&root, args.iter().any(|a| a == "--force")),
+        Some("bump" | "refresh" | "export") => feo_tools::maintain::run(&root, &args),
+        Some("candidates") => feo_tools::candidates::run(&root, &args[1..]),
         Some("tree" | "tree-manifest") => feo_tools::tree::run(&root, &args),
         Some("check") => sync::check(&root),
         Some("stale") => sync::current(&root),
@@ -51,6 +53,8 @@ fn main() -> Result<()> {
         Some("relink") => queue::pages(&root, &pin(&root)?, true),
         Some("pre-commit") => hooks::pre_commit(&root),
         Some("pre-push") => hooks::pre_push(&root, &input()?),
-        _ => bail!("Expected sync, stale, status, check, hook, or relink"),
+        _ => bail!(
+            "Expected sync, stale, status, check, export, refresh, bump, candidates, relink, tree, tree-manifest, hook, guard, pre-commit or pre-push"
+        ),
     }
 }

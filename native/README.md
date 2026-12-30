@@ -2,7 +2,7 @@
 
 The installer verifies the pinned Git tree, paths, file modes and input digests before redirecting calls in a private export. It builds this crate as a static library and links that library into the Mac host. The archive name includes a content digest so changing Rust code invalidates upstream link caches. The launcher checks its build revision against the selected runtime. Keep the upstream checkout clean.
 
-The original C and Objective-C comparison programs under `checks/` are test fixtures. They compile separately from the shipping Rust code. The game host itself still has upstream C, Objective-C and C++ dependencies. The Rust runner replaces the generated app's C and Swift entry point. The Python packer copies that runner instead of compiling another UI for each title.
+The Rust comparison programs under `checks/` call separately compiled reference objects from the pinned engine. The game host itself still has upstream C, Objective-C and C++ dependencies. The Rust runner replaces the generated app's C and Swift entry point. The Rust packer installs that runner, signs each executable and verifies the app before publication.
 
 ## Reproduce the comparison
 
@@ -12,6 +12,7 @@ One M4 Max run gave the following medians on synthetic data. Each row compares t
 
 | Operation | Pinned implementation | Rust |
 | --- | ---: | ---: |
+| Service mixer at 48 kHz, per frame | 12.54 µs | 5.05 µs |
 | 32 to 48 kHz audio output, per block | 4,742 ns | 1,747 ns |
 | 5.1 to stereo, per block | 134 ns | 37 ns |
 | 1080p planar YUV to padded RGBA, per frame | 3,082 µs | 493 µs |
@@ -24,4 +25,6 @@ Audio, video and texture timing tests use 200 paired samples. Index expansion us
 
 ## Updating the engine
 
-Keep the existing patch queue and run `python3 tools/engine.py check` for queue or pin changes. Review the new tree and adapters before updating `native/engine-id`, the export pins in `installer/src/export.rs` and the component digests. Review ABI sizes and alignments at every interface. Rerun the comparison, host and package suites after the update.
+Keep the existing patch queue and run `./tools/feo check` for queue or pin changes. Review the new tree and adapters before updating `native/engine-id`, the export pins in `installer/src/export.rs` and the component digests. Review ABI sizes and alignments at every interface. Rerun the comparison, host and package suites after the update.
+
+The service mixer comparison uses 200 alternating timed pairs of 16 frames each. The differential tests cover 200 randomized mix graphs at each of 32 and 48 kHz and 200 cases each for PCM8, PCM16 and ADPCM. Each case runs for three successive frames and compares mix buffers, output and state. As in the pinned engine, delay, reverb and biquad effects on this path pass through the dry signal.

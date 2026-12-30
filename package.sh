@@ -30,5 +30,5 @@ codesign -f -s - --options runtime "$app"
 codesign --verify --strict --deep "$app"
 
 # Atomic replacement keeps a usable signed bundle if a build is interrupted.
-cargo build --locked --release -p feo-install
+cargo build --locked --release -p feo-install --bin feo-install
 target/release/feo-install publish "$app" dist/FEONX2APPLE.app

@@ -19,5 +19,5 @@ codegen-units = 1
 strip = true
 
 [workspace]
-members = ["native","installer","runner","tools"]
+members = ["native","installer","runner","tools","packer"]
 resolver = "3"

@@ -53,7 +53,7 @@ fn regular(path: &Path) -> Result<String> {
     Ok(fs::read_to_string(path)?.replace("\r\n", "\n"))
 }
 
-// Same LF normalization and ordering as tools/engine.py stamp_key.
+// Same LF normalization and ordering as the pinned engine stamp.
 fn stamp(pin: &str) -> Result<String> {
     let patches = Path::new("patches");
     let mut key = format!("pin {pin}\n");

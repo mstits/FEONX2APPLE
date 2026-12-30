@@ -10,6 +10,7 @@ mod formats;
 mod input;
 mod layout;
 mod mapping;
+mod mixer;
 mod pacing;
 mod present;
 mod primitive;

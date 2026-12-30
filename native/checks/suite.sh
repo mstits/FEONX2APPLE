@@ -3,8 +3,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 export FEO_CPU=${FEO_CPU:-native}
-cargo build --release --locked -p feo-install
-for test in audio capture video mapping controls layout texture formats primitive pacing renderer; do
+cargo build --release --locked -p feo-install --bin feo-install
+for test in audio mixer capture video mapping controls layout texture formats primitive pacing renderer; do
     "native/checks/$test.sh"
 done
 cargo test --release --locked -p feo-install --test archive -- --ignored --nocapture

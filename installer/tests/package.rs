@@ -17,6 +17,8 @@ use std::{
 const VERIFIED: &str = "FEONX2APPLE launch plan verified";
 const KERNELS: &[&str] = &[
     "feo_audio_fold",
+    "feo_mixer_render",
+    "feo_mixer_output",
     "feo_audio_sink",
     "feo_index",
     "feo_trailer",
@@ -180,7 +182,7 @@ fn package() -> Result<()> {
     // Resolve once so an atomic runtime update cannot mix installations.
     let runtime = base.join("runtime").canonicalize()?;
     let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
-    let packer = installed(&runtime, ".feo-pack", "dm/mac/pack_app.py")?;
+    let packer = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
     let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
     let archive = fs::read_to_string(runtime.join(".feo-library"))?;
     let archive = archive.trim();
@@ -214,8 +216,8 @@ fn package() -> Result<()> {
     fs::write(work.join("modules/main.fixups.tsv"), "# empty\n")?;
     fs::write(work.join("romfs/fixture.txt"), "FEONX synthetic data\n")?;
     let app = work.join("Synthetic Host.app");
-    let mut pack = Command::new(base.join("python/bin/python3"));
-    pack.arg("-IB").arg(packer).arg(&app).args([
+    let mut pack = Command::new(&packer);
+    pack.arg(&app).args([
         "--host",
         "dmhost",
         "--patched",
@@ -342,5 +344,122 @@ fn package() -> Result<()> {
         fixture.run(&mut verify)?;
     }
     println!("Rejected 200 modified bundles and accepted 200 restored bundles");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the installed host, profile compiler and Mac settings table"]
+fn profiles_and_settings() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let runtime = PathBuf::from(env::var_os("HOME").context("Missing HOME")?)
+        .join("Library/Application Support/NX2AppleRust/runtime")
+        .canonicalize()?;
+    let pack = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
+    installed(&runtime, ".feo-compile", "dm/host/feo-compile")?;
+    let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
+    let temp = tempfile::tempdir()?;
+    let work = temp.path().canonicalize()?;
+    let folder = work.join("test games");
+    let id = "0100000000000000";
+    let game = folder.join(id).join("game.tsv");
+    fs::create_dir_all(game.parent().unwrap())?;
+    fs::create_dir(work.join("modules"))?;
+    let exe = work.join("working copy/dmhost");
+    let profile = exe.with_file_name("game_profile.tsv");
+    let launch = work.join("launcher.json");
+    let mut prev = None;
+    let mut stage = Command::new(&pack);
+    stage
+        .current_dir(&work)
+        .env_clear()
+        .env("HOME", &work)
+        .env("DM_GAMES_DIR", &folder)
+        .env("DM_GAMES_FIRST", "1")
+        .args(["host", id])
+        .arg(&exe);
+    let mut settings = Command::new(&pack);
+    settings
+        .current_dir(&work)
+        .env_clear()
+        .env("HOME", &work)
+        .env("DM_LANG", "ja")
+        .arg("settings")
+        .arg(runtime.join("dm/games/settings.tsv"))
+        .arg(&game)
+        .arg(&profile)
+        .args(["modules", "control.nacp"])
+        .arg(&launch);
+    for i in 0..200u32 {
+        let fps = if i % 2 == 0 { 30 } else { 60 };
+        fs::write(
+            &game,
+            format!(
+                "title_id\t{id}\nprogram_id\t{id}\nname\tTest {i}\nmodules\tmain\nromfs_marker\t\nmem_reserve\t0x40000000\nmem_alias\t256\nmem_stack\t512\napp_pool\t0x30000000\nfps_target\t{fps}\nfps_max\t120\nrender_base\t1280x720 960x540\n"
+            ),
+        )?;
+        if i == 67 {
+            fs::write(&exe, b"modified host")?;
+        }
+        let result = stage.output()?;
+        ensure!(
+            result.status.success(),
+            "Host preparation failed. {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let inode = exe.metadata()?.ino();
+        if let Some(old) = prev {
+            assert_eq!(inode != old, i == 67);
+        }
+        prev = Some(inode);
+        if i == 0 || i == 67 {
+            assert_eq!(digest(&host)?, digest(&exe)?);
+        }
+        assert!(fs::read_to_string(&profile)?.contains(&format!("name\tTest {i}\n")));
+        let mut control = vec![0u8; 0x3030];
+        let mask = [0u32, 1, 5, 3][i as usize % 4];
+        control[0x302c..].copy_from_slice(&mask.to_le_bytes());
+        fs::write(work.join("control.nacp"), control)?;
+        fs::write(
+            work.join("modules/main.fixups.tsv"),
+            format!("# RENDER_SCALE\t{:x}\n# FRAME_STEP_120\t1\n", 2 + i % 4),
+        )?;
+        let nvn = i % 3 == 0;
+        let result = settings
+            .env("GFXAPI", if nvn { "nvn" } else { "gl" })
+            .output()?;
+        ensure!(
+            result.status.success(),
+            "Settings failed. {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let document: serde_json::Value = serde_json::from_slice(&fs::read(&launch)?)?;
+        assert_eq!(document["game"], id);
+        let find = |name: &str| {
+            document["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["env"] == name)
+        };
+        assert_eq!(find("DM_FPS_TARGET").unwrap()["default"], fps.to_string());
+        assert_eq!(find("DM_FRAMEGEN").is_some(), nvn);
+        assert_eq!(find("DM_RENDER_SCALE").unwrap()["base"]["handheld"][0], 960);
+        assert_eq!(find("DM_RENDER_SCALE").unwrap()["max"], (2 + i % 4) as f64);
+        assert!(find("DM_ROTATION").is_none());
+        assert_eq!(find("DM_LANG").is_none(), mask == 1);
+        if let Some(row) = find("DM_LANG") {
+            assert_eq!(row["default"], if mask == 3 { "en-US" } else { "ja" });
+        }
+    }
+    let last = fs::read(&profile)?;
+    fs::write(&game, "invalid")?;
+    ensure!(
+        !stage.output()?.status.success(),
+        "Accepted invalid game profile"
+    );
+    assert_eq!(last, fs::read(&profile)?);
+    println!(
+        "200 Rust profile, binary reuse and settings rounds passed, including cache damage and invalid profile recovery"
+    );
     Ok(())
 }

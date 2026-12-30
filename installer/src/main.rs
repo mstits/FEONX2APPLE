@@ -1,11 +1,13 @@
 //! Install a verified game host without editing the pinned engine checkout.
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("FEONX2APPLE requires Apple silicon macOS");
+mod compiler;
 mod controls;
 mod export;
 mod graphics;
 mod host;
 mod media;
+mod mixer;
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -71,6 +73,7 @@ fn marker(dir: &Path, name: &str) -> Result<String> {
 const ID: &str = include_str!("../../native/engine-id");
 const PARTS: &[&str] = &[
     "audio",
+    "mixer",
     "pacing",
     "mapping",
     "primitive",
@@ -90,6 +93,7 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         }
     }
     match unit {
+        "mixer" => mixer::apply(tree),
         "controls" | "mapping" | "profile" => controls::apply(tree, unit),
         "audio" | "capture" | "video" => media::apply(tree, unit),
         "formats" | "renderer" | "metal" | "pacing" | "primitive" => graphics::apply(tree, unit),
@@ -127,7 +131,8 @@ fn reusable(base: &Path, key: &str, stamp: &str) -> Result<()> {
     for (name, relative) in [
         (".feo-executable", "dm/host/gen/dmhost"),
         (".feo-runner", "dm/mac/feo-runner"),
-        (".feo-pack", "dm/mac/pack_app.py"),
+        (".feo-pack", "dm/mac/feo-pack"),
+        (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
     ] {
         let path = tree.join(relative);
@@ -207,6 +212,7 @@ fn install(base: &Path) -> Result<()> {
         "Unrecognized host revision"
     );
     host::prepare(tree, cpu)?;
+    compiler::apply(tree, cpu)?;
     let host = tree.join("dm/host");
     let path = env::var_os("PATH").context("Missing PATH")?;
     let search = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?;
@@ -230,6 +236,8 @@ fn install(base: &Path) -> Result<()> {
         "nvn_fmt_to_mtl",
         "arch_trim",
         "feo_audio_fold",
+        "feo_mixer_render",
+        "feo_mixer_output",
         "nvn_tex_layout",
         "nvn_deswizzle",
         "motion_update",
@@ -265,7 +273,8 @@ fn install(base: &Path) -> Result<()> {
     for (name, relative) in [
         (".feo-executable", "dm/host/gen/dmhost"),
         (".feo-runner", "dm/mac/feo-runner"),
-        (".feo-pack", "dm/mac/pack_app.py"),
+        (".feo-pack", "dm/mac/feo-pack"),
+        (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
     ] {
         fs::write(tree.join(name), hash(&fs::read(tree.join(relative))?))?;
