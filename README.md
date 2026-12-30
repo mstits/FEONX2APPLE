@@ -1,4 +1,4 @@
-# NX2Apple for Mac
+# FEONX2APPLE for Mac
 
 A Rust and AppKit launcher for Apple silicon. Build from an extracted game folder or start an existing nxnative Mac app. The launcher has no web view, updater, accounts, cloud sync, telemetry or embedded emulator. The separate [nxnative engine](https://github.com/seedds/nxnative) handles game execution, Metal rendering and CoreAudio output.
 
@@ -10,7 +10,7 @@ Use an Apple silicon Mac with macOS 14 or newer, current Rust, Xcode with the Me
 git config core.hooksPath .githooks
 ./package.sh
 ./setup.sh
-open dist/NX2Apple.app
+open dist/FEONX2APPLE.app
 ```
 
 Packaging builds an ad hoc signed local app. Setup fetches the pinned engine, applies the existing patch queue and installs the build tools in a private virtual environment. Skip setup if you only launch existing Mac builds. Setup requires network access. The app never runs setup automatically.
@@ -38,7 +38,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 python3 -m unittest discover tools/tests
 ./package.sh
-dist/NX2Apple.app/Contents/MacOS/nx2apple --smoke-test
+dist/FEONX2APPLE.app/Contents/MacOS/nx2apple --smoke-test
 ```
 
 After setup, run `cargo test --locked -- --include-ignored` on a Mac with Metal and a default audio output. This adds a GPU submission and an invalid input test against the installed engine. It does not exercise a commercial game.

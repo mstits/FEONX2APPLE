@@ -1,4 +1,4 @@
-# NX2Apple Mac fork
+# FEONX2APPLE Mac fork
 
 Install hooks first with `git config core.hooksPath .githooks`. Keep them enabled. Never bypass them or push directly to main. Commit only when asked, using the checkout's configured identity. Send changes through a pull request to this fork. Never include game files, keys, personal logs or extracted content.
 

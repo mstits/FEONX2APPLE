@@ -1,5 +1,5 @@
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-compile_error!("NX2Apple requires Apple silicon and macOS");
+compile_error!("FEONX2APPLE requires Apple silicon and macOS");
 mod hardware;
 mod jobs;
 use objc2::{
@@ -214,7 +214,7 @@ impl Delegate {
         unsafe {
             sub.addItem(&NSMenuItem::initWithTitle_action_keyEquivalent(
                 NSMenuItem::alloc(m),
-                ns_string!("Quit NX2Apple"),
+                ns_string!("Quit FEONX2APPLE"),
                 Some(sel!(terminate:)),
                 ns_string!("q"),
             ));
@@ -234,7 +234,7 @@ impl Delegate {
         };
         // Panel holds the strong reference for the delegate lifetime.
         unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(ns_string!("NX2Apple"));
+        window.setTitle(ns_string!("FEONX2APPLE"));
         window.setDelegate(Some(ProtocolObject::from_ref(self)));
         let view = window.contentView().unwrap();
         let label = |text: &str, y: f64, h: f64, size: f64, bold: bool| {
@@ -266,7 +266,7 @@ impl Delegate {
             view.addSubview(&b);
             b
         };
-        label("NX2Apple", 341., 40., 29., true);
+        label("FEONX2APPLE", 341., 40., 29., true);
         let devices = label(&hardware::summary(), 285., 48., 14., false);
         button("Refresh", 453., 340., 110., Some(sel!(refresh:)));
         label("Build for this Mac", 243., 26., 17., true);

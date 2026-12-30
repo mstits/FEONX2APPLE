@@ -4,16 +4,18 @@ use std::os::unix::fs::symlink;
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "nx test {}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        DirBuilder::new().mode(0o700).create(&dir).unwrap();
-        Self(dir)
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("feo test {}-{sequence}", std::process::id()));
+            match DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create a test directory: {e}"),
+            }
+        }
     }
 }
 impl Drop for Temp {
@@ -163,4 +165,17 @@ fn signature_and_entrypoint_are_both_required() {
     )
     .unwrap();
     assert!(verify(&app).unwrap_err().to_string().contains("Unexpected"));
+}
+
+#[test]
+fn concurrent_workspaces_never_share_a_directory() {
+    let mut dirs = Vec::new();
+    for _ in 0..200 {
+        let handles: Vec<_> = (0..4).map(|_| std::thread::spawn(Temp::new)).collect();
+        for h in handles {
+            dirs.push(h.join().unwrap());
+        }
+    }
+    let unique: std::collections::HashSet<_> = dirs.iter().map(|d| &d.0).collect();
+    assert_eq!(unique.len(), 800);
 }
