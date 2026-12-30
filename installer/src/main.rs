@@ -1,0 +1,320 @@
+//! Install a verified game host without editing the pinned engine checkout.
+#[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
+compile_error!("FEONX2APPLE requires Apple silicon macOS");
+mod compiler;
+mod controls;
+mod dump_adapter;
+mod export;
+mod graphics;
+mod host;
+mod media;
+mod mixer;
+mod services;
+include!("ported.rs");
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    ffi::CString,
+    fs, io,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            use std::fmt::Write;
+            write!(s, "{b:02x}").unwrap();
+            s
+        })
+}
+fn pinned(path: &Path, digest: &str) -> Result<String> {
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "Expected regular file at {}",
+        path.display()
+    );
+    let text = fs::read_to_string(path)?;
+    ensure!(
+        hash(text.as_bytes()) == digest,
+        "Unexpected revision of {}",
+        path.display()
+    );
+    Ok(text)
+}
+fn run(command: &mut Command) -> Result<()> {
+    let status = command
+        .status()
+        .with_context(|| format!("Could not run {command:?}"))?;
+    ensure!(status.success(), "{command:?} failed with {status}");
+    Ok(())
+}
+fn read(command: &mut Command) -> Result<String> {
+    let out = command.output()?;
+    ensure!(
+        out.status.success(),
+        "{command:?} failed. {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+fn revision() -> Result<String> {
+    read(&mut Command::new("native/id.sh"))
+}
+fn marker(dir: &Path, name: &str) -> Result<String> {
+    let path = dir.join(name);
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= 4096,
+        "Invalid {name} marker"
+    );
+    Ok(fs::read_to_string(path)?.trim().to_owned())
+}
+const ID: &str = include_str!("../../native/engine-id");
+const PARTS: &[&str] = &[
+    "audio",
+    "mixer",
+    "pacing",
+    "mapping",
+    "primitive",
+    "formats",
+    "video",
+    "renderer",
+    "metal_state",
+    "controls",
+];
+fn adapt(tree: &Path, unit: &str) -> Result<()> {
+    for rel in ["dm", "dm/host", "dm/gfx", "dm/gfx/nvn", "dm/gfx/tex"] {
+        let dir = tree.join(rel);
+        if let Ok(meta) = dir.symlink_metadata() {
+            ensure!(meta.is_dir(), "No symlinked adapter directories");
+        }
+    }
+    match unit {
+        "mixer" => mixer::apply(tree),
+        "controls" | "mapping" => controls::apply(tree, unit),
+        "audio" | "video" => media::apply(tree, unit),
+        "formats" | "renderer" | "pacing" | "primitive" | "metal_state" => {
+            graphics::apply(tree, unit)
+        }
+        _ => bail!("Unknown component {unit}"),
+    }
+}
+fn reusable(base: &Path, key: &str, stamp: &str) -> Result<()> {
+    let tree = base.join("runtime").canonicalize()?;
+    ensure!(
+        tree.parent() == Some(base)
+            && tree
+                .file_name()
+                .is_some_and(|n| n.as_encoded_bytes().starts_with(b"host-")),
+        "Unknown runtime location"
+    );
+    ensure!(
+        marker(&tree, ".feo-setup")? == key
+            && marker(&tree, ".engine-id")? == ID.trim()
+            && marker(&tree, ".feo-revision")? == stamp,
+        "Host needs updating"
+    );
+    let archive = marker(&tree, ".feo-library")?;
+    ensure!(
+        archive.len() == 30
+            && archive.starts_with("feo-")
+            && archive.ends_with(".a")
+            && archive.as_bytes()[4..28].iter().all(u8::is_ascii_hexdigit),
+        "Invalid archive name"
+    );
+    let host = tree.join("dm/host");
+    ensure!(
+        hash(&fs::read(host.join(&archive))?)[..24] == archive[4..28],
+        "Changed archive"
+    );
+    for (name, relative) in [
+        (".feo-executable", "dm/host/gen/dmhost"),
+        (".feo-runner", "dm/mac/feo-runner"),
+        (".feo-pack", "dm/mac/feo-pack"),
+        (".feo-compile", "dm/host/feo-compile"),
+        (".feo-script", "scripts/build_ipa_from_nsp.py"),
+        (".feo-nup", "scripts/pack_nup.py"),
+        (".feo-dump", "scripts/pack_dump.py"),
+    ] {
+        let path = tree.join(relative);
+        ensure!(
+            path.symlink_metadata()?.is_file() && marker(&tree, name)? == hash(&fs::read(path)?),
+            "Invalid {relative}"
+        );
+    }
+    Ok(())
+}
+fn install(base: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(base)?;
+    let meta = base.symlink_metadata()?;
+    // SAFETY: getuid has no arguments or memory effects.
+    ensure!(
+        meta.is_dir() && meta.uid() == unsafe { libc::getuid() } && meta.mode() & 0o022 == 0,
+        "Expected an owned, private application folder"
+    );
+    let base = base.canonicalize()?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(base.join("build.lock"))?;
+    lock.try_lock()
+        .context("Another setup or build is active")?;
+    for name in ["python", "Games"] {
+        let dir = base.join(name);
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&dir)?;
+        ensure!(dir.symlink_metadata()?.is_dir(), "Invalid {name} directory");
+    }
+    feo_tools::sync::sync(&env::current_dir()?, false)?;
+    let bin = base.join("python/bin");
+    let python = bin.join("python3");
+    run(Command::new("python3.14")
+        .args(["-m", "venv"])
+        .arg(base.join("python")))?;
+    run(Command::new(&python).args([
+        "-I",
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--only-binary=:all:",
+        "lz4==4.4.5",
+        "capstone==5.0.9",
+        "fonttools==4.69.1",
+        "zbic==1.0.1.post1",
+    ]))?;
+    let cpu = if read(Command::new("/usr/sbin/sysctl").args(["-n", "machdep.cpu.brand_string"]))?
+        == "Apple M4 Max"
+    {
+        "apple-m4"
+    } else {
+        "apple-m1"
+    };
+    let stamp = revision()?;
+    let sdk = read(Command::new("xcrun").arg("--show-sdk-build-version"))?;
+    let rust = read(Command::new("rustc").arg("-V"))?;
+    let key = format!("{stamp} {cpu} {sdk} {rust}");
+    if reusable(&base, &key, &stamp).is_ok() {
+        println!("Reusing verified {cpu} host and Rust runner");
+        return Ok(());
+    }
+    let temp = tempfile::Builder::new().prefix("host-").tempdir_in(&base)?;
+    let tree = temp.path();
+    export::export(tree)?;
+    ensure!(
+        marker(tree, ".engine-id")? == ID.trim(),
+        "Unrecognized host revision"
+    );
+    host::prepare(tree, cpu)?;
+    let host = tree.join("dm/host");
+    let path = env::var_os("PATH").context("Missing PATH")?;
+    let search = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path)))?;
+    run(Command::new("make")
+        .env("PATH", &search)
+        .current_dir(&host)
+        .args(["-s", "-j12", "gen/dmhost"]))?;
+    run(Command::new(host.join("gen/dmhost"))
+        .current_dir(&host)
+        .arg("--check-tables"))?;
+    services::validate(&host.join("gen/dmhost"))?;
+    let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
+    for symbol in REGISTRATIONS {
+        let suffix = format!("{} external _{symbol}", registration_section(symbol));
+        ensure!(
+            syms.lines().any(|s| s.ends_with(&suffix)),
+            "Missing registration table {symbol}"
+        );
+    }
+    for symbol in KERNELS {
+        ensure!(
+            syms.lines()
+                .any(|line| line.ends_with(&format!(" external _{symbol}"))
+                    && !line.contains("weak")),
+            "Missing strong definition for {symbol}"
+        );
+    }
+    run(Command::new(python)
+        .current_dir(tree)
+        .env("PATH", search)
+        .args(["-I", "scripts/build_ipa_from_nsp.py", "--help"])
+        .stdout(std::process::Stdio::null()))?;
+    ensure!(
+        revision()? == stamp,
+        "Native sources changed during compilation"
+    );
+    for (name, value) in [
+        (".feo-cpu", cpu),
+        (".feo-revision", &stamp),
+        (".feo-setup", &key),
+    ] {
+        fs::write(tree.join(name), format!("{value}\n"))?;
+    }
+    for (name, relative) in [
+        (".feo-executable", "dm/host/gen/dmhost"),
+        (".feo-runner", "dm/mac/feo-runner"),
+        (".feo-pack", "dm/mac/feo-pack"),
+        (".feo-compile", "dm/host/feo-compile"),
+        (".feo-script", "scripts/build_ipa_from_nsp.py"),
+        (".feo-nup", "scripts/pack_nup.py"),
+        (".feo-dump", "scripts/pack_dump.py"),
+    ] {
+        fs::write(tree.join(name), hash(&fs::read(tree.join(relative))?))?;
+    }
+    // Never remove the live target during unwinding, even after the link swap.
+    symlink(tree.file_name().unwrap(), tree.join("publish"))?;
+    let dir = temp.keep();
+    if let Err(err) = fs::rename(dir.join("publish"), base.join("runtime")) {
+        let _ = fs::remove_dir_all(dir);
+        return Err(err.into());
+    }
+    println!("Installed {cpu} host and Rust game runner");
+    Ok(())
+}
+fn publish(src: &Path, dst: &Path) -> Result<()> {
+    ensure!(
+        src.symlink_metadata()?.is_dir()
+            && src.file_name() == dst.file_name()
+            && src.extension().is_some_and(|s| s == "app"),
+        "Invalid app staging paths"
+    );
+    match dst.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(fs::rename(src, dst)?),
+        Ok(m) if m.is_dir() => {}
+        _ => bail!("Invalid app destination"),
+    }
+    let src = CString::new(src.as_os_str().as_encoded_bytes())?;
+    let dst = CString::new(dst.as_os_str().as_encoded_bytes())?;
+    // SAFETY: both C strings remain alive for the synchronous Darwin call.
+    if unsafe { libc::renamex_np(src.as_ptr(), dst.as_ptr(), libc::RENAME_SWAP) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+fn main() -> Result<()> {
+    let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
+    match args.as_slice() {
+        [action, base] if action == Path::new("install") => install(base),
+        [action, src, dst] if action == Path::new("publish") => publish(src, dst),
+        [action, unit, dir] if action == Path::new("adapt") => {
+            let dir = dir.canonicalize()?;
+            ensure!(
+                dir.starts_with(env::temp_dir().canonicalize()?) || dir.starts_with("/private/tmp"),
+                "Expected an isolated test directory"
+            );
+            adapt(&dir, unit.to_str().context("Invalid component")?)
+        }
+        _ => bail!("Expected install BASE, publish SOURCE DEST, or adapt UNIT TEMP"),
+    }
+}

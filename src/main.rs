@@ -1,0 +1,348 @@
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+compile_error!("FEONX2APPLE requires Apple silicon and macOS");
+mod hardware;
+mod jobs;
+use objc2::{
+    DefinedClass, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject, Sel},
+    sel,
+};
+use objc2_app_kit::*;
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+    NSString, NSTimer, NSURL, ns_string,
+};
+use std::{
+    cell::{OnceCell, RefCell},
+    path::PathBuf,
+    sync::mpsc::TryRecvError,
+};
+
+struct Panel {
+    window: Retained<NSWindow>,
+    status: Retained<NSTextField>,
+    devices: Retained<NSTextField>,
+    build: Retained<NSButton>,
+    play: Retained<NSButton>,
+    cancel: Retained<NSButton>,
+    bake: Retained<NSButton>,
+    hud: Retained<NSButton>,
+    mute: Retained<NSButton>,
+}
+impl Panel {
+    fn message(&self, s: &str) {
+        self.status.setStringValue(&NSString::from_str(s))
+    }
+    fn busy(&self, on: bool, build: bool) {
+        for button in [&self.build, &self.play, &self.bake, &self.hud, &self.mute] {
+            button.setEnabled(!on)
+        }
+        self.cancel.setEnabled(on && build);
+    }
+}
+#[derive(Default)]
+struct State {
+    panel: OnceCell<Panel>,
+    job: RefCell<Option<jobs::Running>>,
+}
+define_class!(
+ // NSObject has no additional subclass requirements. AppKit owns the main event loop.
+ #[unsafe(super=NSObject)]
+ #[thread_kind=MainThreadOnly]
+ #[ivars=State]
+ struct Delegate;
+ unsafe impl NSObjectProtocol for Delegate{}
+ unsafe impl NSApplicationDelegate for Delegate{
+ #[unsafe(method(applicationDidFinishLaunching:))]
+ fn launch(&self,_:&NSNotification){self.show();
+     if std::env::args_os().nth(1).is_some_and(|a|a=="--smoke-test"){
+         let panel=self.panel();
+         for _ in 0..200{
+             panel.busy(true,true);
+         assert!(!panel.play.isEnabled() && panel.cancel.isEnabled());
+         panel.busy(false,false);
+         assert!(panel.build.isEnabled() && panel.bake.state()==1);
+         }
+         println!("{}",panel.devices.stringValue());
+         NSApplication::sharedApplication(self.mtm()).terminate(None);
+     }
+ }
+ #[unsafe(method(applicationShouldTerminate:))]
+ fn quit(&self,_:&NSApplication)->NSApplicationTerminateReply{
+ if self.ivars().job.borrow().is_some(){
+         self.panel().message("Wait for the current task or cancel the build before quitting.");
+         NSApplicationTerminateReply::TerminateCancel
+     }else{
+         NSApplicationTerminateReply::TerminateNow
+     }
+ }
+ }
+ unsafe impl NSWindowDelegate for Delegate{
+ #[unsafe(method(windowShouldClose:))]
+ fn close(&self,_:&AnyObject)->bool{NSApplication::sharedApplication(self.mtm()).terminate(None);false}
+ }
+ impl Delegate{
+ #[unsafe(method(build:))]
+ fn build(&self,_:&NSButton){self.choose(true)}
+ #[unsafe(method(play:))]
+ fn play(&self,_:&NSButton){self.choose(false)}
+ #[unsafe(method(refresh:))]
+ fn refresh(&self,_:&NSButton){self.panel().devices.setStringValue(&NSString::from_str(&hardware::summary()))}
+ #[unsafe(method(games:))]
+ fn open_games(&self,sender:&NSButton){self.games(sender)}
+ #[unsafe(method(cancel:))]
+ fn stop_job(&self,sender:&NSButton){self.cancel(sender)}
+ #[unsafe(method(tick:))]
+ fn poll(&self,timer:&NSTimer){self.tick(timer)}
+
+ }
+);
+fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+impl Delegate {
+    fn games(&self, _: &NSButton) {
+        let result = jobs::root().and_then(|dir| {
+            let path = dir.join("Games");
+            std::fs::create_dir_all(&path)?;
+            std::process::Command::new("/usr/bin/open")
+                .arg(path)
+                .spawn()
+                .map(|mut child| {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                })
+        });
+        if let Err(e) = result {
+            self.panel().message(&e.to_string())
+        }
+    }
+    fn cancel(&self, _: &NSButton) {
+        if let Some(job) = self.ivars().job.borrow().as_ref() {
+            let _ = job.cancel.send(());
+            self.panel().cancel.setEnabled(false);
+            self.panel().message("Stopping build…")
+        }
+    }
+    fn tick(&self, timer: &NSTimer) {
+        let mut active = self.ivars().job.borrow_mut();
+        let Some(job) = active.as_ref() else {
+            timer.invalidate();
+            return;
+        };
+        let text = match job.result.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(_) => "Worker stopped unexpectedly.".into(),
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => e.to_string(),
+        };
+        active.take();
+        timer.invalidate();
+        drop(active);
+        self.panel().busy(false, false);
+        self.panel().message(&text);
+    }
+    fn panel(&self) -> &Panel {
+        self.ivars().panel.get().unwrap()
+    }
+    fn choose(&self, build: bool) {
+        if self.ivars().job.borrow().is_some() {
+            return;
+        }
+        let p = self.panel();
+        let picker = NSOpenPanel::openPanel(self.mtm());
+        picker.setCanChooseFiles(true);
+        picker.setResolvesAliases(false);
+        picker.setCanChooseDirectories(build);
+        picker.setPrompt(Some(if build {
+            ns_string!("Build")
+        } else {
+            ns_string!("Play")
+        }));
+        picker.setMessage(Some(if build {
+            ns_string!("Choose a trusted .nup file or an extracted game folder containing exefs and romfs.")
+        } else {
+            ns_string!("Choose a trusted nxnative Mac app. Ad hoc signatures do not identify the publisher.")
+        }));
+        if !build && let Ok(root) = jobs::root() {
+            picker.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(
+                &root.join("Games").to_string_lossy(),
+            ))))
+        }
+        if picker.runModal() != NSModalResponseOK {
+            return;
+        }
+        let Some(path) = picker
+            .URL()
+            .and_then(|url| url.path())
+            .map(|s| PathBuf::from(s.to_string()))
+        else {
+            p.message("Unable to read the selected path.");
+            return;
+        };
+        let job = if build {
+            jobs::Job::Build(path, p.bake.state() == 1)
+        } else {
+            jobs::Job::Play(path, p.hud.state() == 1, p.mute.state() == 1)
+        };
+        match job.start() {
+            Err(e) => p.message(&e.to_string()),
+            Ok(running) => {
+                self.ivars().job.replace(Some(running));
+                p.busy(true, build);
+                p.message(if build {
+                    "Building for this Mac… Open Games to inspect build.log."
+                } else {
+                    "Verifying app signature…"
+                });
+                // The timer retains the delegate and is invalidated on completion.
+                unsafe {
+                    NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                        0.3,
+                        self,
+                        sel!(tick:),
+                        None,
+                        true,
+                    );
+                }
+            }
+        }
+    }
+    fn show(&self) {
+        let m = self.mtm();
+        let app = NSApplication::sharedApplication(m);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        let menu = NSMenu::new(m);
+        let item = NSMenuItem::new(m);
+        menu.addItem(&item);
+        let sub = NSMenu::new(m);
+        unsafe {
+            sub.addItem(&NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(m),
+                ns_string!("Quit FEONX2APPLE"),
+                Some(sel!(terminate:)),
+                ns_string!("q"),
+            ));
+        }
+        item.setSubmenu(Some(&sub));
+        app.setMainMenu(Some(&menu));
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(m),
+                rect(0., 0., 590., 405.),
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Miniaturizable,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        // Panel holds the strong reference for the delegate lifetime.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(ns_string!("FEONX2APPLE"));
+        window.setDelegate(Some(ProtocolObject::from_ref(self)));
+        let view = window.contentView().unwrap();
+        let label = |text: &str, y: f64, h: f64, size: f64, bold: bool| {
+            let field = NSTextField::wrappingLabelWithString(&NSString::from_str(text), m);
+            field.setFrame(rect(28., y, 533., h));
+            let font = if bold {
+                NSFont::boldSystemFontOfSize(size)
+            } else {
+                NSFont::systemFontOfSize(size)
+            };
+            field.setFont(Some(&font));
+            if !bold {
+                field.setTextColor(Some(&NSColor::secondaryLabelColor()))
+            }
+            view.addSubview(&field);
+            field
+        };
+        let button = |name: &str, x: f64, y: f64, w: f64, action: Option<Sel>| {
+            let title = NSString::from_str(name);
+            // All selectors below are unary methods with an NSButton argument.
+            let b = unsafe {
+                if action.is_some() {
+                    NSButton::buttonWithTitle_target_action(&title, Some(self), action, m)
+                } else {
+                    NSButton::checkboxWithTitle_target_action(&title, None, None, m)
+                }
+            };
+            b.setFrame(rect(x, y, w, 32.));
+            view.addSubview(&b);
+            b
+        };
+        label("FEONX2APPLE", 341., 40., 29., true);
+        let devices = label(&hardware::summary(), 285., 48., 14., false);
+        button("Refresh", 453., 340., 110., Some(sel!(refresh:)));
+        label("Build for this Mac", 243., 26., 17., true);
+        let bake = button("Precompile Metal pipelines", 26., 209., 303., None);
+        bake.setState(1);
+        let build = button(
+            "Build from NUP or Folder…",
+            350.,
+            210.,
+            214.,
+            Some(sel!(build:)),
+        );
+        label("Play a Mac build", 157., 26., 17., true);
+        let hud = button("Metal HUD", 26., 123., 132., None);
+        let mute = button("Mute audio", 170., 123., 132., None);
+        let play = button("Play…", 378., 124., 186., Some(sel!(play:)));
+        let status = label(
+            "Ready. Build only from files you own and trust.",
+            66.,
+            42.,
+            13.,
+            false,
+        );
+        button("Open Games", 23., 19., 148., Some(sel!(games:)));
+        let cancel = button("Cancel Build", 416., 19., 148., Some(sel!(cancel:)));
+        cancel.setEnabled(false);
+        let _ = self.ivars().panel.set(Panel {
+            window,
+            status,
+            devices,
+            build,
+            play,
+            cancel,
+            bake,
+            hud,
+            mute,
+        });
+        let window = &self.panel().window;
+        window.center();
+        window.makeKeyAndOrderFront(None);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    }
+}
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--check-input") {
+        let Some(path) = args.next().filter(|_| args.next().is_none()) else {
+            eprintln!("Usage: feonx2apple --check-input PATH");
+            std::process::exit(2);
+        };
+        match jobs::input(std::path::Path::new(&path)) {
+            Ok(file) if file.is_file() => println!(
+                "NUP v1 header and table of contents verified. Payloads were not extracted or executed."
+            ),
+            Ok(_) => println!("Extracted folder layout verified."),
+            Err(error) => {
+                eprintln!("Input rejected. {error}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
+    let m = MainThreadMarker::new().unwrap();
+    let app = NSApplication::sharedApplication(m);
+    let delegate: Retained<Delegate> = unsafe {
+        let obj = Delegate::alloc(m).set_ivars(State::default());
+        msg_send![super(obj), init]
+    };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    app.run()
+}

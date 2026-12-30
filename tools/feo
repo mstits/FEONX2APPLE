@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+# A pre-tool safety check must not wait behind a running workspace build.
+if [ "${1:-}" = guard ]; then export CARGO_TARGET_DIR="$PWD/target/guard"; fi
+exec cargo run --locked --quiet -p feo-tools -- "$@"

@@ -1,314 +1,105 @@
-<div align="center">
+# FEONX2APPLE for Apple silicon
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="frontend/screenshots/logo-dark.png">
-  <img src="frontend/screenshots/logo-light.png" width="360" alt="NX2Apple, by nxnative">
-</picture>
+FEONX2APPLE is a macOS-only fork of [NX2Apple](https://github.com/LNPANDY/NX2Apple). We're rebuilding the launcher, game preparation tools and game host in Rust for Apple silicon. The goal is to take a local, unencrypted game package or extracted folder all the way to a playable Mac app without requiring Swift or Python.
 
-**Your Switch games, running on your iPhone.**
+**The launcher and game runner are Rust today. Preparing a new game still requires Python.** The host migration is in progress, and we haven't verified a real title on this build.
 
-**Not an emulator. No terminal. A macOS or Windows app does the whole build in a few clicks.**
+## What changed in this fork
 
-[![Stars](https://img.shields.io/github/stars/LNPANDY/NX2Apple?style=social)](https://github.com/LNPANDY/NX2Apple/stargazers)
-[![Forks](https://img.shields.io/github/forks/LNPANDY/NX2Apple?style=social)](https://github.com/LNPANDY/NX2Apple/network/members)
-[![Issues](https://img.shields.io/github/issues/LNPANDY/NX2Apple)](https://github.com/LNPANDY/NX2Apple/issues)
-[![License](https://img.shields.io/github/license/LNPANDY/NX2Apple)](LICENSE)
-[![Games](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FLNPANDY%2FNX2Apple%2Fmain%2F.github%2Fbadges%2Fgames.json)](https://lnpandy.github.io/NX2Apple/)
-[![10K Milestone](https://img.shields.io/badge/%E2%98%85_10K_Stars-Milestone_%26_Card-f5c451?style=flat)](https://lnpandy.github.io/NX2Apple/10k/)
+The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6fd60fc5b91427953b451b43) tracked 1,015 Swift files and 189 Python files across several platforms. This tree tracks zero of either. We dropped the other platforms, replaced the desktop UI with Rust calling AppKit directly, and moved repository tools and Mac app packaging into Rust. Some upstream features, including cloud sync and the pregame settings window, are absent.
 
-[![中文](https://img.shields.io/badge/🇨🇳_中文-available-green)](README.zh-CN.md)
-[![English](https://img.shields.io/badge/🇺🇸_English-current-blue)](README.md)
-[![Svenska](https://img.shields.io/badge/🇸🇪_Svenska-available-green)](README.sv.md)
-[![Deutsch](https://img.shields.io/badge/🇩🇪_Deutsch-available-green)](README.de.md)
-[![Français](https://img.shields.io/badge/🇫🇷_Français-available-green)](README.fr.md)
-[![Italiano](https://img.shields.io/badge/🇮🇹_Italiano-available-green)](README.it.md)
+Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnative) into a separate checkout. The installer verifies it, builds a private working copy and links our Rust implementations in place of the upstream ones. That separate build explains why GitHub's language chart can't tell you how much of the host has moved to Rust.
 
-🎉 **10,000+ Stars & 300K+ Desktop Downloads** · Explore the **[10K Milestone & 3D Contributor Nebula](https://lnpandy.github.io/NX2Apple/10k/)** and mint your keepsake card
+On the M4 Max we count what the finished executable actually links. The latest package check found **57 first-party C-family units** and four assembly objects. It verified **198 Rust entry points** and 17 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
 
-<img src="frontend/screenshots/hero-features-en.png" width="100%" alt="NX2Apple — Switch games on iPhone and Mac">
+We compare Rust replacements with the pinned implementation using synthetic inputs, then check the signed app, Metal device and audio output on a Mac. See [migration status](#migration-status) for the component breakdown and [the porting checklist](MIGRATION.md) to reproduce the counts.
 
-<details>
-<summary>🎬 Watch the 26s 10K Milestone Film (60fps)</summary>
+## Build on a Mac
 
-https://github.com/user-attachments/assets/2b431fe0-94ed-4692-81a7-f4023a65a3b0
+The launcher requires macOS 14 or newer. Building and running the current game host requires macOS 26.6 or newer. Install current stable Rust, Xcode with the Metal toolchain, Python 3.14, glslang and zstd. Some upstream build tools require a .NET SDK. Run these commands from the repository root.
 
-</details>
+```sh
+git config core.hooksPath .githooks
+./setup.sh
+./package.sh
+open dist/FEONX2APPLE.app
+```
 
-#### 🆕 Latest highlights
+Setup needs network access for the pinned engine and build dependencies. It builds the game host and runner in a private folder, verifies the required symbols and switches the runtime link after validation. A matching installation is reused. The launcher and runner select the Apple M4 CPU target on M4 Max. Other Apple silicon machines use the M1 target. Build locally for each target Mac.
 
-- **Multi-engine workbench and Dark Glass UI**: Switch in one click between **General Engines** (`nxnative`, `nxkit (Beta)` with Ed25519 self-updates and `NXKIT_OVERLAY`) and **Game-Tuned Engines** (`MacNativeGames` supporting all 12 ports, `Kid with Sword`, and `No Lag Kart`) with per-game multi-engine coexistence, per-engine save isolation, and a unified Dark Glass UI.
-- **Zero-JIT iOS cheats, in-game Memory Scanner, and virtual Amiibo library**: Fetch public cheats online on Mac, Windows, and iOS with ARM64 safety screening, ~10-second `--cheat-dir` trampoline baking, and an in-game iOS Memory Scanner (`u8` to `f32`). Built-in Mac and Windows virtual Amiibo managers generate and sync 540-byte NTAG215 `.bin` cards for one-tap in-game scanning across iOS and Mac.
-- **Multi-user accounts, cloud saves, and 3DS-style Activity Log**: Switch players (`DM_USER`) across Mac and iOS with per-user `save_user<N>.dmsync` cloud sync, smart JKSV/Checkpoint import and export, and playtime calendars across Mac, iOS, and iPadOS.
-- **Switch-style iOS landscape grid, live Picture Stretch, and slim hot-loaded shell**: Toggle in one tap between Cover Flow and a 6-to-7 column square-icon grid in the iOS shared shell with 2D controller navigation, live `Stretch` toggling in the in-game gear menu, hot-loaded `DmGame.framework` with on-device `.p12` signing, custom Bundle IDs, and **10 UI languages**.
-- **32-bit ARM32 games, Windows menu parity, and 754 game profiles (82 Switch 2)**: Adds native 32-bit ARM32 packaging across Mac, iOS, and Windows alongside full Windows-to-Mac in-game gear menu parity, tri-state batch refresh selection, Mac High Memory re-signing, native 120 Hz pacing, Vulkan 1.3, RayQuery, MetalFX frame generation (`DM_FRAMEGEN`), LDN LAN play (`DM_NETWORK`), HDR Photos capture, zstd-compressed `build-seeds` (~90% smaller), and **754 game profiles** including **82 Switch 2 games** (no `prod.keys` needed).
+To play an existing trusted nxnative app, only the packaging step is needed. It creates a local ad hoc signed launcher. The app never runs setup on its own.
 
-Every release is in the [changelog](CHANGELOG.md).
+## Build and play
 
-</div>
+1. Choose **Build from NUP or Folder** and select a trusted game you own. Select a complete, unencrypted NUP v1 file, a folder containing a single NUP, or an extracted game folder. Extracted games need nonempty `exefs/main` and `exefs/main.npdm` files plus a `romfs/` directory, directly or under `base/`. The launcher has no encrypted package or key import workflow.
+2. **Precompile Metal pipelines** asks the engine to prepare supported pipeline archives ahead of time. Results depend on the game and GPU.
+3. **Open Games** shows timestamped build folders and their private logs. Cancellation signals the build process group and allows two seconds for cleanup before stopping remaining processes. Partial files stay on disk.
+4. Choose **Play** and select the built app. Quit a running game before changing mute or Metal HUD options. **Refresh** reads the default CoreAudio output and GPU. The displayed buffer time covers one buffer. Total output latency also depends on the device and game.
 
----
+New game apps launch directly. The Rust runner reads previously saved settings and respects launch overrides. It validates the profile and module list, checks the save volume and locks the title while playing. It uses local saves on writable APFS volumes, follows an existing save-location record and leaves the data in place. An explicit `DM_SAVE` override applies only to launches that supply it. An unavailable recorded volume, ambiguous save folders or enabled cloud sync can block launch to protect existing progress. The old pregame settings window, online prewarm updates and uploads are absent. Rebuild old game apps to use the new runner and host.
 
-## What NX2Apple is
+Builds, the cache and the installed host live under `~/Library/Application Support/NX2AppleRust/`. Default saves remain under `~/Library/Application Support/nxnative/<title ID>/`. Game logs live under `~/Library/Logs/nxnative/`. Keep logs, game files, keys and extracted content private.
 
-NX2Apple runs Nintendo Switch games on your Mac and iPhone from your own game dumps. It is not an
-emulator: the game's own code runs natively on Apple silicon, and Metal draws it. The macOS launcher
-(or the Windows launcher for iOS builds) does the build in a few clicks (unpack, rewrite, translate
-the shaders, pack) and keeps your games in a library you start with **Play**, the way a Switch does.
+### Check a package without launching a build
 
-<img src="frontend/screenshots/launcher-library.webp" width="100%" alt="The launcher: a library of built games, one build in progress">
+```sh
+dist/FEONX2APPLE.app/Contents/MacOS/feonx2apple --check-input "/path/to/game.nup"
+```
 
-It is a community fork of **[nxnative](https://github.com/seedds/nxnative)**, which does the actual
-work (the code rewriter, the Horizon host, NVN on Metal and every game's profile). This fork adds the
-launcher and a short list of patches, and follows nxnative every day.
+The Rust reader checks the header, table of contents, SHA-256 of the table, package records, file extents, directory links and path components. It accepts front and trailing tables up to 512 MiB. It reads no payloads. This check cannot establish whether a package is complete enough to play, whether its content is trustworthy or whether the host supports the title.
 
-## Requirements
+During extraction the Rust packer rechecks the selected table and verifies the length and SHA-256 of each file it decodes. It supports raw, Zstandard and LZ4B storage, applies layered changes and deletions, and stages the new ExeFS directory and RomFS images separately. Each successful replacement is atomic. It can reuse an unchanged local image or verify the existing files when a cache record is missing.
 
-- **An Apple silicon Mac.** The launcher opens on **macOS 13 or later**. Building needs Xcode with
-  the iOS SDK, and NVN games need [Xcode](https://developer.apple.com/download/all/?q=Xcode%2027.2) 27.2 (macOS 26.6
-  or later) unless built with `--allow-other-metal`. Take 27.2 from Apple's download page, not the App Store's newer
-  Xcode. With both installed, give 27.2 a distinct name such as `Xcode-27.2.app`. In **Settings →
-  Tools → Choose Xcode…**, select the copy to use with NX2Apple, including one on an external
-  drive. During first-run setup, click **Set up later** to reach Settings, then **Run setup again**
-  after choosing Xcode. **Use system Xcode** follows the Mac's command-line selection (for example,
-  `sudo xcode-select -s /Applications/Xcode-27.2.app`).
-- **Your own game dumps** (NSP or XCI) and **your own `prod.keys`** from your own console. Nothing is
-  bundled, downloaded or looked up for you. The same `prod.keys` opens every one of your Switch
-  games. A current dump covers all retail titles. Switch 2 games (a game folder or `.nup` file) do not need
-  `prod.keys`.
-- For an iPhone or iPad: iOS or iPadOS 26 or later and a recent device. Older devices are untested.
-- **Optional Windows PC (Windows 10/11 x64)** for building iOS IPAs and frameworks without a Mac via
-  `NX2Apple-windows-x64.zip` (see [frontend-qt/README.md](frontend-qt/README.md#windows-build)).
+## Migration status
 
-The app carries its own build tools and Python, so no Homebrew and no Python install are needed.
-Neither the default `nxnative` engine nor the native `nxkit` engine needs .NET, only the S2Arm engine
-does, and the app installs the .NET SDK for it in one click. The launcher's dependency page checks each
-requirement and installs what it can with one click.
+See [the porting checklist](MIGRATION.md) for how to reproduce the inventory from the linked executable and test another replacement.
 
-## Install
+| Component | Current implementation |
+| --- | --- |
+| Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
+| Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
+| Host services | Rust account registry and session handling, per-user saves, guest and SDK worker threads, thread-local storage, gate and worker stacks, SDK initialization, error dialogs and libc imports |
+| Guest interfaces | Rust graphics driver registration, friends and offline responses, Bluetooth, HID and infrared service requests, module reports and file descriptor diagnostics |
+| Applets | Rust keyboard conversion and sessions, local album storage, profile records and offline web session callbacks. The native Mac front end still presents the UI. |
+| Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
+| Graphics | Rust shader version checks, guest GLSLC callbacks, Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, frame pacing, GPU clock policy and presentation history |
+| Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
+| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch and gesture tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP program and layer selection, verification, control metadata, manifests, extraction and DLC image publication |
+| Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, extracted-folder discovery, surveys and executable staging, prewarm list merging, shader selection, game app assembly and code signing |
+| Remaining work | The external build pipeline uses Python for version and profile choices, folder RomFS image packing, game module rewriting, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
-1. **Download the app**: `NX2Apple-macOS-arm64.zip` from the
-   [latest release](https://github.com/LNPANDY/NX2Apple/releases/latest). Unzip it.
-2. **Open it once with right-click, then Open.** The app is not signed with a paid Apple developer
-   certificate, so macOS asks before the first start. After that it opens normally.
-3. **Follow the setup.** The launcher fetches the project it builds with (a **Download repository**
-   button on the setup page, a shallow clone into `~/NX2Apple`. If GitHub is slow, the page shows the
-   manual ZIP route), checks the tools above and updates itself later. You never need git.
-4. **Build a game.** Pick the game's folder (or its base game, update, DLC and `prod.keys` one by
-   one), choose **This Mac** or **iPhone / iPad**, and press build. The page shows the real stages and
-   the time left, and a stopped build continues where it left off. The **iPhone / iPad** target is one
-   app on the device for all your games. The launcher signs it with Xcode, installs it and copies the
-   game in. It needs a device paired with the Mac.
+The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
-Building by hand from a terminal is in [BUILDING.md](BUILDING.md).
+## Trust boundaries
 
-**Updating a game you already built.** Builds persist zstd-compressed local build seeds, so when
-syncing engine improvements you can use **Refresh** or **Batch refresh** to update in minutes while
-preserving DLCs, without keeping the original NSP/XCI or `_build` folders. Waiting queue items can
-also be edited in place on Mac. When installing a newer update NSP for the
-game itself, select the game in the library and choose **Rebuild**, keeping the base game selected
-and picking the new NSP in **Updates & add-on content** in the same output folder. The update can
-change both game code and data, so the launcher builds the new version and reuses cached work where
-it can. Your saves stay in their existing folder outside the `.app`, keyed by the game's title ID.
-Rebuilding or refreshing in the same library keeps that progress.
+Use trusted local inputs, tools and apps. Building can execute third-party tools and game code. The launcher checks installed component digests before building and verifies the selected bundle's executable and signature before opening it. The launcher and engine run outside the App Sandbox. Local integrity checks cannot protect against an attacker who can replace the software and its markers. Ad hoc signatures do not identify a publisher. This build has no Developer ID signature or notarization.
 
-## The iPhone and iPad app
+## Verification
 
-The **iPhone / iPad** target builds one shell app that holds all your games, the way the Mac launcher
-does. Its library shows each game with its key art. In portrait it is one column with the chosen game
-at the top. On its side you can switch with one tap between Cover Flow and a Switch-style square-icon grid. An iPad shows a grid.
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo test --locked -p feo-tools -- --ignored
+./tools/feo check
+./package.sh
+dist/FEONX2APPLE.app/Contents/MacOS/feonx2apple --smoke-test
+```
 
-<img src="frontend/screenshots/ios-library-en.webp" width="100%" alt="The iPhone app in portrait: the library with a hero and two game covers, one game's settings, and a game that needs its game data">
+After setup, run these additional checks on a Mac with Metal and a default audio output.
 
-<img src="frontend/screenshots/ios-cover-flow-en.webp" width="100%" alt="The iPhone app on its side: Cover Flow browsing built games">
+```sh
+cargo test --locked -p feonx2apple -- --include-ignored
+cargo test --locked --release -p feo-install --test package --test runner --test selection -- --ignored --nocapture
+native/checks/host.sh
+native/checks/driver.sh
+native/checks/suite.sh
+```
 
-- **Add games from the Mac or Windows.** Build a game with the **iPhone / iPad** target and the launcher copies it
-  into the app, with optional custom shared-shell Bundle IDs on export. You can also export a standalone `DmGame.framework` and place it in
-  `Files > On My iPhone > NX2Apple > Frameworks` without reinstalling the shared shell app (sideload
-  users can import their `.p12` certificate in the iOS app's Settings so unsigned frameworks are
-  signed automatically on device). Re-signing and reinstalling the app keeps your game data and saves.
-- **Play.** Pick a game and tap **Play**. A game that is missing its data, or needs a newer app,
-  says so on its card and offers the fix.
-- **Settings for each game.** The settings button (or X on a controller) opens that game's launch
-  options, including 30-to-60 frame generation (`DM_FRAMEGEN`), landscape `Stretch` picture mode, and live in-game gear-menu toggles. **Reset** puts every choice back to its default.
-- **Players, cloud saves, and Activity Log.** Switch between multiple player profiles (`DM_USER`), keep saves synced with your Mac via iCloud Drive (`save_user<N>.dmsync`), import or export JKSV `.zip` saves, and browse playtime in the 3DS-style Activity Log.
-- **Cheats and virtual Amiibo.** Fetch and bake zero-JIT ARM64 cheats, toggle them or run the live Memory Scanner in the in-game gear menu, and scan synced virtual Amiibo `.bin` cards in one tap.
-- **Home Screen shortcuts.** Use the built-in 6-step **Add to Home Screen** wizard (with an optional
-  Picture-in-Picture walkthrough card) to create `nx2apple://launch` home screen icons or launch
-  automatically when a controller connects.
-- **Play with other audio.** Enable **Play with other audio** (`DM_AUDIO_MIX`) so music or podcasts
-  keep playing smoothly alongside your games.
-- **Change Cover.** Use **Change Cover…** to pick custom artwork and adjust it with the interactive
-  `16:9` pinch-and-pan cropper.
-- **Controller or keyboard.** The whole app works from a controller: the D-pad and stick move, A
-  picks, B goes back, X opens the settings and Y lists the controllers. A hardware keyboard works the
-  same way.
-- **Game data folder.** Each game can read its data from a folder you pick in the Files app, for
-  example on an external drive, or from the app's own folder.
-- **Cloud saves.** Pick an iCloud Drive folder for a game's saves to keep them in step with the Mac.
-- **Language.** The app follows the system language across all **10 languages** (English, Simplified
-  Chinese, Swedish, German, French, Italian, Spanish, Japanese, Korean, and Brazilian Portuguese).
+The host checks use the actual Metal device and a silent CoreAudio recovery test. The package and runner tests use temporary synthetic apps. The Rust comparison programs link against reference objects compiled from the pinned engine. See [the measurement notes](native/README.md) for scope and reproducible commands.
 
-The app needs iOS or iPadOS 26 or later. The covers are the eShop banners the Mac launcher caches
-for your own games.
+### What runs during a build
 
-## How to play
+Setup compiles one version of the host for the selected Mac, including the Metal libraries. The Rust packer validates that host and the profile compiler before staging a game. Repeated builds reuse an unchanged executable. The launcher settings come from the primary program's resolved profile, control data and the capabilities detected across its programs. Profile changes do not require compiling the host again.
 
-**On the Mac**, a finished game appears in the library with its key art. **Play** starts it.
-**Launch options** (per game, kept across rebuilds) set the frame rate, console mode (docked or
-handheld), render scale and upscaling, game language, controls and more. What each does is in
-[docs/settings.md](https://github.com/seedds/nxnative/blob/94bb0371e3642edfda683d71a9e68686cacf34f3/docs/settings.md). A controller drives the launcher as well as the games.
-
-**On the iPhone**, the app shows the same settings before the game starts, tap **Play**. Touch
-controls come in a 2D and a 3D layout (tap the button at the top centre), and a connected controller
-(Xbox, PlayStation, Switch Pro, MFi) replaces them. [docs/playing.md](https://github.com/seedds/nxnative/blob/94bb0371e3642edfda683d71a9e68686cacf34f3/docs/playing.md) covers touch,
-rumble and motion. Short stutters the first time a scene appears are normal: the app compiles
-graphics for it once and remembers them. The game's data (`romfs.img`) can live on an external drive
-that the Files app picks.
-
-**Game language.** On the Mac, a game that has your Mac's language starts in it: the **Game language**
-row of Launch options preselects it until you pick another (1.5 also adds Polish and Thai options),
-and **Reset to tested defaults** goes
-back to it. A game without your Mac's language, a game built in another language (`LANGUAGE`), and
-every iPhone build start in the build's language, English by default. For anything the sheet lacks,
-write an `env.txt` of `KEY=VALUE` lines (for example `DM_LANG=zh-Hans`) in one of two places:
-`~/Library/Application Support/nxnative/<title ID>/env.txt` wins and survives rebuilds, while
-`<App>.app/Contents/Resources/dm/env.txt` is the app's own. A Mac app
-built before the language row existed needs one rebuild to get it. On the iPhone, the same lines go
-in `Documents/env.txt` (`DM_FPS_TARGET=30` caps the frame rate to save battery, `DM_OPMODE=0` picks
-handheld mode). That file applies to every game in the shared app. For a line that belongs to one game
-(a mod's `DM_ROMFS_OVERLAY`, for example), write it in `Documents/games/<title ID>/env.txt`. Where both
-files set a key, the game's file wins.
-A mod is easier: put its folder in `Documents/games/<title ID>/mods/<mod name>/` (the RomFS files in a `romfs/`
-folder inside it, or in the folder itself). The shell then sets `DM_ROMFS_OVERLAY` for that game only. If there
-are several mods, the one first by name wins where they replace the same file. Where the same key is set twice,
-the order is: the shell's own settings, the game's `env.txt`, the game's `mods/` folder, the shared
-`Documents/env.txt`.
-
-**Saves and logs.** A Mac game in a library folder keeps its saves and its log beside the app
-(`log/<title ID>.log`). Otherwise they are in `~/Library/Application Support/nxnative/<title ID>/` and
-`~/Library/Logs/nxnative/<title ID>.log`. On the iPhone they are in the Files app under the app's
-name: `save/` and `log.txt` (the previous run is `log.prev.txt`).
-
-**Reporting a bug.** A launcher or build problem goes to the
-[issue forms](https://github.com/LNPANDY/NX2Apple/issues/new/choose) (build problem, launcher problem). Each asks
-for your versions and computer, **Settings > Copy diagnostics** and, for a build, the Build log.
-[CONTRIBUTING.md](CONTRIBUTING.md) says why. A game that crashes, freezes, runs slowly or looks wrong goes to
-[seedds/nxnative](https://github.com/seedds/nxnative/issues). Never attach keys, game files or
-anything extracted from a game.
-
-## Games
-
-754 games have a profile. Many are reported playable on an iPhone upstream, and most have a
-profile that has not been tried on a phone yet. A few of them:
-
-| Game | Where it runs | Status |
-|---|---|---|
-| The Legend of Zelda: Tears of the Kingdom | Mac and iPhone | **Verified here**: 304,243 files, byte-checked, ~17 GB |
-| Hades II | Mac and iPhone | **Verified here** |
-| Animal Crossing: New Horizons | iPhone | **Verified here**: runs smoothly |
-| Super Mario Odyssey | iPhone | Reported playable upstream |
-| The Legend of Zelda: Breath of the Wild | iPhone | Reported playable upstream, 60 fps with 1.9.0 |
-| Mario Kart 8 Deluxe | iPhone | Reported playable upstream |
-
-**[GAMES.md](GAMES.md)** has the profile index with each
-game's install size, and the full table with the update version each game needs: the update NSP's
-display version must match the profile's, or the build says so. Searchable index: [lnpandy.github.io/NX2Apple](https://lnpandy.github.io/NX2Apple/).
-
-**Switch 2 games** are supported in the engine. 36 have a profile, including Donkey Kong Bananza,
-Cyberpunk 2077, ELDEN RING Tarnished Edition, Devil May Cry 5, Hollow Knight: Silksong – Nintendo Switch 2 Edition,
-Hogwarts Legacy (Switch 2), Fire Emblem Fortune's Weave, Mario Kart World, The Legend of Zelda: Ocarina of Time,
-Pokémon Pokopia, Hyrule Warriors: Age of Imprisonment, and more. Choose the game's folder of files (`base/`, `updates/`, `dlc/`) or its `.nup` file on
-the Builds page. No `prod.keys` are needed for them. The library marks them **Switch 2**. In
-addition to Donkey Kong Bananza running on Mac, iPhone, and iPad, The Legend of Zelda: Ocarina of
-Time (Switch 2 edition) has been played through the ending credits on Mac, and Fire Emblem Fortune's
-Weave has been verified at 60 fps on iPhone. [GAMES.md](GAMES.md#switch-2-games) and [lnpandy.github.io/NX2Apple](https://lnpandy.github.io/NX2Apple/) have the full list.
-
-## Limitations
-
-- **Only the games with a profile.** A title outside the list needs bring-up work of its own. The
-  place to start is [docs/agents](https://github.com/seedds/nxnative/blob/94bb0371e3642edfda683d71a9e68686cacf34f3/docs/agents/README.md), upstream's guide for another Switch title.
-- **Big games on an iPhone hit a memory limit.** Without the Increased Memory Limit entitlement iOS
-  gives the app about 3.4 GB, which is not enough for Tears of the Kingdom. The app requests it, and
-  AltStore Classic 2.2+, Impactor and Xcode with a Personal Team keep it. SideStore with a free Apple
-  ID needs a one-time App ID fix, and Sideloadly drops it ([the steps](ENTITLEMENTS.md)). The
-  full measurements are in [GAMES.md](GAMES.md#verified-on).
-- **Unsigned launcher.** The launcher is not signed for you, so you sideload it. The iPhone app is signed
-  by Xcode with your own team when the launcher installs it.
-- **Your own files.** No game data, firmware or keys are included or downloaded.
-- **Older shard archives are not read any more.** The first iPhone builds packed Tears of the Kingdom
-  into a RomFS shard archive (`romfs.idx`), whereas builds now write a single `romfs.img`. An iPhone
-  that still holds an old archive needs the game data sent again once, as a `romfs.img` through the launcher.
-
-## For developers
-
-- **Build from source:** [BUILDING.md](BUILDING.md). **Report or fix something:** [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Where help is wanted:** the [milestones](https://github.com/LNPANDY/NX2Apple/milestones) are the plan, and [CONTRIBUTING.md](CONTRIBUTING.md#where-we-would-love-help) says how to take an issue from one.
-- **We are looking for one or two more developers.** There is a lot to do. If you want to join us, take an open issue from a milestone and send a well made pull request. People who deliver good work, again and again, are asked to help with reviews and triage.
-- **What this fork changes in upstream:** the engine (`dm/`, `scripts/`, `docs/`, `ref/`) is not
-  committed here. It is nxnative at a pinned commit (`.upstream-ref`) plus a queue of patches, each
-  saying why the fork carries it, and `python3 tools/engine.py sync` builds it into `engine/`.
-  [patches/README.md](patches/README.md) explains it, and `python3 tools/engine.py status` lists what
-  is carried. A daily job moves the pin and opens a pull request, or an issue naming the patch that no
-  longer fits. The links to the engine's documents in this README point at nxnative at the pinned commit.
-- **Another Switch game:** [docs/agents](https://github.com/seedds/nxnative/blob/94bb0371e3642edfda683d71a9e68686cacf34f3/docs/agents/README.md) (extraction, binary survey, bring-up).
-- **Release history:** [CHANGELOG.md](CHANGELOG.md).
-
-## Credits
-
-**Community contributors** — this project's code is not one maintainer's output:
-
-- **[v0lumehi](https://github.com/v0lumehi)** — **the Mac front end's launcher** (PR [#27](https://github.com/LNPANDY/NX2Apple/pull/27), 40 files): a game library with key art, per-game launch options, a real progress stream, and a Stop that ends the whole build's process group. The Mac app went from "a build form" to the first version of a launcher that opens like a Switch.
-- **[m1guelpf](https://github.com/m1guelpf)** (Miguel Piedrafita) — two HLE fixes (PRs [#24](https://github.com/LNPANDY/NX2Apple/pull/24) and [#26](https://github.com/LNPANDY/NX2Apple/pull/26)): the missing `EnableAlbumImageTakenNotification` and `CreateWithAdjustableSystemClock` entries plus their snapshot type byte — each would have read a null in games that call them, and each came with a test.
-
-Want on this list? [Contributing](CONTRIBUTING.md#helping-with-games) says how to start — reports with a full log and fixes with a test move fastest.
-
-**Community projects** — maintained by their authors, outside this repository:
-
-- **[widmonstertony/nxnative](https://github.com/widmonstertony/nxnative)** (`ios16-pokemon-za-port` branch) — iOS/iPadOS 16.1–17 and tvOS compatibility, with a legacy Metal renderer path, tested on an A10X iPad and an M2 iPad. For devices this fork's releases do not support.
-
-All of the engine work is other people's. This repository adds the launcher and the patch queue on top:
-
-- **[nxnative](https://github.com/seedds/nxnative)** (MIT) — the native-execution toolchain this
-  repository is built from: the NSO rewriter, the Horizon host layer, NVN-on-Metal, the per-game
-  profiles and the iOS shell.
-- **[d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile)** (MIT) — the original native-execution
-  approach that nxnative grew out of.
-- **Ryujinx** (MIT) — the shader translator that turns Maxwell shaders into SPIR-V.
-- **[Atmosphère](https://github.com/Atmosphere-NX/Atmosphere)** — the reference for Horizon's
-  synchronization semantics.
-- **[LibHac](https://github.com/Thealexbarney/LibHac)** — reads NSPs and layers updates in
-  `nx_extract`.
-- **[SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross)** — SPIR-V to Metal Shading Language.
-- **yuzu**, **deko3d**, **libvpx**, **stb_vorbis**, **libdeflate** — see upstream's acknowledgement
-  list for what each contributes.
-
-`dm/third_party` ships other projects with their licenses ([list](https://github.com/seedds/nxnative/blob/94bb0371e3642edfda683d71a9e68686cacf34f3/dm/third_party/README.md)).
-
-## Legal
-
-**What this project is.** A build tool for games you already own. It reads dumps you made of your
-own cartridges and purchases, on your own machine, and produces a package for your own device.
-Nothing in this repository, in the app, or in any release contains or distributes Nintendo's code,
-art, text, data, shaders, firmware, keys or any other copyrighted material.
-
-**What it cannot do.** The pipeline has no source of games or keys: it requires the user's own
-`prod.keys` and their own NSP/XCI dumps, and it talks to no server. It does not bypass, strip or
-redistribute any protection — LibHac opens the user's own dumps with the user's own keys, the same
-operation a console performs on a cartridge.
-
-**Trademarks.** Not affiliated with, sponsored by or endorsed by Nintendo. "Nintendo Switch" and
-game titles are trademarks of Nintendo Co., Ltd., and all other trademarks belong to their respective
-owners.
-
-**Your responsibility.** Laws on making a personal backup copy differ by country, and some places do
-not allow it at all. You are responsible for knowing and following the law where you live, and for
-never distributing game files, keys or the packages built from them — the project's outputs are for
-personal use on your own hardware only. If you enjoy a game, buy it.
-
-**Takedowns.** If you believe anything in this repository infringes your rights, open an issue or
-contact the maintainer directly. Valid claims will be actioned promptly, up to removing content or
-the repository.
-
-**No warranty.** The software is provided "as is" under the licenses in [LICENSE](LICENSE) (this
-fork adds to upstream's, see the credits) — without warranty of any kind, express or implied. Use
-it at your own risk.
+The packer clones files on APFS where supported and falls back to copying on other volumes. It signs up to four independent resource bundles at once and verifies the entire app before replacement. It checks the title ID before replacing an existing app. A failed cache write restores the previous bundle. The tests include 200 warm requests, secondary program changes, damage to packaged data, contention for the build lock and rollback after signing.

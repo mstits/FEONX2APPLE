@@ -15,3 +15,9 @@ which open pull request #162 may remove.
 
 Third-party code under dm/third_party keeps its own licenses, listed in
 dm/third_party/README.md.
+
+FEONX2APPLE includes Rust adaptations of nxnative launch, audio, video, input, display,
+filesystem and graphics routines. These are modified implementations.
+Texture layout follows deko3d dk_image.cpp (zlib license, Copyright
+(C) 2018-2020 fincs), as documented in nxnative, including corrections by
+digitalhivehub. The separate engine retains its own third-party notices.

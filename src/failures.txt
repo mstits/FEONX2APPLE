@@ -1,0 +1,4 @@
+the Metal compiler does not run
+glslangValidator not found
+the selected Xcode is too old
+No space left on device
