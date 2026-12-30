@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 export FEO_CPU=${FEO_CPU:-native}
 cargo build --release --locked -p feo-install --bin feo-install
-for test in audio mixer capture dualsense session_events metal_library video mapping controls layout texture formats primitive pacing renderer; do
+for test in audio mixer capture dualsense mic game_profile save_location session_events metal_library video mapping controls layout texture formats primitive pacing renderer; do
     "native/checks/$test.sh"
 done
 cargo test --release --locked -p feo-install --test archive -- --ignored --nocapture

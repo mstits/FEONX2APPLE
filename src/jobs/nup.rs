@@ -25,14 +25,17 @@ fn invalid(reason: &'static str) -> Error {
 }
 
 // These offsets always address fixed-width records, established before use.
-fn word(record: &[u8], offset: usize) -> u32 {
+pub(super) fn word(record: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(record[offset..offset + 4].try_into().unwrap())
 }
-fn wide(record: &[u8], offset: usize) -> u64 {
+pub(super) fn wide(record: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes(record[offset..offset + 8].try_into().unwrap())
 }
 
-fn records<'a, const N: usize>(data: &mut &'a [u8], count: u64) -> Result<&'a [[u8; N]]> {
+pub(super) fn records<'a, const N: usize>(
+    data: &mut &'a [u8],
+    count: u64,
+) -> Result<&'a [[u8; N]]> {
     let (rows, _) = data.as_chunks::<N>();
     if count > rows.len() as u64 {
         return Err(invalid("Truncated NUP inventory"));
@@ -46,7 +49,7 @@ fn within(region: &Range<u64>, offset: u64, length: u64) -> bool {
     offset >= region.start && offset <= region.end && length <= region.end - offset
 }
 
-fn name<'a>(row: &[u8], pool: &'a [u8]) -> Result<&'a [u8]> {
+pub(super) fn name<'a>(row: &[u8], pool: &'a [u8]) -> Result<&'a [u8]> {
     let offset = word(row, 0) as usize;
     let length = word(row, 4) as usize;
     pool.get(offset..)
@@ -181,7 +184,7 @@ fn inventory(toc: &[u8], package_count: u32, metadata: Range<u64>, data: Range<u
     check_tree(dirs, files, slots, pool, toc.len() * 4)
 }
 
-pub(super) fn validate(path: &Path) -> Result<()> {
+pub(super) fn open(path: &Path) -> Result<(File, Vec<u8>, [u8; 32])> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -226,7 +229,8 @@ pub(super) fn validate(path: &Path) -> Result<()> {
     if Sha256::digest(&toc)[..] != h[24..56] {
         return Err(invalid("NUP table of contents failed its SHA-256 check"));
     }
-    inventory(&toc, word(&h, 72), metadata, data)
+    inventory(&toc, word(&h, 72), metadata, data)?;
+    Ok((file, toc, h[24..56].try_into().unwrap()))
 }
 
 #[cfg(test)]
@@ -333,19 +337,19 @@ mod tests {
         let path = root.join("sample.nup");
         let rejects = |data: &[u8]| {
             fs::write(&path, data).unwrap();
-            assert!(validate(&path).is_err());
+            assert!(open(&path).is_err());
         };
         rejects(&[]);
         rejects(&[0; HEADER - 1]);
-        assert!(validate(&root).is_err());
+        assert!(open(&root).is_err());
         let link = root.join("link.nup");
         symlink(&path, &link)?;
         for trailing in [false, true] {
             for i in 0..256 {
                 let mut data = fixture(trailing, i);
                 fs::write(&path, &data)?;
-                validate(&path)?;
-                assert!(validate(&link).is_err());
+                open(&path)?;
+                assert!(open(&link).is_err());
                 let at = wide(&data, 8) as usize;
                 data[at + i as usize] ^= 1;
                 rejects(&data);

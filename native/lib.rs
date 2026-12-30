@@ -8,11 +8,18 @@ mod capture;
 mod controls;
 mod dualsense;
 mod formats;
+mod game_profile;
+#[cfg(feo_host_msl)]
+mod gpu_archive;
 mod input;
 mod layout;
 mod mapping;
 #[cfg(feo_host_msl)]
 mod metal_library;
+#[cfg(feo_host_msl)]
+mod mic;
+#[cfg(feo_host_msl)]
+mod mic_usb;
 mod mixer;
 mod pacing;
 mod present;
@@ -20,6 +27,8 @@ mod primitive;
 mod profile;
 mod renderer;
 mod romfs;
+#[cfg(feo_host_msl)]
+mod save_location;
 mod session_events;
 mod texture;
 mod video;

@@ -4,59 +4,59 @@ use core::{ffi::c_char, mem::offset_of, slice};
 type Text = *const c_char;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Pair {
-    key: Text,
-    val: Text,
+pub(crate) struct Pair {
+    pub(crate) key: Text,
+    pub(crate) val: Text,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Game {
-    program: i32,
-    id: Text,
-    title_id: Text,
-    name: Text,
-    program_id: u64,
-    modules: [Text; 16],
-    nmod: i32,
-    builds: [Pair; 64],
-    nbuilds: i32,
-    versions: [Pair; 64],
-    nversions: i32,
-    romfs_marker: Text,
-    mem_reserve: u64,
-    mem_alias: u64,
-    mem_alias_align: u64,
-    mem_stack: u64,
-    app_pool: u64,
-    mem_used: u64,
-    sys_resource: u64,
-    args: Text,
-    env: Text,
-    launch_param: Text,
-    mem_39bit: i32,
-    stdalloc_cap: u64,
-    snowdrop_large: u64,
-    snowdrop_512k: u64,
-    snowdrop_64k: u64,
-    present_display: i32,
-    core_preempt: i32,
-    fps_target: i32,
-    fps_max: i32,
-    fps_hold: i32,
-    ue_texture_pool: i32,
-    ue_fps_cvar: Text,
-    present_snap: i32,
-    shared_font_ttf: i32,
-    pad_layout: i32,
-    opmode: i32,
-    perf_boost: i32,
-    shader_key_skip_off: u32,
-    shader_key_skip_len: u32,
-    invalidate_wait: i32,
-    upscaler_keys: Text,
-    upscaler_n: i32,
-    nvn_api_major: i32,
-    nvn_api_minor: i32,
+pub(crate) struct Game {
+    pub(crate) program: i32,
+    pub(crate) id: Text,
+    pub(crate) title_id: Text,
+    pub(crate) name: Text,
+    pub(crate) program_id: u64,
+    pub(crate) modules: [Text; 16],
+    pub(crate) nmod: i32,
+    pub(crate) builds: [Pair; 64],
+    pub(crate) nbuilds: i32,
+    pub(crate) versions: [Pair; 64],
+    pub(crate) nversions: i32,
+    pub(crate) romfs_marker: Text,
+    pub(crate) mem_reserve: u64,
+    pub(crate) mem_alias: u64,
+    pub(crate) mem_alias_align: u64,
+    pub(crate) mem_stack: u64,
+    pub(crate) app_pool: u64,
+    pub(crate) mem_used: u64,
+    pub(crate) sys_resource: u64,
+    pub(crate) args: Text,
+    pub(crate) env: Text,
+    pub(crate) launch_param: Text,
+    pub(crate) mem_39bit: i32,
+    pub(crate) stdalloc_cap: u64,
+    pub(crate) snowdrop_large: u64,
+    pub(crate) snowdrop_512k: u64,
+    pub(crate) snowdrop_64k: u64,
+    pub(crate) present_display: i32,
+    pub(crate) core_preempt: i32,
+    pub(crate) fps_target: i32,
+    pub(crate) fps_max: i32,
+    pub(crate) fps_hold: i32,
+    pub(crate) ue_texture_pool: i32,
+    pub(crate) ue_fps_cvar: Text,
+    pub(crate) present_snap: i32,
+    pub(crate) shared_font_ttf: i32,
+    pub(crate) pad_layout: i32,
+    pub(crate) opmode: i32,
+    pub(crate) perf_boost: i32,
+    pub(crate) shader_key_skip_off: u32,
+    pub(crate) shader_key_skip_len: u32,
+    pub(crate) invalidate_wait: i32,
+    pub(crate) upscaler_keys: Text,
+    pub(crate) upscaler_n: i32,
+    pub(crate) nvn_api_major: i32,
+    pub(crate) nvn_api_minor: i32,
 }
 const _: () = {
     assert!(size_of::<Game>() == 2456);
@@ -196,7 +196,7 @@ fn entry(g: &mut Game, line: &mut [u8], required: &mut u8) -> Option<()> {
     }
     Some(())
 }
-fn parse(text: &mut [u8], programs: &mut [Game; 16]) -> Result<usize, i32> {
+pub(crate) fn parse(text: &mut [u8], programs: &mut [Game; 16]) -> Result<usize, i32> {
     let mut rest = Some(text);
     let mut count = 0;
     let mut required = 0;

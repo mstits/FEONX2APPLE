@@ -1,0 +1,509 @@
+//! Run the real CLI on synthetic byte-addressed NUP v1 files. The fixture
+//! writer and RomFS reader are independent of the production parser.
+use anyhow::{Result, ensure};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fmt::Write,
+    fs::{self, File},
+    os::unix::fs::{FileExt, MetadataExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const ROM: &str = "nup-romfs";
+const EXE: &str = "nup-exefs";
+const IMAGE: &str = "build/romfs.img";
+const STAMP: &str = "build/romfs.img.inputs.json";
+const MODULES: &str = "build/ExeFS";
+
+fn set32(b: &mut [u8], pos: usize, n: usize) {
+    b[pos..pos + 4].copy_from_slice(&(n as u32).to_le_bytes());
+}
+fn set64(b: &mut [u8], pos: usize, n: usize) {
+    b[pos..pos + 8].copy_from_slice(&(n as u64).to_le_bytes());
+}
+fn size(b: &[u8], pos: usize) -> usize {
+    u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap()) as usize
+}
+
+#[derive(Clone)]
+struct Layer {
+    path: PathBuf,
+    digest: String,
+    index: u32,
+    partial: bool,
+    blob: usize,
+}
+
+// Short fixture paths use exefs/ and romfs/ relative to program/0. A trailing
+// table omits the explicit RomFS pointer to exercise lookup via its ExeFS.
+fn fixture(root: &Path, file: &str, entries: &[(&[u8], &[u8])], trailing: bool) -> Result<Layer> {
+    let mut dirs: Vec<(usize, &[u8])> = vec![
+        (usize::MAX, b""),
+        (0, b"program"),
+        (1, b"0"),
+        (2, b"exefs"),
+        (2, b"romfs"),
+    ];
+    let mut files = vec![];
+    for &(path, bytes) in entries {
+        let mut names = path.split(|&x| x == b'/');
+        let leaf = names.next_back().unwrap();
+        let mut parent = if path.contains(&b'/') { 2 } else { 0 };
+        for part in names {
+            parent = dirs
+                .iter()
+                .position(|d| *d == (parent, part))
+                .unwrap_or_else(|| {
+                    dirs.push((parent, part));
+                    dirs.len() - 1
+                });
+        }
+        files.push((parent, leaf, bytes));
+    }
+    let labels: Vec<_> = dirs
+        .iter()
+        .copied()
+        .chain(files.iter().map(|&(p, n, _)| (p, n)))
+        .collect();
+    let dir_start = 48 + 64;
+    let file_start = dir_start + 24 * dirs.len();
+    let slot_start = file_start + 80 * files.len();
+    let strings = slot_start + 4 * (labels.len() - 1);
+    let mut toc = vec![0; strings];
+    toc[..4].copy_from_slice(b"TOC\x01");
+    set32(&mut toc, 4, 1);
+    set64(&mut toc, 8, dirs.len());
+    set64(&mut toc, 16, files.len());
+    set64(&mut toc, 24, strings);
+    set32(&mut toc, 48 + 12, 3);
+    set32(
+        &mut toc,
+        48 + 16,
+        if trailing { u32::MAX as usize } else { 4 },
+    );
+    let mut slot = 0;
+    for (i, &(_, name)) in labels.iter().enumerate() {
+        let start = if i < dirs.len() {
+            let at = dir_start + i * 24;
+            let first = slot;
+            for (id, &(parent, _)) in labels.iter().enumerate() {
+                if parent == i {
+                    set32(&mut toc, slot_start + 4 * slot, id);
+                    slot += 1;
+                }
+            }
+            set32(&mut toc, at + 8, first);
+            set32(&mut toc, at + 12, slot - first);
+            at
+        } else {
+            file_start + 80 * (i - dirs.len())
+        };
+        let offset = toc.len() - strings;
+        set32(&mut toc, start, offset);
+        set32(&mut toc, start + 4, name.len());
+        toc.extend(name);
+    }
+    let names = toc.len() - strings;
+    set64(&mut toc, 32, names);
+    let blob = if trailing {
+        128
+    } else {
+        (128 + toc.len()).next_multiple_of(16)
+    };
+    let mut nup = vec![0; blob];
+    for (i, &(_, _, data)) in files.iter().enumerate() {
+        let row = &mut toc[file_start + i * 80..][..80];
+        row[32..64].copy_from_slice(&Sha256::digest(data));
+        if !data.is_empty() {
+            nup.resize(nup.len().next_multiple_of(16), 0);
+            set64(row, 8, data.len());
+            set64(row, 16, nup.len());
+            set64(row, 24, data.len());
+            nup.extend(data);
+        }
+    }
+    let at = if trailing {
+        let pos = nup.len();
+        nup.extend(&toc);
+        pos
+    } else {
+        nup[128..128 + toc.len()].copy_from_slice(&toc);
+        128
+    };
+    let length = nup.len();
+    nup[..4].copy_from_slice(b"NUP\x01");
+    nup[4] = 128;
+    nup[6] = 1;
+    set64(&mut nup, 8, at);
+    set64(&mut nup, 16, toc.len());
+    let digest = Sha256::digest(&toc);
+    nup[24..56].copy_from_slice(&digest);
+    set64(&mut nup, 56, blob);
+    set64(&mut nup, 64, length);
+    set32(&mut nup, 72, 1);
+    let path = root.join(file);
+    fs::write(&path, nup)?;
+    let mut hex = String::new();
+    for b in digest {
+        write!(hex, "{b:02x}")?;
+    }
+    Ok(Layer {
+        path,
+        digest: hex,
+        index: 0,
+        partial: false,
+        blob,
+    })
+}
+
+fn run(root: &Path, mode: &str, layers: &[&Layer], status: &str) -> Result<()> {
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_feo-pack"));
+    cli.current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .arg(mode)
+        .arg(if mode == ROM { IMAGE } else { MODULES });
+    for layer in layers {
+        cli.arg(&layer.path)
+            .arg(layer.index.to_string())
+            .arg(if layer.partial { "1" } else { "0" })
+            .arg(&layer.digest);
+    }
+    let out = cli.output()?;
+    let msg = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8(out.stdout)?;
+    if status == "error" {
+        ensure!(
+            out.status.code() == Some(1) && !msg.is_empty() && stdout.is_empty(),
+            "Expected rejection for {mode}, got {} {stdout} {msg}",
+            out.status
+        );
+    } else {
+        ensure!(
+            out.status.success() && stdout.trim() == status,
+            "{mode} expected {status}, got {} {stdout} {msg}",
+            out.status
+        );
+    }
+    Ok(())
+}
+
+// Inspect every entry, not just strings that happen to occur in the image.
+// Check all files and the breadth-first, ordered child spans including empty dirs.
+fn image(bytes: &[u8]) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    assert_eq!(&bytes[..8], b"DMROMFS1");
+    let (offset, length, count) = (size(bytes, 8), size(bytes, 16), size(bytes, 24));
+    assert_eq!(offset + length, bytes.len());
+    let (rows, pool) = bytes[offset..].split_at(24 * count);
+    let mut paths = vec![Vec::<u8>::new()];
+    let mut out = BTreeMap::new();
+    let mut next = 32;
+    for (i, row) in rows.chunks_exact(24).enumerate() {
+        let (a, b) = (size(row, 0), size(row, 8));
+        assert_eq!(row[23], 0);
+        if row[22] == 0 {
+            assert_eq!(a, paths.len());
+            let mut previous = &[][..];
+            for j in a..a + b {
+                let child = &rows[j * 24..];
+                let start = u32::from_le_bytes(child[16..20].try_into().unwrap()) as usize;
+                let length = u16::from_le_bytes(child[20..22].try_into().unwrap()) as usize;
+                let name = &pool[start..start + length];
+                assert!(name > previous);
+                previous = name;
+                let mut path = paths[i].clone();
+                if i != 0 {
+                    path.push(b'/');
+                }
+                path.extend(name);
+                paths.push(path);
+            }
+        } else {
+            assert_eq!(row[22], 1);
+            assert_eq!(a, next);
+            next += b;
+            assert!(
+                out.insert(paths[i].clone(), bytes[a..next].to_vec())
+                    .is_none()
+            );
+        }
+    }
+    assert_eq!(paths.len(), count);
+    assert_eq!(next, offset);
+    out
+}
+
+#[test]
+fn raw_round_trips() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for i in 0..200usize {
+        let bytes: Vec<_> = (0..i * 13).map(|k| (k * 17 + i) as u8).collect();
+        let key = format!("romfs/dir/leaf-{i}");
+        let layer = fixture(
+            root,
+            "raw sample.nup",
+            &[
+                (key.as_bytes(), &bytes),
+                (b"romfs/.listing", b"ignored"),
+                (b"exefs/main", &bytes),
+                (b"exefs/main.npdm", b"metadata"),
+                (b"exefs/.hidden", b"ignored"),
+                (b"exefs/nested/ignored", b"ignored"),
+            ],
+            i % 2 == 1,
+        )?;
+        run(root, ROM, &[&layer], "packed")?;
+        let expected = BTreeMap::from([(key.as_bytes()[6..].to_vec(), bytes.clone())]);
+        assert_eq!(image(&fs::read(root.join(IMAGE))?), expected);
+        run(root, EXE, &[&layer], "packed")?;
+        let dir = root.join(MODULES);
+        assert_eq!(fs::read(dir.join("main"))?, bytes);
+        assert_eq!(fs::read(dir.join("main.npdm"))?, b"metadata");
+        assert_eq!(fs::read_dir(dir)?.count(), 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn layers_reuse_and_recovery() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let base = fixture(
+        root,
+        "base.nup",
+        &[
+            (b"romfs/prune/last", b"x"),
+            (b"romfs/folder/delete", b"gone"),
+            (b"romfs/remove", b"remove"),
+            (b"romfs/folder/keep", b"kept"),
+            (b"romfs/edit", b"old"),
+            (b"romfs/\xff", b"raw name"),
+            (b"romfs/replace", b"now a directory"),
+            (b"romfs/was_dir/child", b"gone"),
+        ],
+        false,
+    )?;
+    let mut patch = fixture(
+        root,
+        "update.nup",
+        &[
+            (
+                b"REMOVED-FILES.txt",
+                b"\xef\xbb\xbf /prune/last \r\nfolder\\delete\n./remove\rnot-present\n",
+            ),
+            (b"romfs/edit", b"new"),
+            (b"romfs/replace/new", b"nested"),
+            (b"romfs/was_dir", b"leaf"),
+        ],
+        true,
+    )?;
+    patch.partial = true;
+    let layers = [&base, &patch];
+    let path = root.join(IMAGE);
+    let stamp = root.join(STAMP);
+    run(root, ROM, &[&base], "packed")?;
+    run(root, ROM, &layers, "packed")?;
+    let expected = fs::read(&path)?;
+    let inode = fs::metadata(&path)?.ino();
+    assert_eq!(size(&expected, 24), 8); // root, folder, replace and five leaves
+    assert_eq!(
+        image(&expected),
+        BTreeMap::from([
+            (b"folder/keep".to_vec(), b"kept".to_vec()),
+            (b"edit".to_vec(), b"new".to_vec()),
+            (b"\xff".to_vec(), b"raw name".to_vec()),
+            (b"replace/new".to_vec(), b"nested".to_vec()),
+            (b"was_dir".to_vec(), b"leaf".to_vec())
+        ])
+    );
+    run(root, ROM, &layers, "kept")?;
+    fs::remove_file(&stamp)?;
+    run(root, ROM, &layers, "verified")?;
+    fs::write(&stamp, b"truncated")?;
+    run(root, ROM, &layers, "verified")?;
+    run(root, ROM, &layers, "kept")?;
+    assert_eq!(fs::metadata(&path)?.ino(), inode);
+    for pos in [32, expected.len() - 1] {
+        File::options()
+            .write(true)
+            .open(&path)?
+            .write_all_at(&[expected[pos] ^ 0x80], pos as u64)?;
+        run(root, ROM, &layers, "packed")?;
+        assert_eq!(fs::read(&path)?, expected);
+    }
+    Ok(())
+}
+
+fn source(root: &Path) -> Result<Layer> {
+    fixture(
+        root,
+        "initial.nup",
+        &[
+            (b"exefs/main", b"original"),
+            (b"exefs/main.npdm", b"metadata"),
+            (b"romfs/base", b"original"),
+        ],
+        false,
+    )
+}
+
+#[test]
+fn exefs_reuse_and_atomic_replacement() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let base = source(root)?;
+    let dir = root.join(MODULES);
+    let main = dir.join("main");
+    run(root, EXE, &[&base], "packed")?;
+    let old = fs::metadata(&main)?.ino();
+    run(root, EXE, &[&base], "kept")?;
+    assert_eq!(fs::metadata(&main)?.ino(), old);
+    fs::write(&main, b"tampered")?;
+    run(root, EXE, &[&base], "packed")?;
+    assert_eq!(fs::read(&main)?, b"original");
+    fs::remove_file(dir.join("main.npdm"))?;
+    run(root, EXE, &[&base], "packed")?;
+    assert_eq!(fs::read(dir.join("main.npdm"))?, b"metadata");
+    let update = fixture(
+        root,
+        "new.nup",
+        &[
+            (b"exefs/main", b"changed"),
+            (b"exefs/main.npdm", b"metadata"),
+            (b"exefs/sdk", b"sdk"),
+        ],
+        true,
+    )?;
+    run(root, EXE, &[&update], "packed")?;
+    assert_eq!(fs::read(&main)?, b"changed");
+    assert_eq!(fs::read(dir.join("sdk"))?, b"sdk");
+    run(root, EXE, &[&base], "packed")?;
+    assert!(!dir.join("sdk").exists());
+    assert_eq!(fs::read(&main)?, b"original");
+    Ok(())
+}
+
+#[test]
+fn rejected_builds_preserve_outputs() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let good = source(root)?;
+    run(root, ROM, &[&good], "packed")?;
+    run(root, EXE, &[&good], "packed")?;
+    let before = fs::read(root.join(IMAGE))?;
+    let stamp = fs::read(root.join(STAMP))?;
+    let modules = root.join(MODULES);
+    let inode = fs::metadata(&modules)?.ino();
+    let bad_index = Layer {
+        index: 1,
+        ..good.clone()
+    };
+    let stale = Layer {
+        digest: "0".repeat(64),
+        ..good.clone()
+    };
+    let linked = Layer {
+        path: root.join("input-link.nup"),
+        ..good.clone()
+    };
+    symlink(&good.path, &linked.path)?;
+    let trunc = Layer {
+        path: root.join("short.nup"),
+        ..good.clone()
+    };
+    fs::write(&trunc.path, b"NUP\x01")?;
+    let unsafe_name = fixture(
+        root,
+        "traversal.nup",
+        &[(b"exefs/../outside", b"bad")],
+        false,
+    )?;
+    for (mode, folder) in [(ROM, "romfs/main"), (EXE, "exefs/main")] {
+        // The inventory and selected digest are valid. Fail in the payload
+        // decoder after staging starts, before the atomic output exchange.
+        let bad = fixture(
+            root,
+            "corrupt.nup",
+            &[(folder.as_bytes(), b"new data")],
+            true,
+        )?;
+        File::options()
+            .write(true)
+            .open(&bad.path)?
+            .write_all_at(b"X", bad.blob as u64)?;
+        for rejected in [&bad_index, &stale, &linked, &trunc, &unsafe_name, &bad] {
+            run(root, mode, &[rejected], "error")?;
+        }
+        let held = File::open(root.join("build"))?;
+        held.try_lock()?;
+        run(root, mode, &[&good], "error")?;
+    }
+    let duplicate = fixture(
+        root,
+        "duplicate.nup",
+        &[(b"exefs/main", b"a"), (b"exefs/main", b"b")],
+        false,
+    )?;
+    run(root, EXE, &[&duplicate], "error")?;
+    run(root, EXE, &[&good, &good], "error")?;
+    assert!(!root.join("build/outside").exists());
+    assert_eq!(fs::read(root.join(IMAGE))?, before);
+    assert_eq!(fs::read(root.join(STAMP))?, stamp);
+    assert_eq!(fs::metadata(&modules)?.ino(), inode);
+    assert_eq!(fs::read(modules.join("main"))?, b"original");
+    assert_eq!(fs::read(modules.join("main.npdm"))?, b"metadata");
+    run(root, ROM, &[&good], "kept")?;
+    run(root, EXE, &[&good], "kept")?;
+    Ok(())
+}
+
+#[test]
+fn outputs_do_not_follow_links_or_replace_unrelated_data() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let good = source(root)?;
+    let build = root.join("build");
+    let other = root.join("unrelated");
+    fs::create_dir(&other)?;
+    symlink(&other, &build)?;
+    for mode in [ROM, EXE] {
+        run(root, mode, &[&good], "error")?;
+    }
+    assert_eq!(fs::read_dir(&other)?.count(), 0);
+    fs::remove_file(&build)?;
+    fs::create_dir(&build)?;
+    let target = other.join("keep");
+    fs::write(&target, b"important")?;
+    for (mode, name) in [(ROM, IMAGE), (ROM, STAMP), (EXE, MODULES)] {
+        let link = root.join(name);
+        if link.exists() {
+            fs::remove_file(&link)?;
+        }
+        for dest in [&target, &other.join("missing")] {
+            symlink(dest, &link)?;
+            run(root, mode, &[&good], "error")?;
+            assert_eq!(fs::read_link(&link)?, *dest);
+            assert_eq!(fs::read(&target)?, b"important");
+            assert!(!other.join("missing").exists());
+            fs::remove_file(&link)?;
+        }
+    }
+    fs::write(root.join(IMAGE), b"unrelated data")?;
+    run(root, ROM, &[&good], "error")?;
+    assert_eq!(fs::read(root.join(IMAGE))?, b"unrelated data");
+    let modules = root.join(MODULES);
+    fs::create_dir(&modules)?;
+    fs::write(modules.join("other"), b"unrelated")?;
+    run(root, EXE, &[&good], "error")?;
+    assert_eq!(fs::read(modules.join("other"))?, b"unrelated");
+    fs::remove_file(modules.join("other"))?;
+    symlink(&target, modules.join("main"))?;
+    run(root, EXE, &[&good], "error")?;
+    assert!(modules.join("main").is_symlink());
+    assert_eq!(fs::read(&target)?, b"important");
+    Ok(())
+}

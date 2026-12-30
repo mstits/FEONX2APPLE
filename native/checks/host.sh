@@ -9,12 +9,15 @@ lib="$host/$(cat "$tree/.feo-library")"
 FEO_HOST_TREE="$tree" cargo test --release --locked -p feo-install --test metal -- --ignored --nocapture
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export HOME="$work"
 cpu=$(cat "$tree/.feo-cpu")
+# The input stub must be the only device backend in the audio fixture.
+rustc --edition=2024 --crate-type=staticlib -Copt-level=3 -Cpanic=abort \
+    -Ctarget-cpu="$cpu" native/lib.rs -o "$work/headless.a"
+export HOME="$work"
 run() {
     testname=$1
     shift
-    clang -mcpu="$cpu" -O2 -DFEO_HOST -Wno-unused-function "$@" "$lib" -lobjc -framework CoreFoundation -o "$work/$testname"
+    clang -mcpu="$cpu" -O2 -DFEO_HOST -Wno-unused-function "$@" "$lib" -Wl,-dead_strip -lobjc -framework Foundation -framework CoreFoundation -o "$work/$testname"
     "$work/$testname" >"$work/log" 2>&1 || { tail -35 "$work/log"; exit 1; }
     tail -2 "$work/log"
 }
@@ -22,10 +25,10 @@ cd "$host/tests"
 run motion t_motion.c
 run stick t_stick_deadzone.c -fsanitize=address,undefined
 run presentation t_front_present.c
-run profile -I.. t_game_profile.c ../game_profile.c
+run profile -DDM_GAME_PROFILE_IMPL -I.. t_game_profile.c
 run fs -I.. t_fs.c t_fs_stub.c ../hle_bigstack.c ../save_sync.c ../hle_account_users.c
 run fs_case -I.. t_fs_case.c ../hle_bigstack.c ../save_sync.c ../hle_account_users.c
-run audio -I.. t_audio.c ../hle_bigstack.c ../audio_input.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation
+(lib="$work/headless.a"; run audio -I.. t_audio.c ../hle_bigstack.c ../audio_input.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation)
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c
 run sparse t_sparse_layout.c

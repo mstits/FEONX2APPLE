@@ -8,6 +8,7 @@ mod graphics;
 mod host;
 mod media;
 mod mixer;
+include!("ported.rs");
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -77,10 +78,8 @@ const PARTS: &[&str] = &[
     "pacing",
     "mapping",
     "primitive",
-    "profile",
     "capture",
     "formats",
-    "metal",
     "video",
     "renderer",
     "controls",
@@ -94,9 +93,9 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
     }
     match unit {
         "mixer" => mixer::apply(tree),
-        "controls" | "mapping" | "profile" => controls::apply(tree, unit),
+        "controls" | "mapping" => controls::apply(tree, unit),
         "audio" | "capture" | "video" => media::apply(tree, unit),
-        "formats" | "renderer" | "metal" | "pacing" | "primitive" => graphics::apply(tree, unit),
+        "formats" | "renderer" | "pacing" | "primitive" => graphics::apply(tree, unit),
         _ => bail!("Unknown component {unit}"),
     }
 }
@@ -134,6 +133,7 @@ fn reusable(base: &Path, key: &str, stamp: &str) -> Result<()> {
         (".feo-pack", "dm/mac/feo-pack"),
         (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
+        (".feo-nup", "scripts/pack_nup.py"),
     ] {
         let path = tree.join(relative);
         ensure!(
@@ -224,43 +224,7 @@ fn install(base: &Path) -> Result<()> {
         .current_dir(&host)
         .arg("--check-tables"))?;
     let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
-    for symbol in [
-        "dm_session_events_init",
-        "dm_session_events_start",
-        "dm_session_events_end_boot_failed",
-        "dm_session_events_end_crash_sig",
-        "dm_session_events_end_crash_exit",
-        "dm_session_events_end_quit",
-        "dm_session_events_end_gpu_lost",
-        "dm_session_events_teardown",
-        "ds_match_usb_hid",
-        "ds_usb_mic_state_report",
-        "host_msl_bytes",
-        "host_msl_lib",
-        "nvn_geo_assemble",
-        "nvn_expand_primitive",
-        "key_state_event",
-        "nvn_link_drain_next",
-        "feo_profile",
-        "feo_index",
-        "feo_metal_plan",
-        "feo_capture_process",
-        "nvn_fmt_to_mtl",
-        "arch_trim",
-        "feo_audio_fold",
-        "feo_mixer_render",
-        "feo_mixer_output",
-        "nvn_tex_layout",
-        "nvn_deswizzle",
-        "motion_update",
-        "front_mac_pick_screen",
-        "feo_video_rgba",
-        "feo_video_nv12",
-        "feo_touch_apply",
-        "pad_slot_take",
-        "nvn_present_history_put",
-        "feo_rows_plan",
-    ] {
+    for symbol in KERNELS {
         ensure!(
             syms.lines()
                 .any(|line| line.ends_with(&format!(" external _{symbol}"))
@@ -290,6 +254,7 @@ fn install(base: &Path) -> Result<()> {
         (".feo-pack", "dm/mac/feo-pack"),
         (".feo-compile", "dm/host/feo-compile"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
+        (".feo-nup", "scripts/pack_nup.py"),
     ] {
         fs::write(tree.join(name), hash(&fs::read(tree.join(relative))?))?;
     }

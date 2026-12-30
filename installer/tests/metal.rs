@@ -114,6 +114,33 @@ type Layers = unsafe extern "C" fn(
     usize,
     usize,
 ) -> i32;
+type Direct = unsafe extern "C" fn(
+    &Obj<dyn MTL4ComputeCommandEncoder>,
+    &Obj<dyn MTL4ArgumentTable>,
+    &Buffer,
+    usize,
+    &Buffer,
+    u64,
+    &Desc,
+    u32,
+    &Obj<dyn MTLTexture>,
+) -> i32;
+type Single4 = unsafe extern "C" fn(
+    &Obj<dyn MTL4ComputeCommandEncoder>,
+    &Obj<dyn MTL4ArgumentTable>,
+    &Buffer,
+    usize,
+    &Buffer,
+    usize,
+    u64,
+    i32,
+    &Desc,
+    u32,
+    u32,
+    &Buffer,
+    u64,
+    usize,
+) -> i32;
 
 struct Cpu<'a> {
     layout: Symbol<'a, extern "C" fn(&Desc, &mut Layout)>,
@@ -124,6 +151,9 @@ struct Gpu<'a> {
     decode: Symbol<'a, Deswizzle>,
     single: Symbol<'a, Encode>,
     layers: Symbol<'a, Layers>,
+    single4: Symbol<'a, Single4>,
+    direct: Symbol<'a, Direct>,
+    supports: Symbol<'a, extern "C" fn(&Desc) -> i32>,
     sparse: bool,
 }
 impl<'a> Cpu<'a> {
@@ -164,6 +194,9 @@ impl<'a> Gpu<'a> {
                 decode: lib.get(b"nvn_deswizzle")?,
                 single: lib.get(b"nvn_deswz_gpu_encode")?,
                 layers: lib.get(b"nvn_deswz_gpu_encode_layers_m4")?,
+                single4: lib.get(b"nvn_deswz_gpu_encode_m4")?,
+                direct: lib.get(b"nvn_deswz_gpu_direct_m4")?,
+                supports: lib.get(b"nvn_deswz_gpu_direct_supported")?,
                 sparse: sparse() != 0,
             })
         }
@@ -173,7 +206,6 @@ impl<'a> Gpu<'a> {
 fn build(tree: &Path, dir: &Path) -> Result<(Library, Library)> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let host = tree.join("dm/host");
-    let gfx = tree.join("dm/gfx");
     let id = fs::read_to_string(tree.join(".feo-library"))?;
     let cpu = fs::read_to_string(tree.join(".feo-cpu"))?;
     ensure!(matches!(cpu.trim(), "apple-m1" | "apple-m4" | "native"));
@@ -191,19 +223,35 @@ fn build(tree: &Path, dir: &Path) -> Result<(Library, Library)> {
         .arg(&reference)
         .status()?;
     ensure!(status.success(), "Pinned CPU reference failed to compile");
+    // Limit the test dylib to GPU operations. Other archive members call
+    // audio, save and lifecycle functions supplied only by the full host.
+    let exports = [
+        "nvn_deswizzle",
+        "nvn_deswizzle_geom",
+        "nvn_deswz_gpu_direct_m4",
+        "nvn_deswz_gpu_direct_supported",
+        "nvn_deswz_gpu_encode",
+        "nvn_deswz_gpu_encode_layers_m4",
+        "nvn_deswz_gpu_encode_m4",
+        "nvn_deswz_gpu_init",
+        "nvn_deswz_gpu_sparse_supported",
+        "nvn_gpuarchiver_app_dir",
+        "nvn_gpuarchiver_claim",
+        "nvn_gpuarchiver_remove",
+        "nvn_swizzle",
+        "nvn_tex_layout",
+    ];
     let status = Command::new("clang")
-        .current_dir(&gfx)
         .args(options)
-        .args(["-DFEO_HOST", "-I", "nvn", "-I"])
-        .arg(host.join("gen/msl-macosx"))
-        .args(["-fobjc-arc", "tex/nvn_deswizzle_gpu.m"])
         .arg(archive)
+        .args(exports.map(|name| format!("-Wl,-u,_{name},-exported_symbol,_{name}")))
         .args([
+            "-lobjc",
             "-framework",
             "Metal",
             "-framework",
             "Foundation",
-            "-Wl,-u,_nvn_swizzle,-u,_nvn_deswizzle",
+            "-Wl,-dead_strip",
             "-o",
         ])
         .arg(&installed)
@@ -469,6 +517,7 @@ fn metal4(cpu: &[Cpu; 2], dev: &Device, gpu: &Gpu) -> Result<()> {
         .context("Missing Metal 4 command buffer")?;
     let ad = MTL4ArgumentTableDescriptor::new();
     ad.setMaxBufferBindCount(8);
+    ad.setMaxTextureBindCount(1);
     let table = dev
         .newArgumentTableWithDescriptor_error(&ad)
         .map_err(|e| anyhow::anyhow!("Argument table: {e}"))?;
@@ -510,7 +559,7 @@ fn metal4(cpu: &[Cpu; 2], dev: &Device, gpu: &Gpu) -> Result<()> {
     }
     for d in cases {
         let input = Input::make(cpu, d, Mode::Batch)?;
-        for sparse in [false, true] {
+        for (sparse, per_layer) in [(false, false), (true, false), (false, true), (true, true)] {
             if sparse && !gpu.sparse {
                 continue;
             }
@@ -531,7 +580,30 @@ fn metal4(cpu: &[Cpu; 2], dev: &Device, gpu: &Gpu) -> Result<()> {
                 let enc = cb
                     .computeCommandEncoder()
                     .context("Missing Metal 4 encoder")?;
-                for r in input.records.iter().filter(|r| r.layer == 0) {
+                for r in input.records.iter().filter(|r| per_layer || r.layer == 0) {
+                    if per_layer {
+                        // SAFETY: one distinct 128-byte parameter slot per layer.
+                        let rc = unsafe {
+                            (gpu.single4)(
+                                &enc,
+                                &table,
+                                &params,
+                                128 * (r.level * input.layers + r.layer) as usize,
+                                &src,
+                                0,
+                                0,
+                                i32::from(sparse),
+                                &d,
+                                r.level,
+                                r.layer,
+                                &dst,
+                                r.offset as u64,
+                                r.pitch,
+                            )
+                        };
+                        ensure!(rc == 0, "Single Metal 4 encode failed");
+                        continue;
+                    }
                     // SAFETY: One padded record per level in params, a single
                     // contiguous destination image per layer, all buffers resident.
                     let rc = unsafe {
@@ -581,9 +653,111 @@ fn metal4(cpu: &[Cpu; 2], dev: &Device, gpu: &Gpu) -> Result<()> {
         }
     }
     println!(
-        "Metal 4: {submitted} layered round trips passed (sparse supported: {})",
+        "Metal 4: {submitted} batched and per-layer round trips passed (sparse supported: {})",
         gpu.sparse
     );
+    // Raw RGBA16F bits via an integer array view, across all layers and mips.
+    for i in 0..200u32 {
+        autoreleasepool(|_| -> Result<()> {
+            let mut d = texture(
+                4,
+                RGBA16F,
+                5 + i * 11 % 60,
+                4 + i * 7 % 47,
+                32 + i % 3,
+                1 + i % 3,
+            );
+            d.gob_order = (i % 2) as u16;
+            ensure!((gpu.supports)(&d) == 1 && (gpu.supports)(&Desc { width: 65, ..d }) == 0);
+            let input = Input::make(cpu, d, Mode::Batch)?;
+            let src = upload(dev, &input.source)?;
+            let desc = MTLTextureDescriptor::new();
+            desc.setTextureType(MTLTextureType::Type2DArray);
+            desc.setPixelFormat(MTLPixelFormat::RGBA16Uint);
+            desc.setUsage(MTLTextureUsage::ShaderWrite);
+            desc.setStorageMode(MTLStorageMode::Shared);
+            // SAFETY: bounded 2D array dimensions with at most three mip levels.
+            unsafe {
+                desc.setWidth(d.width as usize);
+                desc.setHeight(d.height as usize);
+                desc.setArrayLength(input.layers as usize);
+                desc.setMipmapLevelCount(d.levels as usize);
+            }
+            let view = dev
+                .newTextureWithDescriptor(&desc)
+                .context("Missing integer texture")?;
+            set.addAllocation(Obj::from_ref(&*src));
+            set.addAllocation(Obj::from_ref(&*params));
+            set.addAllocation(Obj::from_ref(&*view));
+            set.commit();
+            allocator.reset();
+            cb.beginCommandBufferWithAllocator(&allocator);
+            let enc = cb
+                .computeCommandEncoder()
+                .context("Missing Metal 4 encoder")?;
+            // SAFETY: test invalid offsets first, then distinct padded records.
+            unsafe {
+                ensure!(
+                    (gpu.direct)(&enc, &table, &params, usize::MAX, &src, 0, &d, 0, &view) == -1
+                );
+                ensure!((gpu.direct)(&enc, &table, &params, 0, &src, 1, &d, 0, &view) == -1);
+                for level in 0..d.levels {
+                    ensure!(
+                        (gpu.direct)(
+                            &enc,
+                            &table,
+                            &params,
+                            128 * level as usize,
+                            &src,
+                            0,
+                            &d,
+                            level,
+                            &view
+                        ) == 0
+                    );
+                }
+            }
+            enc.endEncoding();
+            cb.endCommandBuffer();
+            let mut command = NonNull::from(&*cb);
+            unsafe {
+                queue.commit_count(NonNull::from(&mut command), 1);
+            }
+            submitted += 1;
+            queue.signalEvent_value(Obj::from_ref(&*event), submitted);
+            ensure!(
+                event.waitUntilSignaledValue_timeoutMS(submitted, 10000),
+                "Direct dispatch timed out"
+            );
+            let mut actual = vec![0u8; input.expected.len()];
+            for r in &input.records {
+                let region = MTLRegion {
+                    origin: MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width: r.width / 8,
+                        height: r.rows,
+                        depth: 1,
+                    },
+                };
+                // SAFETY: GPU completion above, exact CPU layout and live output storage.
+                unsafe {
+                    view.getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice(
+                        NonNull::from(&mut actual[r.offset]).cast(),
+                        r.pitch,
+                        r.pitch * r.rows,
+                        region,
+                        r.level as usize,
+                        r.layer as usize,
+                    )
+                };
+            }
+            ensure!(actual == input.expected, "Direct Metal mismatch {d:?}");
+            set.removeAllAllocations();
+            set.commit();
+            Ok(())
+        })?;
+    }
+    println!("Metal 4: 200 direct integer array readbacks passed");
     Ok(())
 }
 
@@ -642,6 +816,7 @@ fn metal() -> Result<()> {
     );
     autoreleasepool(|_| -> Result<()> {
         let dev = MTLCreateSystemDefaultDevice().context("Missing Metal device")?;
+        archive(&installed)?;
         let gpu = Gpu::init(&installed, &dev)?;
         let q = dev.newCommandQueue().context("Missing Metal queue")?;
         let run = |d, mode| {
@@ -682,4 +857,93 @@ fn metal() -> Result<()> {
         );
         metal4(&cpu, &dev, &gpu)
     })
+}
+
+// Exercise cache claims in private synthetic directories only. A bundled
+// process may own its own compiler state, a bare test process never does.
+fn archive(lib: &Library) -> Result<()> {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    use std::{
+        ffi::CString,
+        os::{
+            fd::FromRawFd,
+            unix::{ffi::OsStrExt, fs::symlink},
+        },
+    };
+    type Id = *mut AnyObject;
+    type Claim = unsafe extern "C" fn(Id, *mut i32) -> Id;
+    type Remove = unsafe extern "C" fn(Id, Id) -> i32;
+    // SAFETY: the symbols follow nvn_gpuarchiver.h. The autorelease pool
+    // retains every snapshot until the corresponding checks have completed.
+    unsafe {
+        let app_dir = lib.get::<unsafe extern "C" fn() -> Id>(b"nvn_gpuarchiver_app_dir")?;
+        let claim = lib.get::<Claim>(b"nvn_gpuarchiver_claim")?;
+        let remove = lib.get::<Remove>(b"nvn_gpuarchiver_remove")?;
+        ensure!(
+            app_dir().is_null(),
+            "Bare process claimed a Metal compiler directory"
+        );
+        for i in 0..200 {
+            autoreleasepool(|_| -> Result<()> {
+                let tmp = tempfile::tempdir()?;
+                let dir = tmp.path().join("com.apple.gpuarchiver");
+                let stale = dir.join(format!("gpuarchiver-old-{i}"));
+                let swapped = dir.join("gpuarchiver-replaced");
+                let keep = dir.join("foreign");
+                let late = dir.join("gpuarchiver-live");
+                fs::create_dir_all(stale.join("nested"))?;
+                fs::create_dir_all(&swapped)?;
+                fs::create_dir_all(&keep)?;
+                fs::write(keep.join("keep"), b"keep")?;
+                fs::write(stale.join("nested/pipeline"), b"expired")?;
+                symlink(&keep, stale.join("nested/link"))?;
+                symlink(&keep, dir.join("gpuarchiver-link"))?;
+                fs::write(dir.join("gpuarchiver-file"), b"file")?;
+                let path = CString::new(dir.as_os_str().as_bytes())?;
+                let name: Retained<AnyObject> =
+                    msg_send![class!(NSString),stringWithUTF8String:path.as_ptr()];
+                let dir_obj = Retained::as_ptr(&name).cast_mut();
+                let acquire = || -> Result<(Id, fs::File)> {
+                    let mut fd = -1;
+                    let result = claim(dir_obj, &mut fd);
+                    ensure!(fd >= 0);
+                    Ok((result, fs::File::from_raw_fd(fd)))
+                };
+                let (snapshot, first) = acquire()?;
+                ensure!(!snapshot.is_null());
+                let count: usize = msg_send![snapshot, count];
+                ensure!(count == 2);
+                fs::create_dir(&late)?;
+                let (other, second) = acquire()?;
+                ensure!(other.is_null());
+                drop(first);
+                let (other, third) = acquire()?;
+                ensure!(other.is_null());
+                drop((second, third));
+                let (again, last) = acquire()?;
+                ensure!(!again.is_null());
+                let count: usize = msg_send![again, count];
+                ensure!(count == 3);
+                fs::rename(&swapped, tmp.path().join("moved"))?;
+                match i % 3 {
+                    0 => fs::create_dir(&swapped)?,
+                    1 => symlink(&keep, &swapped)?,
+                    _ => fs::write(&swapped, b"new")?,
+                }
+                ensure!(remove(dir_obj, snapshot) == 1 && remove(dir_obj, snapshot) == 0);
+                ensure!(!stale.exists() && late.is_dir() && swapped.exists());
+                ensure!(dir.join("gpuarchiver-link").is_symlink());
+                ensure!(fs::read(dir.join("gpuarchiver-file"))? == b"file");
+                ensure!(fs::read(keep.join("keep"))? == b"keep");
+                drop(last);
+                fs::remove_file(tmp.path().join("gpuarchiver.lock"))?;
+                symlink(keep.join("keep"), tmp.path().join("gpuarchiver.lock"))?;
+                let mut fd = 0;
+                ensure!(claim(dir_obj, &mut fd).is_null() && fd == -1);
+                Ok(())
+            })?;
+        }
+    }
+    println!("200 compiler cache locking, identity and symlink trials passed");
+    Ok(())
 }

@@ -8,7 +8,7 @@ use core::{
     slice,
 };
 
-const SONY: c_int = 0x054c;
+pub(crate) const SONY: c_int = 0x054c;
 const DUALSENSE: c_int = 0x0ce6;
 const EDGE: c_int = 0x0df2;
 const REPORT: [u8; 48] = {
@@ -23,23 +23,24 @@ const REPORT: [u8; 48] = {
 
 #[repr(C)]
 pub struct Audio {
-    has_model: c_int,
-    vendor: c_int,
-    product: c_int,
-    location: u32,
-    serial: *const c_char,
+    pub(crate) has_model: c_int,
+    pub(crate) vendor: c_int,
+    pub(crate) product: c_int,
+    pub(crate) location: u32,
+    pub(crate) serial: *const c_char,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Candidate {
-    vendor: c_int,
-    product: c_int,
-    location: u32,
-    serial: *const c_char,
-    usb: c_int,
-    synthetic: c_int,
-    page: c_int,
-    usage: c_int,
+    pub(crate) vendor: c_int,
+    pub(crate) product: c_int,
+    pub(crate) location: u32,
+    pub(crate) serial: *const c_char,
+    pub(crate) usb: c_int,
+    pub(crate) synthetic: c_int,
+    pub(crate) page: c_int,
+    pub(crate) usage: c_int,
 }
 const _: () = {
     assert!(size_of::<Audio>() == 24 && offset_of!(Audio, serial) == 16);
@@ -47,7 +48,7 @@ const _: () = {
     assert!(offset_of!(Candidate, usb) == 24 && offset_of!(Candidate, usage) == 36);
 };
 
-fn supported(vendor: c_int, product: c_int) -> bool {
+pub(crate) fn supported(vendor: c_int, product: c_int) -> bool {
     vendor == SONY && matches!(product, DUALSENSE | EDGE)
 }
 

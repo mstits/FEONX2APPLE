@@ -174,3 +174,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(feo_host_msl)]
+#[path = "gpu.rs"]
+mod gpu;

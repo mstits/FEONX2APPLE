@@ -11,7 +11,7 @@ use std::{
 };
 
 #[path = "../../native/romfs.rs"]
-mod romfs;
+pub(crate) mod romfs;
 
 const HEADER: u64 = 32;
 const ENTRY: usize = 24;

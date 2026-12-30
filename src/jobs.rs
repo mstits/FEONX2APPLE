@@ -58,7 +58,7 @@ fn is_nup(path: &Path) -> bool {
 pub fn input(path: &Path) -> Result<PathBuf> {
     let meta = path.symlink_metadata()?;
     if meta.is_file() && is_nup(path) {
-        nup::validate(path)?;
+        nup::open(path)?;
         return Ok(path.to_owned());
     }
     if !meta.is_dir() {
@@ -87,7 +87,7 @@ pub fn input(path: &Path) -> Result<PathBuf> {
                 "Both a NUP and an extracted game are present. Select the .nup file directly or a separate extracted folder.",
             ));
         }
-        nup::validate(&file)?;
+        nup::open(&file)?;
         Ok(file)
     } else {
         dump(path)?;
@@ -146,6 +146,7 @@ pub fn runtime_label() -> &'static str {
 // Check these in the build worker. The UI only reads small version markers.
 const COMPONENTS: &[(&str, &str)] = &[
     (".feo-script", "scripts/build_ipa_from_nsp.py"),
+    (".feo-nup", "scripts/pack_nup.py"),
     (".feo-pack", "dm/mac/feo-pack"),
     (".feo-compile", "dm/host/feo-compile"),
     (".feo-executable", "dm/host/gen/dmhost"),

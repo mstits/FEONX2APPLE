@@ -34,7 +34,9 @@ Builds, the cache and the installed host live under `~/Library/Application Suppo
 dist/FEONX2APPLE.app/Contents/MacOS/feonx2apple --check-input "/path/to/game.nup"
 ```
 
-The Rust reader checks the header, table of contents, SHA-256 of the table, package records, file extents, directory links and path components. It accepts front and trailing tables up to 512 MiB. It reads no payloads. This check cannot establish whether a package is complete enough to play, whether its content is trustworthy or whether the host supports the title. Extraction and individual file checks still run through the pinned engine during a build.
+The Rust reader checks the header, table of contents, SHA-256 of the table, package records, file extents, directory links and path components. It accepts front and trailing tables up to 512 MiB. It reads no payloads. This check cannot establish whether a package is complete enough to play, whether its content is trustworthy or whether the host supports the title.
+
+During extraction the Rust packer rechecks the selected table and verifies the length and SHA-256 of each file it decodes. It supports raw, Zstandard and LZ4B storage, applies layered changes and deletions, and stages the new ExeFS directory and RomFS images separately. Each successful replacement is atomic. It can reuse an unchanged local image or verify the existing files when a cache record is missing.
 
 ## Migration status
 
@@ -43,11 +45,11 @@ The Rust reader checks the header, table of contents, SHA-256 of the table, pack
 | Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
-| Graphics | Rust Metal library loading and device cache, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
-| Audio and video | Rust voice decoding, service mixing, routing, resampling, capture queue processing, DualSense USB microphone matching and YUV conversion |
-| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, touch tracking, game profiles, session events and NUP index validation |
+| Graphics | Rust Metal library loading and device cache, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
+| Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture queue processing, DualSense USB microphone setup and YUV conversion |
+| Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, touch tracking, game profile loading, coordinated save access, session events, NUP validation and extraction |
 | Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, shader selection, game app assembly and code signing |
-| Remaining work | The external build pipeline uses Python for game preparation, profile discovery, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Remaining work | The external build pipeline uses Python for package selection, profile discovery, game module rewriting, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 

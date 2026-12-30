@@ -10,7 +10,6 @@ pub fn apply(tree: &Path, unit: &str) -> Result<()> {
     match unit {
         "renderer" => renderer(&nvn),
         "formats" => formats(&nvn),
-        "metal" => metal(&gfx),
         "pacing" => pacing(&nvn),
         "primitive" => primitive(&nvn),
         _ => bail!("Unknown graphics unit {unit}"),
@@ -62,66 +61,6 @@ fn formats(nvn: &Path) -> Result<()> {
         "static int rb_packed_shift(int f) {",
         "// A zero-copy buffer over [addr, addr + len)",
         FORMATS,
-    )?;
-    Ok(fs::write(path, src)?)
-}
-
-const METAL_REQUEST: &str = r#"} deswz_params_t;
-
-typedef struct {
-    size_t src_off, src_available, dst_off, dst_available, pitch, image;
-    uint32_t level, first, count;
-    int32_t sparse;
-} feo_gpu_request;
-_Static_assert(sizeof(feo_gpu_request)==64 && sizeof(deswz_params_t)==80, "Metal ABI");
-extern int feo_metal_plan(const nvn_texdesc *, const feo_gpu_request *, deswz_params_t *);
-"#;
-
-fn metal(gfx: &Path) -> Result<()> {
-    let path = gfx.join("tex/nvn_deswizzle_gpu.m");
-    let mut src = pinned(
-        &path,
-        "20c46528eac446e577bae50158afa397d1db14e1c72426e2b7991af7fac76b7a",
-    )?;
-    replace_once(&mut src, "} deswz_params_t;", METAL_REQUEST)?;
-    for (function, after, fields, guard) in [
-        (
-            "int nvn_deswz_gpu_encode(",
-            "    [enc setComputePipelineState:",
-            "src_off, src.length, dst_off, dst.length, dst_pitch, 0, level, layer, 1, 0",
-            "",
-        ),
-        (
-            "int nvn_deswz_gpu_encode_layers_m4(",
-            "    memcpy(",
-            "src_off, src.length-src_buf_off, dst_off, dst.length, dst_pitch, dst_img_stride, level, first_layer, layer_count, sparse",
-            "    if (src_buf_off > src.length || !params.contents) return -1;\n",
-        ),
-    ] {
-        let at = anchor(&src, function)?;
-        let start = at + anchor(&src[at..], "    uint32_t row_bytes,")?;
-        let end = start + anchor(&src[start..], after)?;
-        src.replace_range(
-            start..end,
-            &format!(
-                "{guard}
-    const feo_gpu_request req = {{{fields}}};
-    deswz_params_t p;
-    if (feo_metal_plan(d, &req, &p)) return -1;
-    NSUInteger row_bytes=p.row_bytes, rows=p.rows, slices=p.slices;
-"
-            ),
-        );
-    }
-    replace_once(
-        &mut src,
-        "params_off + sizeof(deswz_params_t) > params.length",
-        "params_off > params.length || sizeof(deswz_params_t) > params.length-params_off",
-    )?;
-    replace_once(
-        &mut src,
-        "params_off + 64 > params.length",
-        "params_off > params.length || 64 > params.length-params_off || !params.contents",
     )?;
     Ok(fs::write(path, src)?)
 }

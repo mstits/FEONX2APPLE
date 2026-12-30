@@ -1,5 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=native");
+    println!("cargo:rerun-if-changed=src/jobs/nup.rs");
     for path in [
         "runner",
         "installer",

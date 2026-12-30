@@ -2,6 +2,8 @@
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("The game packer only supports Apple silicon macOS");
 mod capabilities;
+mod codec;
+mod extraction;
 mod files;
 mod host;
 mod metadata;
@@ -361,6 +363,7 @@ impl Plan {
 fn main() -> Result<()> {
     let exe = env::current_exe()?;
     match env::args().nth(1).as_deref() {
+        Some("nup-exefs" | "nup-romfs") => extraction::run(env::args_os().skip(1).collect()),
         Some("settings") => settings::run(
             &env::args_os()
                 .skip(2)

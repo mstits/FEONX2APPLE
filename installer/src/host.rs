@@ -4,6 +4,46 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/game_profile.c",
+        "5d9e718b206aceaaf1e6993de0c4be2a01be9b092e5084c8350c753dd599719b",
+    ),
+    (
+        "host/game_profile.h",
+        "e8a9d7d96e71129c6966e269c65db467492185a6c9e7a1da5276fab7b4554f5d",
+    ),
+    (
+        "host/save_sync_apple.m",
+        "4939298f8cd047510f2a97be722959bacc41ec08332aa8f9a8e0d5fa3b2419db",
+    ),
+    (
+        "host/audio_input_mac.m",
+        "0d107271e53e1307cd1e716ec7633887829ca543fa0c9ce570b3523aa3a294a8",
+    ),
+    (
+        "host/audio_input_dualsense_mac.m",
+        "b47af78dc214df8e0da5314d046cf0e1577d7f4ec0be1433c4b4129eb74d8108",
+    ),
+    (
+        "host/audio_input.h",
+        "492d6bde44b6e4c475cd5c205dcae959f7c4a10ac57a8e2fc00f2ee1a5c5828c",
+    ),
+    (
+        "host/audio_input_dualsense.h",
+        "de215abe331152be3e0cd5527858aeb72dfe48bcf640d4c9ac6e649e15db88bb",
+    ),
+    (
+        "gfx/nvn/nvn_gpuarchiver.h",
+        "cd051c0da4178f68ca48950ccca015c3277d216274b80b77c78223f32e91701a",
+    ),
+    (
+        "gfx/nvn/nvn_gpuarchiver.m",
+        "5d89523062c315b6cc251fb46245b6b8e7f6ea4e21339ea3447ce8c6c4dee9a3",
+    ),
+    (
+        "gfx/tex/nvn_deswizzle_gpu.h",
+        "f28e0c2adf61aed17401e6f2b566c48c7d6e081ea29513a7dc16dd93f78da319",
+    ),
+    (
         "host/dualsense_mic_mac.c",
         "dcf77e7483c2f24ab84e17f435657131e16196e230c6096888e84611b51d14d9",
     ),
@@ -109,6 +149,49 @@ fn redirect(path: &Path, names: &[&str], suffix: &str) -> Result<()> {
     Ok(())
 }
 fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
+    let path = tree.join("scripts/pack_nup.py");
+    let mut package = pinned(
+        &path,
+        "a929bc4cd6a3035ecbb6019a81960ef272beba75178af58cd0d0f98daadf6839",
+    )?;
+    // The existing survey selects packages. Send only selection and identity
+    // across the boundary. The packer reopens and validates each input.
+    for (from, to, body) in [
+        (
+            "def exefs(k, dst):",
+            "\ndef tree(ks):",
+            r#"def _feo_unpack(mode, dst, ks):
+    import subprocess
+    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, dst]
+    for k in ks:
+        cmd.extend([k.nup.path, str(k.index), '1' if k.partial else '0', k.nup.toc_sha.hex()])
+    try:
+        result = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
+    except OSError as e:
+        raise Error(str(e)) from e
+    value = result.stdout.strip()
+    if result.returncode or value not in ('packed', 'kept', 'verified'):
+        raise Error(result.stderr.strip() or 'NUP extraction failed')
+    return value
+
+def exefs(k, dst):
+    _feo_unpack('nup-exefs', dst, [k])
+"#,
+        ),
+        (
+            "def entries(ks):",
+            "\ndef localized(payload):",
+            r#"def pack(ks, img, say=print, step=lambda s: None):
+    step('checking the image' if img.is_file() else 'unpacking')
+    return _feo_unpack('nup-romfs', img, ks)
+"#,
+        ),
+    ] {
+        let start = package.find(from).context("Missing NUP entry")?;
+        let end = start + package[start..].find(to).context("Missing NUP boundary")?;
+        package.replace_range(start..end, body);
+    }
+    fs::write(path, package)?;
     let folder = tree.join("dm/mac");
     let entry = tree.join("scripts/build_ipa_from_nsp.py");
     let mut driver = pinned(
@@ -259,17 +342,17 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     replace(
         &mut text,
         "HOST_SRC = $(SRC) $(GFX)",
-        "HOST_SRC = $(filter-out audio_input_ios.m dualsense_mic_mac.c session_events.c,$(SRC)) $(filter-out ../gfx/nvn/nvn_tex.c ../gfx/tex/nvn_deswizzle.c ../gfx/nvn/nvn_arch_trim.c ../gfx/tex/nvn_fmt_mtl.c ../gfx/nvn/host_msl.m,$(GFX))",
+        "HOST_SRC = $(filter-out audio_input_ios.m dualsense_mic_mac.c session_events.c game_profile.c save_sync_apple.m audio_input_dualsense_mac.m audio_input_mac.m,$(SRC)) $(filter-out ../gfx/nvn/nvn_tex.c ../gfx/tex/nvn_deswizzle.c ../gfx/nvn/nvn_arch_trim.c ../gfx/tex/nvn_fmt_mtl.c ../gfx/nvn/host_msl.m ../gfx/tex/nvn_deswizzle_gpu.m ../gfx/nvn/nvn_gpuarchiver.m,$(GFX))",
     )?;
     replace(
         &mut text,
         "HOST_CFLAGS = $(CFLAGS)",
-        &format!("HOST_CFLAGS = $(CFLAGS) -DFEO_HOST -mcpu={cpu}"),
+        &format!("HOST_CFLAGS = $(CFLAGS) -DFEO_HOST -DDM_GAME_PROFILE_IMPL -mcpu={cpu}"),
     )?;
     replace(
         &mut text,
         "HOST_CXXFLAGS = $(CFLAGS)",
-        &format!("HOST_CXXFLAGS = $(CFLAGS) -mcpu={cpu}"),
+        &format!("HOST_CXXFLAGS = $(CFLAGS) -DDM_GAME_PROFILE_IMPL -mcpu={cpu}"),
     )?;
     replace(
         &mut text,
@@ -280,7 +363,12 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         &mut text,
         "-lc++ $(HOST_FRAMEWORKS)",
         &format!(
-            "{archive} -Wl,-u,_dm_session_events_teardown,-dead_strip -lc++ $(HOST_FRAMEWORKS)"
+            "{archive} {} -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
+            KERNELS
+                .iter()
+                .map(|name| format!("-Wl,-u,_{name}"))
+                .collect::<Vec<_>>()
+                .join(" ")
         ),
     )?;
     fs::write(path, text)?;

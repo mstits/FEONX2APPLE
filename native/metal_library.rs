@@ -6,14 +6,14 @@ use std::io::Write;
 use std::sync::{Mutex, Once};
 use std::time::Instant;
 
-type Id = *mut c_void;
-type ErrorOut = *mut Id;
+pub(crate) type Id = *mut c_void;
+pub(crate) type ErrorOut = *mut Id;
 
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
-    fn sel_registerName(name: *const c_char) -> Id;
-    fn objc_msgSend();
+    pub(crate) fn objc_getClass(name: *const c_char) -> Id;
+    pub(crate) fn sel_registerName(name: *const c_char) -> Id;
+    pub(crate) fn objc_msgSend();
     fn objc_release(object: Id);
     fn dispatch_data_create(bytes: *const u8, len: usize, queue: Id, destructor: Id) -> Id;
     fn dispatch_release(data: Id);
@@ -29,7 +29,9 @@ macro_rules! send {
     }};
 }
 
-struct Owned(Id);
+#[cfg(feo_host_msl)]
+pub(crate) use send;
+pub(crate) struct Owned(pub(crate) Id);
 impl Drop for Owned {
     fn drop(&mut self) {
         unsafe { objc_release(self.0) };
@@ -59,7 +61,7 @@ fn lookup(name: &CStr) -> Option<&'static Shader> {
         .map(|i| &SHADERS[i])
 }
 
-unsafe fn string(value: &CStr) -> Id {
+pub(crate) unsafe fn string(value: &CStr) -> Id {
     unsafe {
         send!(objc_getClass(c"NSString".as_ptr()), c"stringWithUTF8String:", *const c_char => value.as_ptr(); Id)
     }
@@ -189,7 +191,7 @@ impl Shader {
 /// The host supplies a borrowed MTLDevice, optional MTL4Compiler, terminated
 /// name and optional autoreleasing NSError output. The return value is +0.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn host_msl_lib(
+pub(crate) unsafe extern "C" fn host_msl_lib(
     device: Id,
     compiler: Id,
     name: *const c_char,
