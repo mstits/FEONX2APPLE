@@ -10,14 +10,20 @@ The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6
 
 Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnative) into a separate checkout. The installer verifies it, builds a private working copy and links our Rust implementations in place of the upstream ones. That separate build explains why GitHub's language chart can't tell you how much of the host has moved to Rust.
 
-On the M4 Max we count what the finished executable actually links. The latest package check found **54 first-party C-family units** and four assembly objects. It verified **212 Rust entry points** and 18 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+On the M4 Max we count what the finished executable actually links. The latest package check found **49 first-party C-family units** and four assembly objects. It verified **254 Rust entry points** and 22 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+
+The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projects or checks for the iPhone SDK. The only file installed under `dm/ios/` is `tools/ios_metal.py`. Mac shader tools import it and its contents contribute to the shader version.
+
+On the same M4 Max, the files in a fresh runtime went from 381 MB to 251 MB compared with [the previous build](https://github.com/mstits/FEONX2APPLE/commit/a7ee825bbe033503a3e41b4deb45c8f7c6718d25). That includes removing unused mobile files, developer fixtures and intermediate compiler output. The runtime went from 704 Python files to 296. These counts exclude the separate Python environment, engine checkout and game data.
+
+In [200 paired folder builds](native/README.md#building-folder-images) on M4 Max, the new packer cut median image preparation time by 14.8%. Large directories of small files benefited most. The benchmark checks every output byte against the previous build.
 
 We compare Rust replacements with the pinned implementation using synthetic inputs, then check the signed app, Metal device and audio output on a Mac. See [migration status](#migration-status) for the component breakdown and [the porting checklist](MIGRATION.md) to reproduce the counts.
 
 ### How a build works
 
 1. The Rust launcher checks the input and starts a separate build process.
-2. The Python driver coordinates the remaining upstream tools. It calls the Rust packer to select a version, check shader coverage, prepare the executable files and stream the game's filesystem into an image. Rust also checks compressed texture headers and calculates shader cache keys.
+2. The Python driver coordinates the remaining upstream tools. The Rust packer selects the version and language, chooses module and memory settings for provisional profiles, checks shader coverage, prepares executable files and streams the game's filesystem into an image. Rust also checks compressed texture headers and calculates shader cache keys.
 3. Upstream tools rewrite guest modules and translate shaders. The Rust packer assembles and signs the app, then verifies it before publication.
 4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
@@ -65,15 +71,15 @@ See [the porting checklist](MIGRATION.md) for how to reproduce the inventory fro
 | --- | --- |
 | Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
-| Host services | Rust account registry and session handling, per-user saves, guest and SDK worker threads, thread-local storage, gate and worker stacks, guarded host callbacks, time services, SDK initialization, error dialogs and libc imports |
+| Host services | Rust import lookup, service dispatch, guest clocks, object tracking, shutdown, account registry and session handling, per-user saves, guest and SDK worker threads, thread-local storage, gate and worker stacks, guarded host callbacks, time services, SDK initialization, error dialogs and libc imports |
 | Guest interfaces | Rust graphics driver registration, friends and offline responses, Bluetooth, HID and infrared service requests, module reports and file descriptor diagnostics |
 | Applets | Rust keyboard conversion and sessions, local album storage, profile records and offline web session callbacks. The native Mac front end still presents the UI. |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
-| Graphics | Rust shader version checks, guest GLSLC callbacks, Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, replay cache lookups, writable texture hashes, texture pool updates, frame pacing, GPU clock policy and presentation history |
+| Graphics | Rust display and layer services, shader version checks, guest GLSLC callbacks, Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, replay cache lookups, writable texture hashes, texture pool updates, frame pacing, GPU clock policy and presentation history |
 | Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
 | Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch and gesture tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP program and layer selection, verification, control metadata, manifests, extraction and DLC image publication |
 | Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, version planning, extracted-folder discovery, surveys, executable staging, flat and layered filesystem images, prewarm list merging, shader cache keys and selection, game app assembly and code signing |
-| Remaining work | The external build pipeline uses Python for build coordination, profile generation, game module rewriting and shader processing. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Remaining work | The external build pipeline uses Python for build coordination, module surveys, profile lookup and derivation, game module rewriting and shader processing. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
@@ -98,6 +104,7 @@ After setup, run these additional checks on a Mac with Metal and a default audio
 ```sh
 cargo test --locked -p feonx2apple -- --include-ignored
 cargo test --locked --release -p feo-install --test package --test runner --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 native/checks/host.sh
 native/checks/driver.sh
 native/checks/suite.sh

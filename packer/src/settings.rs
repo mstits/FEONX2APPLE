@@ -45,7 +45,7 @@ fn text(path: &Path) -> Result<String> {
     ensure!(result.len() <= 4 * 1024 * 1024, "Oversized settings table");
     Ok(result)
 }
-fn language_mask(path: &Path) -> Result<u32> {
+pub(crate) fn language_mask(path: &Path) -> Result<u32> {
     if !path.try_exists()? {
         return Ok(0);
     }

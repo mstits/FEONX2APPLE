@@ -15,6 +15,8 @@ mod border;
 mod bt_service;
 mod capture;
 mod controls;
+#[cfg(feo_host_msl)]
+mod dispatch;
 mod dualsense;
 #[cfg(feo_host_msl)]
 mod error_dialog;
@@ -45,6 +47,8 @@ mod keyboard;
 mod layout;
 #[cfg(feo_host_msl)]
 mod libc_table;
+#[cfg(feo_host_msl)]
+mod lifecycle;
 mod mapping;
 #[cfg(feo_host_msl)]
 mod memstat;
@@ -64,6 +68,8 @@ mod nv_bridge;
 mod nvn_capture;
 #[cfg(feo_host_msl)]
 mod offline;
+#[cfg(feo_host_msl)]
+mod os_host;
 mod pacing;
 mod pipeline;
 mod present;
@@ -82,6 +88,8 @@ mod sdk_worker;
 mod service;
 mod session_events;
 #[cfg(feo_host_msl)]
+mod sf_host;
+#[cfg(feo_host_msl)]
 mod shader_chain;
 #[cfg(feo_host_msl)]
 mod stack_alloc;
@@ -93,6 +101,8 @@ mod time_service;
 mod touch;
 #[cfg(feo_host_msl)]
 mod ue_cvar;
+#[cfg(feo_host_msl)]
+mod vi_host;
 mod video;
 #[cfg(feo_host_msl)]
 mod web_applet;
