@@ -2,7 +2,7 @@
 
 FEONX2APPLE is a macOS-only fork of [NX2Apple](https://github.com/LNPANDY/NX2Apple). We're rebuilding the launcher, game preparation tools and game host in Rust for Apple silicon. The goal is to take a local, unencrypted game package or extracted folder all the way to a playable Mac app without requiring Swift or Python.
 
-**The launcher and game runner are Rust today. Preparing a new game still requires Python.** The host migration is in progress, and we haven't verified a real title on this build.
+**The launcher and game runner are Rust today. Preparing a new game still requires Python.** The installed Mac build contains no Swift source. The host migration is in progress, and we haven't verified a real title on this build.
 
 ## What changed in this fork
 
@@ -10,9 +10,16 @@ The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6
 
 Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnative) into a separate checkout. The installer verifies it, builds a private working copy and links our Rust implementations in place of the upstream ones. That separate build explains why GitHub's language chart can't tell you how much of the host has moved to Rust.
 
-On the M4 Max we count what the finished executable actually links. The latest package check found **57 first-party C-family units** and four assembly objects. It verified **198 Rust entry points** and 17 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+On the M4 Max we count what the finished executable actually links. The latest package check found **54 first-party C-family units** and four assembly objects. It verified **212 Rust entry points** and 18 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
 
 We compare Rust replacements with the pinned implementation using synthetic inputs, then check the signed app, Metal device and audio output on a Mac. See [migration status](#migration-status) for the component breakdown and [the porting checklist](MIGRATION.md) to reproduce the counts.
+
+### How a build works
+
+1. The Rust launcher checks the input and starts a separate build process.
+2. The Python driver coordinates the remaining upstream tools. It calls the Rust packer to select a version, check shader coverage, prepare the executable files and stream the game's filesystem into an image. Rust also checks compressed texture headers and calculates shader cache keys.
+3. Upstream tools rewrite guest modules and translate shaders. The Rust packer assembles and signs the app, then verifies it before publication.
+4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
 ## Build on a Mac
 
@@ -58,15 +65,15 @@ See [the porting checklist](MIGRATION.md) for how to reproduce the inventory fro
 | --- | --- |
 | Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
-| Host services | Rust account registry and session handling, per-user saves, guest and SDK worker threads, thread-local storage, gate and worker stacks, SDK initialization, error dialogs and libc imports |
+| Host services | Rust account registry and session handling, per-user saves, guest and SDK worker threads, thread-local storage, gate and worker stacks, guarded host callbacks, time services, SDK initialization, error dialogs and libc imports |
 | Guest interfaces | Rust graphics driver registration, friends and offline responses, Bluetooth, HID and infrared service requests, module reports and file descriptor diagnostics |
 | Applets | Rust keyboard conversion and sessions, local album storage, profile records and offline web session callbacks. The native Mac front end still presents the UI. |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
-| Graphics | Rust shader version checks, guest GLSLC callbacks, Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, frame pacing, GPU clock policy and presentation history |
+| Graphics | Rust shader version checks, guest GLSLC callbacks, Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, replay cache lookups, writable texture hashes, texture pool updates, frame pacing, GPU clock policy and presentation history |
 | Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
 | Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch and gesture tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP program and layer selection, verification, control metadata, manifests, extraction and DLC image publication |
-| Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, extracted-folder discovery, surveys and executable staging, prewarm list merging, shader selection, game app assembly and code signing |
-| Remaining work | The external build pipeline uses Python for version and profile choices, folder RomFS image packing, game module rewriting, shader processing and orchestration. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, version planning, extracted-folder discovery, surveys, executable staging, flat and layered filesystem images, prewarm list merging, shader cache keys and selection, game app assembly and code signing |
+| Remaining work | The external build pipeline uses Python for build coordination, profile generation, game module rewriting and shader processing. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
@@ -90,7 +97,7 @@ After setup, run these additional checks on a Mac with Metal and a default audio
 
 ```sh
 cargo test --locked -p feonx2apple -- --include-ignored
-cargo test --locked --release -p feo-install --test package --test runner --test selection -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test package --test runner --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
 native/checks/host.sh
 native/checks/driver.sh
 native/checks/suite.sh

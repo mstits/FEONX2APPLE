@@ -4,7 +4,7 @@ The target is a Rust application and game host on Apple silicon macOS. The AppKi
 
 ## Measure what remains
 
-The latest M4 Max inventory contains 44 C, 12 Objective-C, one C++ and four assembly objects. The 57 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
+The latest M4 Max inventory contains 41 C, 12 Objective-C, one C++ and four assembly objects. The 54 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
 
 Run `./setup.sh` from this branch, then inspect the actual host with the package test.
 
@@ -23,26 +23,30 @@ The report lists first-party C, Objective-C, C++ and assembly objects by path. I
 
 ### Where to continue
 
-Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. The staged 32-bit teardown resets the worker stack pool before another session. Rust also owns the account registry and guest account services, friends and offline service handlers, module diagnostics and the libc import table. The keyboard, profile database, local album and offline web session handlers are Rust. They use the existing Mac front end. The descriptor sampler starts at host entry only when `DM_FD_LOG` requests it. Haptics routing is Rust. The physical haptics backend, front end and much of the thread scheduler remain in the upstream host.
+Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. Guarded callbacks use a per-thread host stack. The Rust module retains the arm64 assembly needed to switch stacks while preserving argument registers. If a thread exits on its host stack, the mapping stays live until the kernel reports the thread has exited. The time service covers 40 guest registrations. The staged 32-bit teardown resets the worker stack pool before another session. Rust also owns the account registry and guest account services, friends and offline service handlers, module diagnostics and the libc import table. The keyboard, profile database, local album and offline web session handlers are Rust. They use the existing Mac front end. The descriptor sampler starts at host entry only when `DM_FD_LOG` requests it. Haptics routing is Rust. The physical haptics backend, front end and much of the thread scheduler remain in the upstream host.
 
 Use `native/force.rs` and `native/checks/stack_alloc.sh` for callbacks in the Mach-O `__DATA,swforce` section. Include tables in `REGISTRATIONS` so the linker retains them. Direct libc imports use `__DATA,swhle` and 16-byte entries. Check ordinary and guarded stacks. The service dispatcher reads a different section, `__DATA,swsf`. The installer and package test verify its four Rust registrations and the private audio entry form a contiguous array. The package test also checks the byte size of each of the three sections against the pinned inventory.
 
-Rust supplies the shader translation-chain ID from the pinned header and handles the guest GLSLC callbacks. The Metal adapter redirects five pinned headers to Rust for pipeline formats, D16 clears, sampler borders, GPU clock policy and GPU memory maps. Header changes do not remove a linked object. The standalone C prewarm parser still uses inline format helpers. Most of `nvn_mtl.m`, the GL and Vulkan front ends and the SPIR-V adapter remain.
+Rust supplies the shader translation-chain ID from the pinned header and handles the guest GLSLC callbacks. The Metal adapter redirects seven pinned headers to Rust for pipeline formats, D16 clears, sampler borders, GPU clock policy, GPU memory maps, replay cache lookups and texture hashes. Rust also checks the texture streaming pool on presentation when the game profile requests it. Header changes do not remove a linked object. The standalone C prewarm parser still uses inline format helpers. Most of `nvn_mtl.m`, the GL and Vulkan front ends and the SPIR-V adapter remain.
 
 ## Game preparation
 
 The Rust packer validates NUP tables, resolves programs and update chains, stages control data, decodes selected files, builds and verifies filesystem images, writes survey manifests and stages add-ons. Full verification streams all records and reports damaged entries. Version extraction rechecks the selected program ID before touching the destination, even for a cache hit. It invalidates the previous extraction key under the output lock before publishing code. The folder scanner resolves flat, layered and two-program folders, including add-on ownership. For extracted folders, `dump-stage` validates the program ID, reuses identical modules and publishes changed code and metadata under a directory lock. It rejects output that overlaps a source RomFS, including a sibling program or underlying layer. The extracted-folder survey publishes a new directory after staging the executable files, NROs, control data and manifest. The prewarm merger preserves first-use order across plain and gzip lists. It warns and skips damaged inputs, including lists over 128 MiB stored or expanded.
 
+For flat and layered folders, `dump-image` streams files in breadth-first index order and rechecks the source before publication. The first run rebuilds Python-generated images with a new source digest. Later builds reuse the image when the digest and file identity match. After an interruption, a recognizable partial image stays in place and the retry uses a private file. The byte counter may stay at the old value during that retry. `dump-prune` retires stale numbered add-ons and sibling images after the new set succeeds. `check-formats` checks frame signatures and writes the upstream-compatible `.formats` cache.
+
+The Rust version planner chooses the newest numeric version by default, checks for stale provisional profiles and decides when shader tables require a derived profile. Rust reads NUP display labels and control versions, hashes the translator and shader inputs in batches and checks generated tables on both fresh and cached splits.
+
 Run these checks after setup.
 
 ```sh
 cargo test --locked -p feo-pack
-cargo test --locked --release -p feo-install --test selection -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
 native/checks/driver.sh
 ```
 
-The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. The installed driver checks cover NUP, extracted folders and derived profiles.
+The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The installed driver checks cover NUP, extracted folders and derived profiles.
 
-The Python driver still coordinates the build, chooses the version and profile, reads some package metadata, packs RomFS images for folder inputs, rewrites guest modules and manages shader conversion and caches. The folder image writer and layer merge in `pack_dump.py` are next candidates for the Rust packer. Preserve automatic reuse and the image sidecars used for sibling programs and add-ons. Keep interoperability checks when replacing each step. Remove Python only after a normal Mac build can finish without importing or spawning it.
+The Python driver still coordinates the build, finds and generates profiles, rewrites guest modules and manages shader conversion. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
 
 Synthetic packaging and a GPU round trip do not establish title compatibility. Keep package contents, personal settings, hardware logs and save data out of Git.

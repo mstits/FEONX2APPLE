@@ -2,11 +2,15 @@
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("The game packer only supports Apple silicon macOS");
 mod capabilities;
+mod check_formats;
 mod codec;
 mod dump;
 mod dump_files;
+mod dump_image;
 mod dump_index;
+mod dump_prune;
 mod dump_stage;
+mod dump_tree;
 mod extraction;
 mod files;
 mod host;
@@ -14,7 +18,9 @@ mod metadata;
 mod plan;
 mod prewarm;
 mod settings;
+mod shader_keys;
 mod shaders;
+mod versions;
 use anyhow::{Context, Result, bail, ensure};
 use files::{Stamp, copies, transfer};
 use plan::Plan;
@@ -376,11 +382,35 @@ fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some(
             "nup-exefs" | "nup-romfs" | "nup-survey" | "nup-size" | "nup-dlc" | "nup-verify"
-            | "nup-scan" | "nup-control",
+            | "nup-scan" | "nup-control" | "nup-label",
         ) => extraction::run(env::args_os().skip(1).collect()),
+        Some("shader-key") => shader_keys::run(&paths()),
+        Some("check-formats") => check_formats::run(&paths()),
+        Some("versions") => versions::run(&paths()),
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),
         Some("dump-survey") => dump::run(&paths()),
+        Some("dump-image") => {
+            let args = paths();
+            let [own, out, rest @ ..] = args.as_slice() else {
+                bail!("Expected RomFS source, destination and optional underlying RomFS");
+            };
+            ensure!(rest.len() <= 1, "Too many image arguments");
+            let (entries, reused) = dump_image::pack(own, out, rest.first().map(PathBuf::as_path))?;
+            println!("{}", serde_json::json!({"entries":entries,"reused":reused}));
+            Ok(())
+        }
+        Some("dump-size") => {
+            let args = paths();
+            ensure!(
+                (1..=2).contains(&args.len()),
+                "Expected RomFS source and optional underlying RomFS"
+            );
+            let tree = dump_tree::scan(&args[0], args.get(1).map(PathBuf::as_path))?;
+            println!("{}", tree.bytes);
+            Ok(())
+        }
+        Some("dump-prune") => dump_prune::run(&paths()),
         Some("dump-stage") => dump_stage::run(&paths()),
         Some("dump-scan") => dump_index::run(&paths()),
         Some("host") => {

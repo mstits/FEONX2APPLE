@@ -1,6 +1,6 @@
 //! Read the facts used by program selection from the same verified inventory
 //! as extraction. A package reference is its position across the input NUPs.
-use super::{Child, Source, Table, control, hex, selection, selection::Package, wide, word};
+use super::{Child, Source, Table, hex, nup_labels, selection, selection::Package, wide, word};
 use crate::codec::Worker;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -237,19 +237,17 @@ pub(super) fn run(program: &Path, layers: &[OsString]) -> Result<()> {
             }
         }
     }
-    let result = selection::scan(&paths, &packages, program, |i| {
+    // Carry the versions already consulted by selection back to the driver.
+    // Other versions stay lazy, including malformed, unused metadata.
+    let mut labels = Vec::new();
+    let mut result = selection::scan(&paths, &packages, program, |i| {
         let source_index = sources.partition_point(|&(_, _, first)| first <= i) - 1;
         let (path, source, first) = &sources[source_index];
-        let table = source.table()?;
-        let index = i - first;
-        let Some(nacp) = control::nacp(&table, &table.packages[index], path, index)? else {
-            return Ok((None, None));
-        };
-        ensure!(nacp.len() >= 0x3080, "Truncated NACP");
-        let aoc = wide(&nacp, 0x3070);
-        let owner = wide(&nacp, 0x3078);
-        Ok(((owner != 0).then_some(owner), (aoc != 0).then_some(aoc)))
+        let (ids, versions) = nup_labels::read(source, path, i - first)?;
+        labels.push(serde_json::json!([i, versions]));
+        Ok(ids)
     })?;
+    result["labels"] = serde_json::Value::Array(labels);
     writeln!(io::stdout().lock(), "{result}")?;
     Ok(())
 }

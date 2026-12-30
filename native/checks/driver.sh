@@ -13,6 +13,10 @@ trap 'rm -r "$work"' EXIT
 export HOME="$work" CFFIXED_USER_HOME="$work"
 cd "$base/runtime"
 python="$base/python/bin/python3"
+"$python" -B -I dm/tools/tests/test_nsp_registered_update.py
+"$python" -B -I dm/tools/tests/test_nsp_incremental.py \
+    ProvisionalVersionSelection ProvisionalModules SplitShaders ShaderToolFiles \
+    ShaderProfileKey StreamedFingerprints ExtractAocCleanup
 "$python" -B -I dm/tools/tests/test_nsp_alias.py
 "$python" -B -I dm/tools/tests/test_nsp_dump.py
 # The Rust packer owns the image cache and decoder. Their tests live in

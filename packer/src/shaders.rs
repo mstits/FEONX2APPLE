@@ -35,23 +35,26 @@ fn word(bytes: &[u8], start: usize) -> u64 {
     u64::from_le_bytes(bytes[start..start + 8].try_into().unwrap())
 }
 
-struct Image {
-    file: File,
+pub(crate) struct Image {
+    pub(crate) file: File,
     index: Vec<u8>,
     pool: usize,
 }
 
-struct Entry<'a> {
-    name: &'a [u8],
-    start: u64,
-    size: u64,
-    directory: bool,
+pub(crate) struct Entry<'a> {
+    pub(crate) name: &'a [u8],
+    pub(crate) start: u64,
+    pub(crate) size: u64,
+    pub(crate) directory: bool,
     damaged: bool,
 }
 
 impl Image {
     fn read(path: &Path) -> Result<Self> {
-        let file = open(path)?;
+        Self::from_file(open(path)?, path, u64::MAX)
+    }
+
+    pub(crate) fn from_file(file: File, path: &Path, max_index: u64) -> Result<Self> {
         let len = file.metadata()?.len();
         let mut header = [0; HEADER as usize];
         file.read_exact_at(&mut header, 0)?;
@@ -77,6 +80,7 @@ impl Image {
             );
         }
         // Only the index is resident. Shader and game payloads can span many GB.
+        ensure!(size <= max_index, "Image index too large");
         let mut index = Vec::new();
         index
             .try_reserve_exact(size as usize)
@@ -103,9 +107,13 @@ impl Image {
         Ok(image)
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.pool / ENTRY
+    }
+
     // All offsets, name lengths and directory ranges have been checked by
     // romfs::validate, including strict sibling ordering and reachability.
-    fn entry(&self, k: usize) -> Entry<'_> {
+    pub(crate) fn entry(&self, k: usize) -> Entry<'_> {
         let row = &self.index[k * ENTRY..][..ENTRY];
         let i = self.pool + u32::from_le_bytes(row[16..20].try_into().unwrap()) as usize;
         let n = u16::from_le_bytes([row[20], row[21]]) as usize;
