@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 host=engine/dm/host
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -r "$tmp"' EXIT
 cpu=${FEO_CPU:-native}
 mkdir -p "$tmp/dm/host"
 cp "$host/pad_slots.h" "$host/hle_touch.c" "$tmp/dm/host/"
@@ -25,8 +25,9 @@ for unit in t_touch t_gesture; do
     "$tmp/test" > "$tmp/log" || { cat "$tmp/log"; exit 1; }
     tail -1 "$tmp/log"
 done
-clang -O2 -Wall -Wextra -Werror -I"$tmp/dm/host" -I"$host" native/checks/controls.c \
-    "$tmp/touch.o" "$tmp/refslots.o" "$tmp/reftouch.o" "$tmp/libcontrols.a" -o "$tmp/check"
+rustc --edition 2024 -O -Dwarnings -Ctarget-cpu="$cpu" native/checks/controls.rs \
+    -C link-arg="$tmp/touch.o" -C link-arg="$tmp/refslots.o" -C link-arg="$tmp/reftouch.o" \
+    -C link-arg="$tmp/libcontrols.a" -o "$tmp/check"
 "$tmp/check"
 # The fixture calls the HID API through stubs and never opens any physical
 # device. Preserve relative includes, selecting the staged Rust slot ABI.

@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-repo=$PWD
 runtime=${1:-"$HOME/Library/Application Support/NX2AppleRust/runtime"}
 tree=$(cd "$runtime" && pwd -P)
 host="$tree/dm/host"
 gfx="$tree/dm/gfx"
 lib="$host/$(cat "$tree/.feo-library")"
+FEO_HOST_TREE="$tree" cargo test --release --locked -p feo-install --test metal -- --ignored --nocapture
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work"
@@ -29,7 +29,6 @@ run audio -I.. t_audio.c ../hle_bigstack.c ../audio_input.c audio_input_platform
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c
 run sparse t_sparse_layout.c
-run metal -I. -I../nvn -I"$host/gen/msl-macosx" -fobjc-arc "$repo/native/checks/metal.m" ../tex/nvn_deswizzle_gpu.m ../nvn/host_msl.m -framework Metal -framework Foundation
 i=0
 while [ "$i" -lt 200 ]; do
     "$host/gen/dmhost" --check-tables >"$work/tables" 2>&1

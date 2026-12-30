@@ -10,11 +10,7 @@ tests="$tmp/dm/gfx/tests"
 mkdir -p "$nvn" "$tests"
 for name in nvn_pace.h nvn_link_latch.h nvn_link_drain.h; do
     cp "engine/dm/gfx/nvn/$name" "$nvn/"
-    # Only the function bodies are needed. Split definitions and one-line
-    # helpers both retain their original text under distinct reference names.
-    awk '/^static inline/ {in_fn=1} in_fn {print} /^}/ || /^static inline.*}$/ {in_fn=0}' \
-        "$nvn/$name" | sed -E 's/(nvn_[a-z_]+)\(/ref_\1(/g'
-done > "$tmp/reference.h"
+done
 "$repo/target/release/feo-install" adapt pacing "$tmp"
 if "$repo/target/release/feo-install" adapt pacing "$tmp" 2>/dev/null; then
     echo 'Modified header accepted' >&2
@@ -24,7 +20,19 @@ for name in t_pace.c t_link_latch.c t_link_drain.c; do
     cp "engine/dm/gfx/tests/$name" "$tests/"
 done
 rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O --crate-type=staticlib native/pacing.rs -o "$tmp/pacing.a"
-for test in "$tmp"/dm/gfx/tests/*.c native/checks/pacing.c; do
-    clang -mcpu="$cpu" -O2 -Wall -Werror -I"$tmp/dm/gfx/nvn" -I"$tmp" "$test" "$tmp/pacing.a" -o "$tmp/check"
+for test in "$tmp"/dm/gfx/tests/*.c; do
+    clang -mcpu="$cpu" -O2 -Wall -Werror "$test" "$tmp/pacing.a" -o "$tmp/check"
     "$tmp/check"
 done
+set --
+for symbol in nvn_link_tick_period nvn_period_hz nvn_screen_too_slow nvn_pace nvn_pace_follow \
+              nvn_link_latch_reach nvn_link_latch_wait nvn_link_latch_check nvn_link_drain_spare \
+              nvn_link_latch_spare nvn_link_drain_next; do
+    set -- "$@" "-D$symbol=ref_$symbol"
+done
+clang -mcpu="$cpu" -O2 -Wall -Werror -x c -Dstatic= -Dinline= "$@" \
+    -include engine/dm/gfx/nvn/nvn_pace.h -include engine/dm/gfx/nvn/nvn_link_drain.h \
+    -c /dev/null -o "$tmp/reference.o"
+rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings native/checks/pacing.rs \
+    -Clink-arg="$tmp/reference.o" -Clink-arg="$tmp/pacing.a" -o "$tmp/check"
+"$tmp/check"

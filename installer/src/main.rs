@@ -167,7 +167,7 @@ fn install(base: &Path) -> Result<()> {
             .create(&dir)?;
         ensure!(dir.symlink_metadata()?.is_dir(), "Invalid {name} directory");
     }
-    run(Command::new("python3.14").args(["tools/engine.py", "sync"]))?;
+    feo_tools::sync::sync(&env::current_dir()?, false)?;
     let bin = base.join("python/bin");
     let python = bin.join("python3");
     run(Command::new("python3.14")

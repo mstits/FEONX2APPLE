@@ -6,8 +6,14 @@ license = "MIT"
 publish = false
 
 [dependencies]
+feo-tools = { path = "../tools" }
 anyhow = "1"
 regex = "1"
 sha2 = "0.11"
 libc = "0.2"
 tempfile = "3"
+
+[dev-dependencies]
+objc2 = "0.6.5"
+objc2-metal = {version="0.3.2", default-features=false, features=["std","MTLDevice","MTLCommandQueue","MTLCommandBuffer","MTLBuffer","MTLResource","MTLAllocation","MTLCommandEncoder","MTLComputeCommandEncoder","MTLTexture","MTLPixelFormat","MTL4CommandQueue","MTL4CommandBuffer","MTL4CommandAllocator","MTL4CommandEncoder","MTL4ComputeCommandEncoder","MTL4ArgumentTable","MTLEvent","MTLResidencySet","MTLGPUAddress"]}
+libloading = "0.8.9"

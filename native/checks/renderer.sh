@@ -11,9 +11,6 @@ mkdir -p "$nvn" "$tests"
 for name in nvn_rows.h nvn_present_history.h nvn_aniso.h nvn_tex.h; do
     cp "engine/dm/gfx/nvn/$name" "$nvn/"
 done
-for name in nvn_present_history.h nvn_aniso.h; do
-    sed -n '/^static inline/,$p' "$nvn/$name" | sed -E 's/(nvn_[a-z_]+)\(/ref_\1(/g'
-done > "$tmp/reference.h"
 "$repo/target/release/feo-install" adapt renderer "$tmp"
 if "$repo/target/release/feo-install" adapt renderer "$tmp" 2>/dev/null; then
     echo 'Mismatched renderer ABI accepted' >&2
@@ -23,16 +20,27 @@ for name in t_present_history.c t_aniso.c t_tbuf2d.m; do
     cp "engine/dm/gfx/tests/$name" "$tests/"
 done
 gfx="$tmp/dm/gfx"
-cat > "$tmp/entry.rs" <<RUST
-#[path = "$PWD/native/layout.rs"] mod layout;
-#[path = "$PWD/native/renderer.rs"] mod renderer;
-RUST
-rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -A dead_code --crate-type=staticlib "$tmp/entry.rs" -o "$tmp/renderer.a"
-for test in "$gfx"/tests/*.c native/checks/renderer.c; do
-    clang -mcpu="$cpu" -O2 -Wall -Werror -I"$gfx/nvn" -I"$tmp" "$test" "$tmp/renderer.a" -o "$tmp/check"
+set --
+for symbol in nvn_present_history_put nvn_present_history_get nvn_present_history_pacing \
+              nvn_link_history_put nvn_link_history_get nvn_queue_history_put nvn_queue_history_get \
+              nvn_aniso_floor nvn_aniso_tex nvn_aniso_env; do
+    set -- "$@" "-D$symbol=ref_$symbol"
+done
+clang -mcpu="$cpu" -O2 -Wall -Werror -x c -Dstatic= -Dinline= "$@" \
+    -include engine/dm/gfx/nvn/nvn_present_history.h -include engine/dm/gfx/nvn/nvn_aniso.h \
+    -c /dev/null -o "$tmp/reference.o"
+for unit in renderer layout; do
+    rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -A dead_code \
+        --crate-type=staticlib "native/$unit.rs" -o "$tmp/$unit.a"
+done
+rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings native/checks/renderer.rs \
+    -Clink-arg="$tmp/reference.o" -Clink-arg="$tmp/renderer.a" -o "$tmp/check"
+"$tmp/check"
+for test in "$gfx"/tests/*.c; do
+    clang -mcpu="$cpu" -O2 -Wall -Werror "$test" "$tmp/renderer.a" -o "$tmp/check"
     "$tmp/check"
 done
-clang -mcpu="$cpu" -O2 -Wall -fobjc-arc "$gfx/tests/t_tbuf2d.m" "$tmp/renderer.a" -framework Metal -framework Foundation -o "$tmp/metal"
+clang -mcpu="$cpu" -O2 -Wall -fobjc-arc "$gfx/tests/t_tbuf2d.m" "$tmp/renderer.a" "$tmp/layout.a" -framework Metal -framework Foundation -o "$tmp/metal"
 "$tmp/metal" >"$tmp/log" || { tail -20 "$tmp/log"; exit 1; }
 tail -2 "$tmp/log"
 

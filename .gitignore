@@ -17,3 +17,5 @@ __pycache__/
 *.nup
 *.idx
 romfs.[0-9][0-9]
+/feo-engine-*/
+/.feo-sync.lock
