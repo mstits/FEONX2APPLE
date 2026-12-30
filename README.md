@@ -46,6 +46,7 @@ See [the porting checklist](MIGRATION.md) for how to reproduce the inventory fro
 | --- | --- |
 | Desktop launcher | Rust with AppKit, Metal and CoreAudio framework bindings |
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
+| Host services | Rust account registry, per-user save paths, guest thread initialization, thread-local storage, gate stack allocation and graphics driver service registration |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
 | Graphics | Rust Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, frame pacing and presentation history |
 | Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |

@@ -4,6 +4,8 @@ The target is a Rust application and game host on Apple silicon macOS. The AppKi
 
 ## Measure what remains
 
+The latest M4 Max inventory contains 64 C, 12 Objective-C, one C++ and four assembly objects. The 77 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
+
 Run `./setup.sh` from this branch, then inspect the actual host with the package test.
 
 ```sh
@@ -19,6 +21,12 @@ The report lists first-party C, Objective-C, C++ and assembly objects by path. I
 3. Add the source and header digests to `installer/src/host.rs`, the retired object to `EXCLUDED` and public Rust entry points to `KERNELS` in `installer/src/ported.rs`. Check private symbols and section-based registrations separately. Remove any obsolete adapter code and duplicate sources in tests.
 4. Finish edits to all installed sources before setup. `native/id.sh` includes every top-level Rust module in `native/`, even a draft. A change during compilation invalidates the build. Run the Mac checks from the README and inspect the linked inventory after each batch.
 
+### Where to continue
+
+The Rust implementation of `thread.c` owns TLS and gate stack setup. SDK worker startup in `hle_guestthread.c` remains separate. Account storage is Rust, while `hle_account.c` still implements the guest service. Haptics routing is Rust, while `haptics_apple.m` still controls the physical device. These are independent areas for further work.
+
+Use `native/nv_bridge.rs` and `native/checks/nv_bridge.sh` as a reference for services registered in the Mach-O `__DATA,swforce` section. Include registration tables in `REGISTRATIONS` so the linker retains them. Verify all guest names, aliases and calling conventions on both ordinary and guarded stacks. The remaining renderer work includes `nvn_mtl.m`, the GL and Vulkan front ends and the C++ SPIR-V adapter.
+
 ## Game preparation
 
 The Rust packer validates NUP input tables, applies update layers, decodes the selected files, stages the executable directory, builds and verifies filesystem images, writes the survey manifest and stages add-ons. Tests in `packer/tests/extract.rs` use synthetic containers. Run the following installed-driver checks as well.
@@ -29,7 +37,12 @@ base="$HOME/Library/Application Support/NX2AppleRust"
     cd "$base/runtime" &&
     "$base/python/bin/python3" -B -I dm/tools/tests/test_nsp_nup.py \
         Programs StandaloneCLI Main ExternalDlc Read Head ChildNames \
-        TrailingToc Lz4b Survey SplitContainers ShiftedMeta Pack
+        TrailingToc Lz4b Survey SplitContainers ShiftedMeta Pack \
+        ImageReuse.test_ctime_only_change_reuses_after_payload_verification \
+        ImageReuse.test_extract_stage_reports_verified_reuse \
+        Verify.test_clean_container_succeeds_and_writes_nothing \
+        Verify.test_damaged_entries_are_all_reported_and_exit_one \
+        Verify.test_missing_zstd_guard
 )
 ```
 

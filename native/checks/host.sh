@@ -3,6 +3,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 runtime=${1:-"$HOME/Library/Application Support/NX2AppleRust/runtime"}
 tree=$(cd "$runtime" && pwd -P)
+if [ "$(native/id.sh)" != "$(cat "$tree/.feo-revision")" ]; then
+    echo 'Run ./setup.sh to install the matching host before checking it.' >&2
+    exit 1
+fi
 host="$tree/dm/host"
 gfx="$tree/dm/gfx"
 lib="$host/$(cat "$tree/.feo-library")"
@@ -11,6 +15,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cpu=$(cat "$tree/.feo-cpu")
 # The input stub must be the only device backend in the audio fixture.
+FEO_MSL_TABLE="$host/gen/msl-macosx/host_msl_gen.rs" rustc --edition=2024 \
+    --crate-type=staticlib --emit=metadata --cfg feo_host_msl -Dwarnings \
+    -Cpanic=abort -Ctarget-cpu="$cpu" native/lib.rs -o "$work/production.rmeta"
 rustc --edition=2024 --crate-type=staticlib -Copt-level=3 -Cpanic=abort \
     -Ctarget-cpu="$cpu" native/lib.rs -o "$work/headless.a"
 export HOME="$work"
@@ -26,8 +33,8 @@ run motion t_motion.c
 run stick t_stick_deadzone.c -fsanitize=address,undefined
 run presentation t_front_present.c
 run profile -DDM_GAME_PROFILE_IMPL -I.. t_game_profile.c
-run fs -I.. t_fs.c t_fs_stub.c ../hle_bigstack.c ../save_sync.c ../hle_account_users.c
-run fs_case -I.. t_fs_case.c ../hle_bigstack.c ../save_sync.c ../hle_account_users.c
+run fs -I.. t_fs.c t_fs_stub.c ../hle_bigstack.c ../save_sync.c
+run fs_case -I.. t_fs_case.c ../hle_bigstack.c ../save_sync.c
 (lib="$work/headless.a"; run audio -I.. t_audio.c ../hle_bigstack.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation)
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c

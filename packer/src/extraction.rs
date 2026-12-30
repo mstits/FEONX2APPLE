@@ -118,6 +118,7 @@ impl<'a> Table<'a> {
             return Ok(Some(id));
         }
         let mut result = None;
+        let mut matched = false;
         if word(p, 12) != u32::MAX
             && let Some(program) = self.directory(word(p, 8), b"program")?
         {
@@ -125,7 +126,9 @@ impl<'a> Table<'a> {
                 if let Child::Dir(node) = c
                     && self.directory(node, b"exefs")? == Some(word(p, 12))
                 {
-                    ensure!(result.is_none(), "Ambiguous program directories");
+                    // A matching program may itself have no RomFS.
+                    ensure!(!matched, "Ambiguous program directories");
+                    matched = true;
                     result = self.directory(node, b"romfs")?;
                 }
             }
@@ -480,7 +483,7 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     }
     let mut selected = Vec::new();
     let mut hash = Sha256::new();
-    hash.update(b"FEONX2APPLE RomFS v1");
+    hash.update(b"FEONX2APPLE RomFS v2");
     for layer in layers.chunks_exact(width) {
         let source = &sources[Path::new(&layer[0])];
         let table = source.table()?;

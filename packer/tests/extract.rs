@@ -604,18 +604,12 @@ fn invalid_survey_leaves_no_modules() -> Result<()> {
     Ok(())
 }
 
-fn addon(root: &Path, slot: usize, bytes: &[u8]) -> Result<Layer> {
-    let mut layer = fixture(
-        root,
-        &format!("extra-{slot}.nup"),
-        &[(b"romfs/data", bytes)],
-        false,
-    )?;
+fn amend(mut layer: Layer, edit: impl FnOnce(&mut [u8])) -> Result<Layer> {
     let mut body = fs::read(&layer.path)?;
-    let end = 128 + size(&body, 16);
-    set64(&mut body, 128 + 48, 0x1000 + slot);
-    body[128 + 48 + 24] = 2;
-    let digest = Sha256::digest(&body[128..end]);
+    let start = size(&body, 8);
+    let end = start + size(&body, 16);
+    edit(&mut body[start..end]);
+    let digest = Sha256::digest(&body[start..end]);
     body[24..56].copy_from_slice(&digest);
     layer.digest.clear();
     for b in digest {
@@ -623,6 +617,115 @@ fn addon(root: &Path, slot: usize, bytes: &[u8]) -> Result<Layer> {
     }
     fs::write(&layer.path, body)?;
     Ok(layer)
+}
+
+#[test]
+fn duplicate_labels_are_not_overlays() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let base = source(root)?;
+    run(root, ROM, &[&base], "packed")?;
+    let original = fs::read(root.join(IMAGE))?;
+    for n in 0..200 {
+        let leaf = format!("romfs/file-{n}");
+        let nested = format!("{leaf}/child");
+        let entries: &[(&[u8], &[u8])] = match n % 3 {
+            0 => &[(leaf.as_bytes(), b"a"), (leaf.as_bytes(), b"b")],
+            1 => &[(leaf.as_bytes(), b"file"), (nested.as_bytes(), b"child")],
+            _ => &[
+                (b"REMOVED-FILES.txt", b"base"),
+                (b"REMOVED-FILES.txt", b"other"),
+            ],
+        };
+        let mut patch = fixture(root, "duplicate.nup", entries, n % 2 == 1)?;
+        patch.partial = true;
+        run(root, ROM, &[&base, &patch], "error")?;
+        assert_eq!(fs::read(root.join(IMAGE))?, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn ambiguous_program_directory_rejected_in_either_order() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for n in 0..200 {
+        let leaf = format!("romfs/file-{n}");
+        let layer = fixture(
+            root,
+            "ambiguous.nup",
+            &[(leaf.as_bytes(), b"data"), (b"1/unused", b"")],
+            true,
+        )?;
+        let layer = amend(layer, |toc| {
+            // Both programs reference ExeFS 3. Only program 0 has RomFS 4.
+            // Place the program without data first for half the cases.
+            let dirs = 48 + 64;
+            let slots = dirs + 6 * 24 + 2 * 80;
+            let spans = [(0, 1), (1, 2), (3, 2), (5, 0), (5, 1), (6, 1)];
+            for (i, (at, count)) in spans.into_iter().enumerate() {
+                set32(toc, dirs + 24 * i + 8, at);
+                set32(toc, dirs + 24 * i + 12, count);
+            }
+            let mut children = [1, 5, 2, 3, 4, 6, 3];
+            if n % 2 == 1 {
+                children.swap(1, 2);
+            }
+            for (i, child) in children.into_iter().enumerate() {
+                set32(toc, slots + 4 * i, child);
+            }
+        })?;
+        let probe = probe(root, "nup-size", &[(&layer, "-")])?;
+        assert_eq!(probe.status.code(), Some(1));
+        assert!(String::from_utf8(probe.stderr)?.contains("Ambiguous program directories"));
+    }
+    Ok(())
+}
+
+#[test]
+fn survey_checks_terminal_lz4_offset_before_first_block() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut bytes = vec![0; 40 + 4096 + 16];
+    bytes[..4].copy_from_slice(b"LZ4B");
+    set32(&mut bytes, 4, 12);
+    set32(&mut bytes, 8, 2);
+    set64(&mut bytes, 16, 40);
+    set64(&mut bytes, 24, 40 + 4096);
+    set64(&mut bytes, 32, 40 + 4096 + 16);
+    let layer = fixture(root, "lz4.nup", &[(b"romfs/file", &bytes)], false)?;
+    let layer = amend(layer, |toc| {
+        let file = 48 + 64 + 5 * 24;
+        set64(toc, file + 8, 4096 + 16);
+        toc[file + 32..file + 64].copy_from_slice(&Sha256::digest(&bytes[40..]));
+        toc[file + 64] = 2;
+    })?;
+    let good = tempfile::tempdir_in(root)?;
+    let result = probe(good.path(), "nup-survey", &[(&layer, "-")])?;
+    assert!(result.status.success(), "{result:?}");
+    let file = File::options().write(true).open(&layer.path)?;
+    for n in 1..=200u64 {
+        let end = bytes.len() as u64 + n;
+        file.write_all_at(&end.to_le_bytes(), layer.blob as u64 + 32)?;
+        let result = probe(root, "nup-survey", &[(&layer, "-")])?;
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8(result.stderr)?.contains("Invalid last LZ4B offset"));
+        assert!(!root.join("romfs_manifest.tsv").exists());
+    }
+    Ok(())
+}
+
+fn addon(root: &Path, slot: usize, bytes: &[u8]) -> Result<Layer> {
+    let layer = fixture(
+        root,
+        &format!("extra-{slot}.nup"),
+        &[(b"romfs/data", bytes)],
+        false,
+    )?;
+    amend(layer, |toc| {
+        set64(toc, 48, 0x1000 + slot);
+        toc[48 + 24] = 2;
+    })
 }
 
 fn run_dlc(root: &Path, groups: &[&Layer], expected: &str) -> Result<()> {
@@ -692,5 +795,51 @@ fn addon_set_publish_and_repair() -> Result<()> {
     fs::remove_file(out.join("keep"))?;
     run_dlc(root, &[&fixed], "packed")?;
     assert_eq!(fs::read_dir(&out)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn addon_cleanup_preserves_desktop_metadata() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let out = root.join("aoc");
+    run_dlc(root, &[], "kept")?;
+    assert!(!out.exists());
+    fs::create_dir(&out)?;
+    let finder = out.join(".DS_Store");
+    let resource = out.join("._1.img");
+    let addon = addon(root, 1, b"content")?;
+    for n in 0..200 {
+        let data = format!("Finder data {n}");
+        fs::write(&finder, &data)?;
+        fs::write(&resource, n.to_string())?;
+        run_dlc(root, &[&addon], "packed")?;
+        run_dlc(root, &[&addon], "kept")?;
+        assert_eq!(fs::read_to_string(&finder)?, data);
+        assert_eq!(fs::read_to_string(&resource)?, n.to_string());
+        assert!(out.join("1.img").is_file());
+        fs::write(out.join("1.img.formats"), b"cache")?;
+        run_dlc(root, &[], "packed")?;
+        assert_eq!(fs::read_dir(&out)?.count(), 2);
+        assert_eq!(fs::read_to_string(&finder)?, data);
+        assert_eq!(fs::read_to_string(&resource)?, n.to_string());
+    }
+    run_dlc(root, &[], "kept")?;
+    let unrelated = out.join("1.img");
+    fs::write(&unrelated, b"unrelated content")?;
+    run_dlc(root, &[], "error")?;
+    assert_eq!(fs::read(&unrelated)?, b"unrelated content");
+    fs::remove_file(&unrelated)?;
+    for file in [&finder, &resource] {
+        fs::remove_file(file)?;
+        symlink(&addon.path, file)?;
+        run_dlc(root, &[&addon], "error")?;
+        run_dlc(root, &[], "error")?;
+        assert_eq!(fs::read_link(file)?, addon.path);
+        fs::remove_file(file)?;
+        fs::create_dir(file)?;
+        run_dlc(root, &[&addon], "error")?;
+        fs::remove_dir(file)?;
+    }
     Ok(())
 }

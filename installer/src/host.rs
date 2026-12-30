@@ -4,6 +4,38 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "gfx/hle_nv.c",
+        "d97120849563d68fe6609e75668a679b0d7b13cfda2493e8b34c404f71fc7f41",
+    ),
+    (
+        "host/hle_nvdrv.c",
+        "a3dee3d64ffeb1cd9335e2c0fb50d8a7b0d4aecafb758993b24b1aa552aa7dd2",
+    ),
+    (
+        "host/hle.h",
+        "312dd610f13f06a8cb0e5dca54ba7fbf72297d27862d7e7e869b7a2ee719fdb3",
+    ),
+    (
+        "host/registration.h",
+        "41414bfd8a7b6005d5d4db3c7720c72a5bf7b08206e0a6d0b8a0adb1a0745a2e",
+    ),
+    (
+        "host/thread.c",
+        "253a957919a811a3bd917f8510174367cd2a7a5cdfe426f9f79898b187049d09",
+    ),
+    (
+        "host/entry.S",
+        "2e1327750cdf6e24feea4a6b3a52040279d6813b23d7a2b707ca85377f756cd0",
+    ),
+    (
+        "host/hle_account_users.c",
+        "60940b960f0134acec5724f6606960e26d3fb554db03459a2f7d10efa41cc4f2",
+    ),
+    (
+        "host/account_users.h",
+        "780c73b1e89e7ce91e58c85059f584f2022ba264d4dc59133c5c85a34600e107",
+    ),
+    (
         "host/memstat.m",
         "cf474c6a1b9c2a2d6994e3791badff72c97565659fa957a9e962d44409fac1ef",
     ),
@@ -269,7 +301,6 @@ def pack(ks, img, say=print, step=lambda s: None):
             "def pack_dlc(n, app, dlc, aoc, say=print):",
             "\ndef main():",
             r#"def pack_dlc(n, app, dlc, aoc, say=print):
-    if not dlc: return
     args = [str(n.aoc_base if n.aoc_base is not None else app + 0x1000)]
     groups = {}
     for k in dlc.values():
@@ -494,6 +525,7 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
             "{archive} {} -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
             KERNELS
                 .iter()
+                .chain(REGISTRATIONS)
                 .map(|name| format!("-Wl,-u,_{name}"))
                 .collect::<Vec<_>>()
                 .join(" ")

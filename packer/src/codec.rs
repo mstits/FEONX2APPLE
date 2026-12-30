@@ -168,6 +168,15 @@ impl Worker {
         table.read_exact(&mut bytes)?;
         let mut pos = u64::from_le_bytes(bytes);
         ensure!(pos == start, "Invalid first LZ4B offset");
+        if prefix {
+            // A survey stops after one block. Still require the complete
+            // offset table to describe precisely the declared extent.
+            x.file.read_exact_at(&mut bytes, x.at + start - 8)?;
+            ensure!(
+                u64::from_le_bytes(bytes) == x.stored,
+                "Invalid last LZ4B offset"
+            );
+        }
         let mut payload = x.view()?;
         payload.pos += start;
         let mut payload = BufReader::with_capacity(if prefix { 0 } else { 128 << 10 }, payload);
@@ -257,6 +266,9 @@ mod tests {
                 x.stored -= 1;
                 assert!(worker.copy(&x, &mut io::sink()).is_err());
                 x.stored += 2;
+                if codec == 2 {
+                    assert!(worker.prefix(&x, &mut buf).is_err());
+                }
                 assert!(worker.copy(&x, &mut io::sink()).is_err());
                 x.stored -= 1;
                 x.digest[0] ^= 1;

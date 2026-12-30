@@ -223,6 +223,13 @@ fn install(base: &Path) -> Result<()> {
         .current_dir(&host)
         .arg("--check-tables"))?;
     let syms = read(Command::new("nm").arg("-gmU").arg(host.join("gen/dmhost")))?;
+    for symbol in REGISTRATIONS {
+        let suffix = format!(" (__DATA,swforce) external _{symbol}");
+        ensure!(
+            syms.lines().any(|s| s.ends_with(&suffix)),
+            "Missing registration table {symbol}"
+        );
+    }
     for symbol in KERNELS {
         ensure!(
             syms.lines()

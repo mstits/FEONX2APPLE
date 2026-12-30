@@ -35,8 +35,8 @@ unsafe extern "C" {
     fn now_ns() -> u64;
     fn dm_log(format: Text, ...);
     fn svc_guest_range(base: *mut *mut u8, size: *mut usize);
-    static g_mod: *const Module;
-    static g_nmod: i32;
+    static mut g_mod: *const Module;
+    static mut g_nmod: i32;
     fn thr_name_of(pt: Ptr, name: *mut c_char, cap: usize) -> i32;
 
     fn fopen(path: Text, mode: Text) -> Ptr;

@@ -1,5 +1,6 @@
 // Omitted from the Mac build. Also checked against the final linker map.
 const EXCLUDED: &[&str] = &[
+    "gfx/hle_nv.c",
     "gfx/nvn/host_msl.m",
     "gfx/nvn/msl_mount.c",
     "gfx/nvn/nvn_arch_trim.c",
@@ -15,15 +16,39 @@ const EXCLUDED: &[&str] = &[
     "host/audio_input_mac.m",
     "host/dualsense_mic_mac.c",
     "host/game_profile.c",
+    "host/hle_account_users.c",
     "host/hle_haptics.c",
+    "host/hle_nvdrv.c",
     "host/memstat.m",
     "host/save_sync_apple.m",
     "host/session_events.c",
     "host/sysprof.m",
+    "host/thread.c",
 ];
+
+// Static tables in the section consumed by the guest service resolver.
+const REGISTRATIONS: &[&str] = &["feo_nv_services"];
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "dm_account_users",
+    "dm_account_users_reload",
+    "dm_account_user",
+    "dm_account_create_user",
+    "dm_account_add_user",
+    "dm_account_set_nickname",
+    "dm_account_nick_valid",
+    "dm_account_nickname",
+    "dm_account_custom_nickname",
+    "dm_account_parse_user_env",
+    "dm_account_preselected_user",
+    "dm_account_save_dir",
+    "dm_account_users_teardown",
+    "guest_thread_init",
+    "guest_thread_set_handle",
+    "guest_gate_top_self",
+    "guest_gate_stack",
+    "dm_gate_nested",
     "cap_buf_put",
     "cap_close",
     "cap_layout",

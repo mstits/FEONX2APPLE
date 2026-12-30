@@ -22,7 +22,7 @@ const UTF8: u32 = 0x0800_0100;
 
 unsafe extern "C" {
     fn now_ns() -> u64;
-    static g_t0_ns: u64;
+    static mut g_t0_ns: u64;
     fn dm_log(format: Text, ...);
     fn dlopen(path: Text, mode: i32) -> Id;
     fn dlsym(handle: Id, name: Text) -> Id;

@@ -4,6 +4,7 @@
 //! and checking the individual payloads remain the packer's responsibility.
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::File,
     io::{Error, ErrorKind, Result},
     ops::Range,
@@ -73,8 +74,31 @@ fn check_tree(
     }
     for dir in dirs {
         name(dir, pool)?;
-        if word(dir, 8) as usize + word(dir, 12) as usize > slots.len() {
-            return Err(invalid("Invalid NUP folder range"));
+        let first = word(dir, 8) as usize;
+        let count = word(dir, 12) as usize;
+        let children = slots
+            .get(first..first + count)
+            .ok_or_else(|| invalid("Invalid NUP folder range"))?;
+        // Within one folder each name must resolve to exactly one child.
+        // Reject file/directory collisions too. Different layers may still
+        // replace one another. Keep only one folder's labels during validation.
+        let mut labels = HashSet::new();
+        for slot in children {
+            let child = u32::from_le_bytes(*slot) as usize;
+            let label = if child < dirs.len() {
+                name(&dirs[child], pool)?
+            } else {
+                name(&files[child - dirs.len()], pool)?
+            };
+            budget = budget
+                .checked_sub(1 + label.len())
+                .ok_or_else(|| invalid("Excessive NUP folder references"))?;
+            if matches!(label, b"" | b"." | b"..") || label.iter().any(|&b| b == 0 || b == b'/') {
+                return Err(invalid("Invalid NUP path component"));
+            }
+            if count > 1 && !labels.insert(label) {
+                return Err(invalid("Duplicate NUP child name"));
+            }
         }
     }
     // Iterative DFS keeps deeply nested folders off the call stack. Bound
@@ -98,17 +122,6 @@ fn check_tree(
             let slot = word(dir, 8) as usize + *next as usize;
             *next += 1;
             let child = u32::from_le_bytes(slots[slot]) as usize;
-            let label = if child < dirs.len() {
-                name(&dirs[child], pool)?
-            } else {
-                name(&files[child - dirs.len()], pool)?
-            };
-            budget = budget
-                .checked_sub(1 + label.len())
-                .ok_or_else(|| invalid("Excessive NUP folder references"))?;
-            if matches!(label, b"" | b"." | b"..") || label.iter().any(|&b| b == 0 || b == b'/') {
-                return Err(invalid("Invalid NUP path component"));
-            }
             if child < dirs.len() {
                 match state[child] {
                     1 => return Err(invalid("Cycle in NUP folders")),

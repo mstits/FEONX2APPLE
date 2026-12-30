@@ -97,10 +97,24 @@ impl Fixture<'_> {
     }
 
     fn symbols(&self, path: &Path) -> Result<HashSet<String>> {
-        let output = self.run(Command::new("/usr/bin/nm").arg("-gU").arg(path))?;
+        let output = self.run(Command::new("/usr/bin/nm").arg("-gmU").arg(path))?;
         Ok(output
             .lines()
-            .filter_map(|l| l.split_once(" T _").map(|(_, s)| s.to_owned()))
+            .filter_map(|l| {
+                let (section, tail) = l.split_once(" external ")?;
+                // nm flags cold paths in archive members. The final link
+                // can discard the annotation without changing the symbol.
+                let symbol = tail
+                    .strip_prefix("[cold func] ")
+                    .unwrap_or(tail)
+                    .strip_prefix('_')?;
+                let expected = if REGISTRATIONS.contains(&symbol) {
+                    " (__DATA,swforce)"
+                } else {
+                    " (__TEXT,__text)"
+                };
+                section.ends_with(expected).then(|| symbol.to_owned())
+            })
             .collect())
     }
 
@@ -115,7 +129,7 @@ impl Fixture<'_> {
             exports.extend(self.symbols(&self.0.join(member))?);
         }
         let linked = self.symbols(packed)?;
-        for &kernel in KERNELS {
+        for &kernel in KERNELS.iter().chain(REGISTRATIONS) {
             ensure!(
                 exports.contains(kernel),
                 "Missing from Rust archive: {kernel}"
@@ -330,8 +344,9 @@ fn package() -> Result<()> {
     let report = fixture.run(Command::new(&launcher).arg("--check-launch"))?;
     ensure!(report.contains(VERIFIED), "Launch plan failed: {report}");
     println!(
-        "Ad hoc arm64 app, Rust runner, {} linked kernels, Metal, CoreAudio and warm reuse passed",
-        KERNELS.len()
+        "Ad hoc arm64 app, Rust runner, {} linked kernels, {} service table(s), Metal, CoreAudio and warm reuse passed",
+        KERNELS.len(),
+        REGISTRATIONS.len()
     );
 
     let paths = [
