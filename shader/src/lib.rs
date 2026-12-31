@@ -5,6 +5,9 @@ mod atomic;
 mod batch;
 mod geometry;
 mod logic;
+mod ryu_decode;
+mod ryu_header;
+mod ryu_resources;
 mod vin;
 mod wide;
 
@@ -26,6 +29,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "vin" => vin::run,
         "wide" => wide::run,
         "batch" => batch::run,
+        "ryu_resources" => ryu_resources::run,
         _ => bail!("Unknown shader stage {stage}"),
     };
     pass(&action, &fields)

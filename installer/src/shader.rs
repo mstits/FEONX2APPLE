@@ -5,7 +5,23 @@ use anyhow::{Context, Result};
 use std::{fs, path::Path, process::Command};
 
 type Pass = (&'static str, &'static str, fn(&mut String) -> Result<()>);
+fn adapt_build(script: &mut String) -> Result<()> {
+    crate::shader_batch::adapt(script)?;
+    crate::ryu_decode::adapt(script)?;
+    crate::shader_header::adapt(script)
+}
+
 const PASSES: &[Pass] = &[
+    (
+        "dmsh_reflect.py",
+        "1404d258c8596b28e8f0982924eaf3de41b61361a39638a1af50e9e5a5934a72",
+        crate::ryu_resources::adapt,
+    ),
+    (
+        "shader_split.py",
+        "441aec2a38b7fbdd236cae4e8a38c92cd4b9881b4d9b70c2f1192789eba2def5",
+        crate::ryu_decode::adapt_split,
+    ),
     (
         "dmsh_alpha.py",
         "1b55d90ad86f26cfb2002115c0a871fac5820cc02815e503595aac98c30c33e8",
@@ -39,7 +55,7 @@ const PASSES: &[Pass] = &[
     (
         "dmsh_build.py",
         "03a896b6aedf4c47a61850075da8d5fde09d0868df09b5f8988280fd81893fdf",
-        crate::shader_batch::adapt,
+        adapt_build,
     ),
 ];
 const BRIDGE: &str = r#"
@@ -65,6 +81,56 @@ def _feo_load_shader():
         if not success:
             raise ValueError(value)
         return value
+
+    sph = (ctypes.c_char_p, ctypes.c_size_t)
+    mask_type = ctypes.c_ubyte * 32
+    lib.feo_shader_pixel.argtypes = sph + sph
+    lib.feo_shader_pixel.restype = ctypes.c_uint64
+    lib.feo_shader_reads.argtypes = (*sph, ctypes.POINTER(ctypes.c_ubyte))
+    lib.feo_shader_reads.restype = ctypes.c_bool
+    lib.feo_shader_local.argtypes = sph
+    lib.feo_shader_local.restype = ctypes.c_uint32
+
+    def pixel(code, ctl=b''):
+        header, control = bytes(code[:0x50]), bytes(ctl[:0x719])
+        return lib.feo_shader_pixel(header, len(header), control, len(control))
+
+    def reads(code):
+        header, masks = bytes(code[:0x38]), mask_type()
+        if not lib.feo_shader_reads(header, len(header), masks):
+            raise IndexError('index out of range')
+        return {i: mask for i, mask in enumerate(masks) if mask}
+
+    def local(code):
+        header = bytes(code[:16])
+        return lib.feo_shader_local(header, len(header))
+
+    transform.pixel = pixel
+    transform.reads = reads
+    transform.local = local
+
+    size = ctypes.c_size_t
+    layout_type = size * 3
+    lib.feo_shader_vertex_ab.argtypes = (ctypes.c_void_p, size, ctypes.c_char_p, size, ctypes.POINTER(size))
+    lib.feo_shader_vertex_ab.restype = ctypes.c_int
+    lib.feo_shader_compute_exit.argtypes = (ctypes.c_char_p, size, size)
+    lib.feo_shader_compute_exit.restype = ctypes.c_bool
+
+    def link_vertex(code, ctl):
+        scratch, control, layout = bytearray(code), bytes(ctl), layout_type()
+        ptr = ctypes.byref(ctypes.c_char.from_buffer(scratch))
+        status = lib.feo_shader_vertex_ab(ptr, len(scratch), control, len(control), layout)
+        if status != 1: return status, None
+        length, start, end = layout
+        return status, (bytes(memoryview(scratch)[:length]), code[start:end])
+
+    def compute_exit(code, c1):
+        data = bytes(code)
+        return lib.feo_shader_compute_exit(data, len(data), c1)
+
+    transform.vertex_ab = link_vertex
+    transform.compute_exit = compute_exit
+
     return transform
 
 
@@ -73,21 +139,22 @@ del _feo_load_shader
 "#;
 
 fn revision() -> String {
-    hash(
-        concat!(
-            include_str!("../../Cargo.lock"),
-            include_str!("../../shader/Cargo.toml"),
-            include_str!("../../shader/src/lib.rs"),
-            include_str!("../../shader/src/alpha.rs"),
-            include_str!("../../shader/src/atomic.rs"),
-            include_str!("../../shader/src/geometry.rs"),
-            include_str!("../../shader/src/logic.rs"),
-            include_str!("../../shader/src/vin.rs"),
-            include_str!("../../shader/src/wide.rs"),
-            include_str!("../../shader/src/batch.rs"),
-        )
-        .as_bytes(),
-    )
+    let passes = concat!(
+        include_str!("../../Cargo.lock"),
+        include_str!("../../shader/Cargo.toml"),
+        include_str!("../../shader/src/lib.rs"),
+        include_str!("../../shader/src/alpha.rs"),
+        include_str!("../../shader/src/atomic.rs"),
+        include_str!("../../shader/src/geometry.rs"),
+        include_str!("../../shader/src/logic.rs"),
+        include_str!("../../shader/src/vin.rs"),
+        include_str!("../../shader/src/wide.rs"),
+        include_str!("../../shader/src/batch.rs"),
+        include_str!("../../shader/src/ryu_header.rs"),
+        include_str!("../../shader/src/ryu_decode.rs"),
+        include_str!("../../shader/src/ryu_resources.rs"),
+    );
+    hash(format!("{passes}{}", crate::translator::revision()).as_bytes())
 }
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
@@ -106,7 +173,9 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         let path = tools.join(file);
         let mut source = pinned(&path, digest)?;
         adapt(&mut source).with_context(|| format!("Adapting {file}"))?;
-        source.insert_str(0, "from dmsh_abi import _feo_shader\n");
+        if file != "shader_split.py" {
+            source.insert_str(0, "from dmsh_abi import _feo_shader\n");
+        }
         fs::write(path, source)?;
     }
     let python = tree

@@ -206,6 +206,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "feo-ryu"
+version = "0.2.0"
+
+[[package]]
 name = "feo-shader"
 version = "0.2.0"
 dependencies = [

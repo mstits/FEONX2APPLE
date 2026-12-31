@@ -53,6 +53,19 @@ impl Harness {
         })
     }
 
+    /// A translator comparison runs each native tool directly, without
+    /// invoking the Python interpreter or selecting a second runtime link.
+    #[allow(dead_code)]
+    pub fn translator(&self, installed: bool) -> PathBuf {
+        let root = if installed {
+            &self.runtime
+        } else {
+            &self.engine
+        };
+        root.join("dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate")
+    }
+
+    #[allow(dead_code)]
     /// The caller owns a temporary work directory and chooses whether the
     /// two probes see the same fixtures (e.g. when comparing timestamps).
     pub fn command(&self, work: &Path, code: &str, mode: &str) -> Result<Command> {

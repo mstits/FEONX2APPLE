@@ -138,3 +138,11 @@ These isolated M4 Max measurements used 200 alternating pairs per operation. The
 | Run 128 mixed frame limiter callbacks | 14.98 µs | 12.58 µs |
 
 The tests compare 5,120 synthetic frames and 65,536 dirty queries. They also exercise concurrent publication, malformed reflection data, service dispatch and process handoff planning. These checks do not measure frames per second.
+
+### Native translator measurements
+
+The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
+
+On M4 Max, 200 alternating pairs of 12-shader batches took 4.281 seconds total with the pinned translator and 4.283 seconds with the installed hybrid translator. Median time per batch rose from 20.685 ms to 21.350 ms. Each trial included process startup. Every output file matched. This test measures the translator in isolation and excludes Metal compilation.
+
+In separate tests of the Mac preparation stages, 200 paired synthetic trials of Maxwell vertex linking took 45.18 ms total in Python and 1.17 ms in Rust. Compute selection took 121.89 ms and 8.01 ms. Small compute inputs could be slower. These operations run outside the native translator.

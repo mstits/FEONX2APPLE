@@ -21,3 +21,8 @@ filesystem and graphics routines. These are modified implementations.
 Texture layout follows deko3d dk_image.cpp (zlib license, Copyright
 (C) 2018-2020 fincs), as documented in nxnative, including corrections by
 digitalhivehub. The separate engine retains its own third-party notices.
+
+The shader translator includes modified implementations based on Ryujinx,
+Spv.Generator and the nxnative shader tools, including VertexCounterLowering.
+These works are MIT licensed. See LICENSE for their copyright notices.
+The original C# sources and notices remain in the separate engine.
