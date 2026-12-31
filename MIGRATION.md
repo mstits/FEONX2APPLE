@@ -20,6 +20,16 @@ Verify the complete pinned Git listing and blob stream before accepting an expor
 
 The installer compares the arm64 UUIDs of the host and its dSYM before discarding intermediate objects and libraries in the fresh staging directory. Keep the Rust archive, generated headers, Metal table and dSYM for packaging and verification. The Mac test scripts read the selected Python fixtures from the pinned Git tree. No files under `dm/tools/tests` are installed. Recreating the dSYM from object files requires a rebuild.
 
+## Downstream tools
+
+The pinned nxnative checkout is the reference for the Rust replacements. The installer verifies all upstream Git objects before filtering the Mac export. Do not edit the pin to make an adapter pass. The launcher and installer use the same component list in `src/jobs/components.rs`.
+
+The Mac export omits the LibHac-based `nx_extract` binary and its two project files. Its third-party notices remain installed. Input detection checks the Rust packer and the engine stamp. Unsupported formats stop before any extractor fallback. The Rust inventory reader can list PFS0 and HFS0 directory metadata for diagnostics. It bounds the directory tables and rejects member ranges outside their container. This does not add these formats as build inputs.
+
+Rust surveys a clear existing build, reads its ExeFS and RomFS image index, stages sidecars and writes its manifest. A build seed uses the header and index for image identity. Changes to the payload or an optional Metal trailer do not change this index identity. It is separate from verifying files during extraction. The NUP scanner also shares base-package content status with the metadata selector to avoid a second tree walk.
+
+Run the installed input-routing test with the extractor absent, then run the driver suite. The harness seeds old sidecars to exercise stale-file cleanup. Three legacy alias tests require the removed program extractor. The Rust build input suite covers the supported folder and existing-build paths.
+
 ## Replace a unit
 
 1. Inspect the header, all callers, the registration tables and the existing upstream fixtures. Implement the ABI in `native/`. Avoid heap allocation, locks and logging in real-time callbacks. Keep the host's required calling conventions and symbol visibility.
@@ -77,6 +87,7 @@ cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test module_load --test module_unwind --test guest_registers --test guest_order --test changed_runs --test rewrite_plan --test rewrite_pipeline -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test shader_alpha --test shader_atomic --test shader_geometry --test shader_logic --test shader_vin --test shader_wide --test shader_batch --test shader_chain -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test mac_inputs --test clear_storage --test image_reuse --test container_inventory -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
 cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_identity --test pso_keys --test pso_archive -- --ignored --nocapture
@@ -84,7 +95,7 @@ native/checks/pso.sh
 native/checks/metal_archive.sh
 ```
 
-The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The Mac checks cover 268 profile surveys, 200 provisional writes and retries, 252 control selections, 81 language spellings and 200 build target and shader cache rounds.
+The selection test compares 572 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The Mac checks cover 268 profile surveys, 200 provisional writes and retries, 252 control selections, 81 language spellings and 200 build target and shader cache rounds.
 
 Python still coordinates the build, gathers module and filesystem facts, locates profiles, runs the remaining guest rewrite passes and manages shader conversion and pipeline compilation. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
 

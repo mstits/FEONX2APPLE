@@ -408,6 +408,10 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("build_reuse", build_reuse::adapt),
     ("shader_chain", shader::adapt_driver),
     ("build_inputs", build_inputs::adapt),
+    ("container_inventory", container_inventory::adapt),
+    ("image_reuse", image_reuse::adapt),
+    ("clear_storage", clear_storage::adapt),
+    ("mac_inputs", mac_inputs::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {

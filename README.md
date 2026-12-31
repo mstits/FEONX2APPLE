@@ -10,17 +10,21 @@ The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6
 
 Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnative) into a separate checkout. The installer verifies it, builds a private working copy and links our Rust implementations in place of the upstream ones. That separate build explains why GitHub's language chart can't tell you how much of the host has moved to Rust.
 
+The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust packer handles unencrypted NUP v1 files and extracted folders, including filesystem surveys and image reuse. It does not implement LibHac as a general library. The pinned C# Ryujinx shader translator, SPIRV-Cross and native codecs remain separate dependencies.
+
 On the M4 Max we count what the finished executable actually links. The latest package check found **49 first-party C-family units** and four assembly objects. It verified **254 Rust entry points** and 22 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
 
 The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projects or checks for the iPhone SDK. The only file installed under `dm/ios/` is `tools/ios_metal.py`. Mac shader tools import it and its contents contribute to the shader version.
 
-The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 285 Python source files. The Python environment, engine checkout and game data live separately.
+The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 285 Python source files and 375 C# files, including 374 in Ryujinx. The installed Python build driver is down to 4,769 lines from 6,388 at the engine pin. The Python environment, engine checkout and game data live separately.
 
 On the same Mac, [writing a pipeline lookup index](native/README.md#mac-build-operations) for 32,768 render bases fell from 183 ms to 45 ms in isolated synthetic tests. In the installed release, [writing 200 Metal compiler plans](native/README.md#metal-compiler-plans-and-archive-reuse) took 4.23 seconds against 7.72 seconds in Python. Small jobs can take longer because of process startup. We haven't measured a complete game build.
 
 In [200 paired folder builds](native/README.md#building-folder-images) on M4 Max, the new packer cut median image preparation time by 14.8%. Large directories of small files benefited most. The benchmark checks every output byte against the previous build.
 
 Across [200 synthetic module loads](native/README.md#guest-rewrite-measurements), direct decoding into the rewriter's buffer took 290 ms in Rust and 529 ms in Python. Compressed modules benefited most. Uncompressed modules were slower in Rust once library startup was included. In a separate 200-trial test with a mock translator, shader dispatch took 2.78 seconds in Rust and 3.49 seconds with the original scheduler. The test excludes shader compilation.
+
+In [200 existing-build surveys](native/README.md#existing-build-surveys), Rust took 2.04 seconds against 2.96 seconds for Python. At 1,024 files the median fell from 30.67 ms to 9.23 ms. At eight files it rose from 1.20 ms to 9.33 ms.
 
 We compare Rust replacements with the pinned implementation using synthetic inputs, then check the signed app, Metal device and audio output on a Mac. See [migration status](#migration-status) for the component breakdown and [the porting checklist](MIGRATION.md) to reproduce the counts.
 
@@ -112,6 +116,7 @@ cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test module_load --test module_unwind --test guest_registers --test guest_order --test changed_runs --test rewrite_plan --test rewrite_pipeline -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test shader_alpha --test shader_atomic --test shader_geometry --test shader_logic --test shader_vin --test shader_wide --test shader_batch --test shader_chain -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test mac_inputs --test clear_storage --test image_reuse --test container_inventory -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/host.sh

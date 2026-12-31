@@ -129,6 +129,56 @@ with p.Nup(edition) as n:
     assert not (out / 'control.nacp').exists()
     assert (out / 'icon.jpg').read_bytes() == b'\xff\xd8 icon'
 
+# A sibling update missing its NACP can borrow the application's metadata
+# only when its first base is empty. A full base contributes only its icon.
+# Exercise the installed scan and edition selection together, with no
+# second Python tree walk. Split inputs change the package numbering.
+import tempfile
+def no_walk(*args):
+    raise AssertionError('repeated the base tree walk after selection')
+
+for i in range(256):
+    empty, split, reverse, rescan = (bool(i & bit) for bit in (1, 2, 4, 8))
+    depth = i // 16 + 1
+    nested = 'sub/' * depth
+    contents = {'romfs': {nested + 'zero': b'', nested + '.listing': b'ignored'}}
+    base = pkg(f.S1, meta=f.META)
+    if empty:
+        base = (p.BASE, 0, 0, contents, f.META)
+        primary = pkg(f.S1, i + 1)
+    else:
+        base[3]['romfs'].update(contents['romfs'])
+        primary = pkg(f.S1, i + 1, rom=False)
+    group = [base, primary, pkg(f.S2, i + 2, meta=f.program_nacp()), pkg(f.S2, i + 3)]
+    if reverse: group.reverse()
+    paths = []
+    for j, part in enumerate([[k] for k in group] if split else [group]):
+        path = Path(f'edition {j}.nup')
+        f.write_nup(path, part, update_flags=p.STANDALONE)
+        paths.append(path)
+    with p.Game(*paths) as game, tempfile.TemporaryDirectory(dir='.') as work:
+        if rescan: p.scan(game, 1)
+        app, *_ = p.scan(game, 0)
+        if sys.argv[2] == 'installed':
+            assert p.app_package(game)._feo_base_empty is empty
+            for source in game.nups: source.tree_bytes = no_walk
+        folder = f.nsp.edition_control(Path(work), app, {'nup': game}, g=profile)
+        out = Path(work) / 'edition_control'
+        assert (folder == out) == empty
+        assert (out / 'icon.jpg').read_bytes() == b'\xff\xd8 icon'
+        assert (out / 'control.nacp').is_file() == empty
+        print(json.dumps(['edition fallback', i, bool(folder)]))
+
+# No base means app_package chooses an update, whose nonempty status is
+# deliberately not inferred from the selector's base-only classification.
+f.write_nup(edition, [pkg(f.S1, 1, meta=f.META), pkg(f.S2, 1, meta=f.program_nacp()),
+                      pkg(f.S2, 2)], update_flags=p.STANDALONE)
+with p.Game(edition) as game, tempfile.TemporaryDirectory(dir='.') as work:
+    app, *_ = p.scan(game, 0)
+    assert not hasattr(p.app_package(game), '_feo_base_empty')
+    assert f.nsp.edition_control(Path(work), app, {'nup': game}, g=profile) is None
+    assert (Path(work) / 'edition_control/icon.jpg').read_bytes() == b'\xff\xd8 icon'
+
 # Generate both fixtures before disabling the Python decoder. Rust checks
 # compressed and raw records directly even when Python lacks zstd.
 raw = Path('raw.nup')
