@@ -16,6 +16,8 @@ pub(crate) fn revision() -> String {
             include_str!("../../translator/packages.lock.json"),
             include_str!("../../translator/src/lib.rs"),
             include_str!("../../translator/src/header.rs"),
+            include_str!("../../translator/src/optimizer.rs"),
+            include_str!("../../translator/src/job.rs"),
             include_str!("../../translator/src/program.rs"),
             include_str!("../../translator/src/spirv.rs"),
         )
@@ -162,8 +164,11 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     ensure!(source_id(&dm)? == SOURCE, "Unexpected translator sources");
     crate::ryu_header::apply(tree)?;
     crate::ryu_program::apply(tree)?;
+    crate::ryu_job::apply(tree)?;
     crate::ryu_spirv::apply(tree)?;
     crate::ryu_opcode::apply(tree)?;
+    crate::ryu_optimizer::apply(tree)?;
+    crate::ryu_ampere::apply(tree)?;
     let additions = format!(
         r#"  <!-- FEONX Rust input digest {} -->
   <ItemGroup>

@@ -792,3 +792,60 @@ pub unsafe extern "C" fn feo_mixer_output(
         history.write(input[n - 1].map(f32::from));
     }
 }
+
+#[cfg(feo_host_msl)]
+impl Voice {
+    pub(crate) fn idle() -> Self {
+        // Voice is a repr(C) record of integers and floats. The client starts
+        // with all four slots empty and the first append at index zero.
+        unsafe { core::mem::zeroed() }
+    }
+
+    pub(crate) fn update(&mut self, parameter: &[u8; 0x170]) {
+        if parameter[9] == 0 {
+            self.in_use = 0;
+            return;
+        }
+        if parameter[8] != 0 || self.in_use == 0 {
+            *self = Self::idle();
+            self.state = 1;
+        }
+        self.in_use = 1;
+        self.p = *parameter;
+        for (slot, valid) in self.valid.iter_mut().enumerate() {
+            // A clear "sent" byte means the client appended since the last update.
+            if parameter[0x60 + slot * 0x38 + 0x1a] == 0 {
+                *valid = 1;
+                if slot == self.idx as usize {
+                    self.have = 0;
+                }
+            }
+        }
+        for _ in 0..parameter[0x159] {
+            if self.valid[self.idx as usize] == 0 {
+                break;
+            }
+            self.consume();
+        }
+        let next = i32::from(parameter[10]);
+        if next == 1 && self.state != 1 {
+            // Stop drains the queue in playback order. A new voice that was
+            // already stopped keeps its pending buffers until Start.
+            while self.valid[self.idx as usize] != 0 {
+                self.consume();
+            }
+            self.played = 0;
+            self.have = 0;
+            self.h1 = 0;
+            self.h2 = 0;
+        }
+        self.state = next;
+    }
+
+    pub(crate) fn report(&self, output: &mut [u8; 16]) {
+        if self.in_use != 0 {
+            output[..8].copy_from_slice(&self.played.to_le_bytes());
+            output[8..12].copy_from_slice(&self.consumed.to_le_bytes());
+        }
+    }
+}

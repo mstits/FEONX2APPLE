@@ -10,10 +10,14 @@ mod album;
 mod archive;
 mod audio;
 #[cfg(feo_host_msl)]
+mod audren_sv;
+#[cfg(feo_host_msl)]
 mod bigstack;
 mod border;
 mod bt_service;
 mod capture;
+#[cfg(feo_host_msl)]
+mod codec;
 #[cfg(feo_host_msl)]
 mod control_path;
 mod controls;
@@ -77,6 +81,8 @@ mod mixer;
 mod mod_overlays;
 #[cfg(feo_host_msl)]
 mod movie_av1;
+#[cfg(feo_host_msl)]
+mod movie_avc;
 mod msl_mount;
 #[cfg(feo_host_msl)]
 mod nv_bridge;
@@ -106,6 +112,8 @@ mod romfs;
 #[cfg(feo_host_msl)]
 mod save_location;
 #[cfg(feo_host_msl)]
+mod sdk16;
+#[cfg(feo_host_msl)]
 mod sdk_init;
 #[cfg(feo_host_msl)]
 mod sdk_worker;
@@ -132,5 +140,9 @@ mod uemalloc;
 #[cfg(feo_host_msl)]
 mod vi_host;
 mod video;
+#[cfg(feo_host_msl)]
+mod vk_prepare;
+#[cfg(feo_host_msl)]
+mod web_apple;
 #[cfg(feo_host_msl)]
 mod web_applet;

@@ -574,13 +574,15 @@ impl Software {
     }
 }
 
-#[repr(C)]
+// CoreMedia declares CMTime under #pragma pack(push, 4).
+#[repr(C, packed(4))]
 struct Time {
     value: i64,
     scale: i32,
     flags: u32,
     epoch: i64,
 }
+const _: () = assert!(size_of::<Time>() == 24 && align_of::<Time>() == 4);
 #[repr(C)]
 struct Callback {
     function: unsafe extern "C" fn(Handle, Handle, i32, u32, Obj, Time, Time),
@@ -655,7 +657,7 @@ unsafe extern "C" {
         format: Obj,
         spec: Obj,
         attrs: Obj,
-        callback: *const Callback,
+        callback: Obj,
         out: *mut Obj,
     ) -> i32;
     fn VTDecompressionSessionInvalidate(session: Obj);
@@ -841,7 +843,7 @@ impl Hardware {
                     self.format.0,
                     null(),
                     attrs.0,
-                    &callback,
+                    ptr::from_ref(&callback).cast(),
                     &mut self.session.0,
                 );
                 if st == 0 {

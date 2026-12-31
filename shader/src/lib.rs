@@ -3,6 +3,7 @@
 mod alpha;
 mod atomic;
 mod batch;
+mod cache;
 mod feedback;
 mod geometry;
 mod logic;
@@ -31,6 +32,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "vin" => vin::run,
         "wide" => wide::run,
         "batch" => batch::run,
+        "cache" => cache::run,
         "ryu_resources" => ryu_resources::run,
         _ => bail!("Unknown shader stage {stage}"),
     };

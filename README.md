@@ -12,13 +12,13 @@ Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnati
 
 The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust packer handles unencrypted NUP v1 files and extracted folders, including filesystem surveys and image reuse. It does not implement LibHac as a general library. The [shader translator](translator/src) now links Rust into Ryujinx. Its remaining C# code compiles to native arm64 during setup. SPIRV-Cross and native codecs remain separate dependencies.
 
-On the M4 Max we count what the finished executable actually links. The latest package check found **36 first-party C-family units** and four assembly objects. It verified **315 Rust entry points** and 27 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+On the M4 Max we count what the finished executable actually links. The latest package check found **31 first-party C-family units** and four assembly objects. It verified **339 Rust entry points** and 30 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
 
-Rust now owns host startup, runtime module registration, resolver requests, network security service dispatch, utility services, guest heap allocation, compression job coordination and the AV1 decoder interface. Apple still supplies TLS and VideoToolbox. The AV1 software decoder is dav1d.
+Rust now owns host startup, runtime module registration, resolver requests, network security service dispatch, utility services, guest heap allocation, compression job coordination and the AVC and AV1 decoder interfaces. The audio renderer service, Opus interface, SDK 16 callbacks and offline WebKit front end are also Rust. Apple supplies TLS, WebKit and VideoToolbox. Software decoding still uses external libraries including dav1d and libopus.
 
 The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projects or checks for the iPhone SDK. The only file installed under `dm/ios/` is `tools/ios_metal.py`. Mac shader tools import it and its contents contribute to the shader version.
 
-The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 285 Python source files and 375 C# files, including 374 in Ryujinx. The installed Python build driver is down to 4,794 lines from 6,388 at the engine pin. The Python environment, engine checkout and game data live separately.
+The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 285 Python source files and 375 C# files, including 374 in Ryujinx. The installed Python build driver is down to 4,728 lines from 6,388 at the engine pin. The Python environment, engine checkout and game data live separately.
 
 On the same Mac, [writing a pipeline lookup index](native/README.md#mac-build-operations) for 32,768 render bases fell from 183 ms to 45 ms in isolated synthetic tests. In the installed release, [writing 200 Metal compiler plans](native/README.md#metal-compiler-plans-and-archive-reuse) took 4.23 seconds against 7.72 seconds in Python. Small jobs can take longer because of process startup. We haven't measured a complete game build.
 
@@ -34,7 +34,7 @@ We compare Rust replacements with the pinned implementation using synthetic inpu
 
 1. The Rust launcher checks the input and starts a separate build process.
 2. The Python driver coordinates the remaining upstream tools. Rust checks the SDK and compiler tools, selects build and scratch directories, sets a default worker count and checks which modules can be reused. It discovers inputs, selects a version and language, resolves sibling programs, writes or derives profiles and streams the game's filesystem into an image. Rust also checks texture headers, compares shader tables and manages the Mac shader cache.
-3. Rust loads guest modules, reads unwind data, scans ARM64 instructions and records changes. The upstream Python rewriter still resolves symbols, relocates code and emits patches. Rust schedules shader batches and transforms Metal source for vertex inputs, geometry, alpha testing, logic operations, image atomics and wide buffer accesses. Rust decodes graphics headers, generates the Maxwell opcode table and writes SPIR-V. Ryujinx still handles most instruction translation and optimization. SPIRV-Cross converts the result to Metal source. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans, calculates archive cache keys and builds lookup indexes. Rust plans retries for rejected pipeline batches. Python still invokes Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
+3. Rust loads guest modules, lays out their memory, reads unwind data, scans ARM64 instructions and records changes. The upstream Python rewriter still resolves symbols, relocates code and emits patches. Rust schedules shader batches and transforms Metal source for vertex inputs, geometry, alpha testing, logic operations, image atomics and wide buffer accesses. Rust decodes graphics headers and texture slots, generates the Maxwell and Ampere opcode tables, analyzes control flow and writes SPIR-V. The C# parts of Ryujinx still translate individual instructions, run optimization passes and select SPIR-V operations. SPIRV-Cross converts the result to Metal source. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans, calculates archive cache keys and builds lookup indexes. Rust plans prewarm jobs and retries for rejected pipeline batches. Python still runs the job queue and invokes Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
 4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
 ## Build on a Mac
@@ -56,6 +56,16 @@ open dist/FEONX2APPLE.app
 Setup needs network access for the pinned engine and build dependencies. It builds the game host and runner in a private folder, verifies the required symbols and switches the runtime link after validation. A matching installation is reused. The launcher and runner select the Apple M4 CPU target on M4 Max. Other Apple silicon machines use the M1 target. Build locally for each target Mac.
 
 To play an existing trusted nxnative app, only the packaging step is needed. It creates a local ad hoc signed launcher. The app never runs setup on its own.
+
+### Run a GPU check without a game
+
+After setup, run this test from the checkout. It generates 200 Maxwell and 200 Ampere compute programs, compares the installed translator with the pinned version, then sends the translated code through SPIRV-Cross and Metal. It reads the results back from the GPU and checks that writes stayed inside the expected range.
+
+```sh
+MTL_DEBUG_LAYER=1 cargo test --locked --release -p feo-install --test ryu_metal -- --ignored --nocapture
+```
+
+On M4 Max, all 400 kernels ran and 67,330 words matched the expected values. This exercises compute shaders. Game rendering, input and timing still need separate verification.
 
 ## Build and play
 
@@ -88,14 +98,14 @@ See [the porting checklist](MIGRATION.md) for how to reproduce the inventory fro
 | Game runner | Rust settings, profile validation, local saves, microphone consent, overlays, logging and process replacement |
 | Host services | Rust import lookup, service dispatch, guest clocks, object tracking, shutdown, account registry and session handling, per-user saves, guest and SDK worker threads, thread-local storage, gate and worker stacks, guarded host callbacks, time services, SDK initialization, error dialogs and libc imports |
 | Guest interfaces | Rust graphics driver registration, friends and offline responses, Bluetooth, HID and infrared service requests, module reports and file descriptor diagnostics |
-| Applets | Rust keyboard conversion and sessions, local album storage, profile records and offline web session callbacks. The native Mac front end still presents the UI. |
+| Applets | Rust keyboard conversion and sessions, local album storage, profile records and offline WebKit sessions, including navigation, resource loading, input and snapshots. AppKit presents the UI. |
 | Installer | Rust export of verified Git objects, host integration, cache checks, compilation, validation and atomic publication |
 | Graphics | Rust display and layer services, shader version checks, guest GLSLC callbacks, Metal library loading and device cache, embedded shader image access, GPU command capture, Metal 3 and 4 texture dispatch, compiler cache management, texture layout, Metal formats, transfers, upload planning, RGB conversion, shader cache trimming, geometry expansion, render target validation, depth clears, sampler border correction, GPU address maps, replay cache lookups, writable texture hashes, texture pool updates, frame pacing, GPU clock policy and presentation history |
-| Shader translation | Rust header decoding, Maxwell lookup table generation, vertex linking, transform feedback, geometry classification, single-lane subgroup rewriting, compute shader selection, resource reflection, double precision detection, vertex counter lowering and SPIR-V emission |
-| Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
+| Shader translation | Rust header decoding, Maxwell and Ampere lookup table generation, texture queries, control-flow analysis, vertex linking, transform feedback, geometry classification, single-lane subgroup rewriting, compute shader selection, resource reflection, double precision detection, vertex counter lowering and SPIR-V emission |
+| Audio and video | Rust audio renderer service, Opus and video decoder interfaces, voice mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
 | Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch and gesture tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP program and layer selection, verification, control metadata, manifests, extraction and DLC image publication |
 | Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, profile derivation, module inventories, build fingerprints, version and metadata selection, extracted-folder discovery, surveys, executable staging, flat and layered filesystem images, prewarm list merging, shader cache keys and selection, profile registration and alias indexing, toolchain checks, capture file scans, game app assembly and code signing |
-| Remaining work | Ryujinx still uses C# for most instruction decoding, optimization and code generation. The external build pipeline uses Python for coordination, module surveys, profile imports, parts of executable rewriting and shader conversion, and scheduling Metal compiler jobs. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Remaining work | Ryujinx still uses C# for most instruction decoding, optimization and code generation. The external build pipeline uses Python for coordination, collecting module and profile data, parts of executable rewriting and shader conversion, and invoking the Metal compiler. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
@@ -123,6 +133,7 @@ cargo test --locked --release -p feo-install --test package --test runner --test
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test module_load --test module_unwind --test guest_registers --test guest_order --test changed_runs --test rewrite_plan --test rewrite_pipeline -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test build_plan --test metal_jobs --test module_info --test cache -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test shader_alpha --test shader_atomic --test shader_geometry --test shader_logic --test shader_vin --test shader_wide --test shader_batch --test shader_chain -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_inputs --test clear_storage --test image_reuse --test container_inventory -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
