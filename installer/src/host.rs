@@ -864,6 +864,7 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     )?;
     fs::write(arm32, source)?;
     patch_packer(tree, cpu)?;
+    translator::apply(tree, cpu)?;
     shader::apply(tree)?;
     redirect(
         &host.join("front_mac_present.h"),

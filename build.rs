@@ -7,6 +7,7 @@ fn main() {
         "installer",
         "packer",
         "shader",
+        "translator",
         "tools/src",
         "Cargo.toml",
         "Cargo.lock",

@@ -1,0 +1,342 @@
+//! Translate synthetic Maxwell and Ampere programs with both executables.
+//! The expected metadata and execution models are independent of the baseline.
+mod support;
+
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+use support::Harness;
+
+const LANES: usize = 64;
+// Architecture, stage and presence of live double arithmetic.
+const CASES: [(&str, &str, bool); 6] = [
+    ("sm50", "cs", false),
+    ("sm50", "cs", true),
+    ("sm86", "cs", false),
+    ("sm50", "vs", false),
+    ("sm50", "ps", false),
+    ("sm86", "ps", false),
+];
+
+fn maxwell(code: &mut Vec<u8>, body: &[u64]) {
+    const NOP: u64 = 0x50b0_0000_0007_0f00;
+    const EXIT: u64 = 0xe300_0000_0007_000f;
+    let words = [body, &[EXIT]].concat();
+    for group in words.chunks(3) {
+        // One scheduling word per three instructions.
+        code.extend(0x001f_8000_fc00_07e0u64.to_le_bytes());
+        for i in 0..3 {
+            code.extend(group.get(i).unwrap_or(&NOP).to_le_bytes());
+        }
+    }
+}
+
+fn ampere(code: &mut Vec<u8>, low: u64, high: u64) {
+    code.extend((low | 7 << 12).to_le_bytes());
+    code.extend((high | 0x000f_ea00_0000_0000).to_le_bytes());
+}
+
+fn outputs(i: usize, sm86: bool) -> u32 {
+    // Each of the eight render targets, with one to four components enabled.
+    let target = i / 16 + if sm86 { 4 } else { 0 };
+    ((1u32 << (1 + i % 4)) - 1) << (4 * target)
+}
+
+fn fixture(stage: &str, sm86: bool, fp64: bool, i: usize) -> Vec<u8> {
+    let index = i as u64;
+    let mut code = Vec::new();
+    let bank = 3 + index % 11;
+    // MOV R0, c[bank][index * 4].
+    let load = 0x4c98_0000_0007_0000 | (15 << 39) | (bank << 34) | (index << 20);
+    match (stage, sm86) {
+        ("cs", false) if fp64 => {
+            // DADD R4:R5, R0:R1, R2:R3 on distinct uniform pairs. Store
+            // the high word to force the second translation pass on Metal.
+            let mov = |r: u64| {
+                0x4c98_0000_0007_0000 | (15 << 39) | (bank << 34) | ((index * 4 + r) << 20) | r
+            };
+            let add = 0x5c70_0000_0007_0004 | (2 << 20);
+            let store = 0xef5c_0000_0007_ff05 | ((4 * index) << 20);
+            maxwell(&mut code, &[mov(0), mov(1), mov(2), mov(3), add, store]);
+        }
+        ("cs", false) => {
+            // A shared store keeps the constant-buffer load live.
+            maxwell(
+                &mut code,
+                &[load, 0xef5c_0000_0007_ff00 | ((4 * index) << 20)],
+            );
+        }
+        ("cs", true) => {
+            // S2R R6, SR_TID.X followed by STS [RZ + offset], R6.
+            ampere(&mut code, 0x919 | (6 << 16), 0x2100);
+            ampere(
+                &mut code,
+                0x388 | (255 << 24) | (6 << 32) | ((4 * index) << 40),
+                0xc800,
+            );
+        }
+        ("vs", false) => {
+            code.resize(80, 0);
+            code[..4].copy_from_slice(&((1u32 << 10) | (3 << 5) | 3).to_le_bytes());
+            // Export position.x and one component of a user varying.
+            let store = |address: u64| 0xeff0_0000_0007_ff00 | address << 20;
+            maxwell(&mut code, &[load, store(0x70), store(0x80 + 4 * index)]);
+        }
+        ("ps", _) => {
+            code.resize(if sm86 { 128 } else { 80 }, 0);
+            let version = if sm86 { 4 } else { 3 };
+            code[..4].copy_from_slice(&((5u32 << 10) | (version << 5) | 2).to_le_bytes());
+            code[24 + i % 16] = (1 + (i % 3) as u8) * 0x55;
+            code[72..76].copy_from_slice(&outputs(i, sm86).to_le_bytes());
+            // Four IPA reads sharing one interpolation qualifier.
+            let first = 32 + 4 * (index % 16);
+            if sm86 {
+                for r in 0..4 {
+                    ampere(&mut code, 0x326 | (r << 16) | (255 << 24), first + r);
+                }
+            } else {
+                let reads: [u64; 4] = std::array::from_fn(|r| {
+                    let r = r as u64;
+                    0xe000_0000_0ff7_ff00 | r | ((first + r) << 30)
+                });
+                maxwell(&mut code, &reads);
+            }
+        }
+        _ => unreachable!(),
+    }
+    if sm86 {
+        ampere(&mut code, 0x94d, 7 << 23);
+    }
+    code
+}
+
+fn translate(exe: &Path, dir: &Path, batch: &str, output: &str) -> Result<Output> {
+    Command::new(exe)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", dir)
+        .env("TMPDIR", dir)
+        .current_dir(dir)
+        .arg(batch)
+        .arg(output)
+        .output()
+        .with_context(|| format!("Cannot run {}", exe.display()))
+}
+
+fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
+    ensure!(
+        spv.len() >= 20 && spv.len().is_multiple_of(4),
+        "Bad SPIR-V length"
+    );
+    let words = spv
+        .chunks_exact(4)
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .collect::<Vec<_>>();
+    ensure!(
+        words[0] == 0x0723_0203 && words[3] > 0 && words[4] == 0,
+        "Bad SPIR-V header"
+    );
+    let expected = match stage {
+        "cs" => 5,
+        "vs" => 0,
+        "ps" => 4,
+        _ => unreachable!(),
+    };
+    let mut entry = None;
+    let mut local = false;
+    let mut stores = 0;
+    let mut body = &words[5..];
+    while let Some(&header) = body.first() {
+        let n = (header >> 16) as usize;
+        ensure!(n > 0 && n <= body.len(), "Bad SPIR-V instruction length");
+        let op = &body[..n];
+        match header & 0xffff {
+            15 => {
+                // OpEntryPoint
+                ensure!(
+                    n >= 4 && op[1] == expected && entry.is_none(),
+                    "Wrong execution model"
+                );
+                entry = Some(op[2]);
+            }
+            16 if n >= 3 && op[2] == 17 => {
+                // OpExecutionMode LocalSize
+                ensure!(
+                    entry == Some(op[1]) && op[3..] == [index as u32 + 1, 1, 1],
+                    "Wrong threadgroup"
+                );
+                local = true;
+            }
+            22 if n == 3 => ensure!(op[2] != 64, "Unlowered OpTypeFloat 64"),
+            62 => stores += 1, // OpStore
+            _ => {}
+        }
+        body = &body[n..];
+    }
+    ensure!(
+        entry.is_some() && stores > 0 && local == (stage == "cs"),
+        "Missing shader work"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires setup and the pinned translator"]
+fn compare_translators() -> Result<()> {
+    let harness = Harness::load(&[
+        (".feo-ryu", "dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate"),
+        (".feo-ryu-lock", "dm/gfx/tools/dmsh_chain.lock"),
+    ])?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut jobs = Vec::new();
+    let mut inputs = HashSet::new();
+    for (arch, stage, fp64) in CASES {
+        for i in 0..LANES {
+            let tag = if fp64 { "_fp64" } else { "" };
+            let key = format!("{arch}_{stage}{tag}_{i}");
+            let path = format!("{key}.bin");
+            let bytes = fixture(stage, arch == "sm86", fp64, i);
+            fs::write(root.join(&path), &bytes)?;
+            ensure!(inputs.insert(bytes), "Duplicated synthetic shader {key}");
+            let mut job = json!({"key": key, "code":path, "stage":stage,
+                "attr":{}, "fout":{}, "tex":{}, "img":{},
+                "debug":i%2!=0, "reduced":i%3==2, "local":[i+1,1,1], "shared":4096});
+            if arch == "sm86" {
+                job["arch"] = json!(arch);
+            }
+            if stage == "ps" {
+                job["early_fragment_tests"] = json!(i % 5 == 0);
+            }
+            jobs.push(job);
+        }
+    }
+    fs::write(root.join("jobs.json"), serde_json::to_vec(&jobs)?)?;
+    let mut reference = None;
+    for (installed, out) in [(false, "old"), (true, "new")] {
+        let result = translate(&harness.translator(installed), root, "jobs.json", out)?;
+        ensure!(
+            result.status.success() && result.stderr.is_empty(),
+            "{out} failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        ensure!(
+            String::from_utf8_lossy(&result.stdout).trim()
+                == format!("translated: {} ok, 0 failed", jobs.len()),
+            "Bad {out} count"
+        );
+        ensure!(
+            fs::read_dir(root.join(out))?.count() == jobs.len() * 2,
+            "Unexpected {out} outputs"
+        );
+        if let Some(previous) = &reference {
+            ensure!(previous == &result.stdout, "Translator output changed");
+        }
+        reference = Some(result.stdout);
+    }
+    let mut generated = HashSet::new();
+    for (n, job) in jobs.iter().enumerate() {
+        let (arch, stage, fp64) = CASES[n / LANES];
+        let i = n % LANES;
+        let key = job["key"].as_str().unwrap();
+        let compare = |suffix: &str| -> Result<Vec<u8>> {
+            let file = format!("{key}.{suffix}");
+            let bytes = fs::read(root.join("new").join(&file))?;
+            ensure!(
+                bytes == fs::read(root.join("old").join(&file))?,
+                "Translated {file} changed"
+            );
+            Ok(bytes)
+        };
+        let spv = compare("spv")?;
+        check_spirv(&spv, stage, i).with_context(|| key.to_string())?;
+        ensure!(generated.insert(spv), "Duplicate SPIR-V for {key}");
+        let res: Value = serde_json::from_slice(&compare("res.json")?)?;
+        let notes = if fp64 {
+            json!(["FP64 lowered to FP32 (DoubleToFloat)"])
+        } else {
+            json!([])
+        };
+        ensure!(
+            res["key"] == key && res["stage"] == stage && res["notes"] == notes,
+            "Bad resource header for {key}"
+        );
+        let mask = if stage == "ps" {
+            outputs(i, arch == "sm86") as i32
+        } else {
+            0
+        };
+        ensure!(
+            res["frag_out_map"] == mask,
+            "Bad render target mask for {key}"
+        );
+        if arch == "sm50" && stage != "ps" {
+            let bytes = if fp64 { 16 } else { 4 };
+            ensure!(
+                res["cbufs"] == json!([{"binding":1,"slot":3+i%11,"fixed":bytes*(i+1)}]),
+                "Bad constant binding for {key}"
+            );
+        }
+    }
+
+    // Failures within a batch must be reported once, leave no outputs for
+    // the failed jobs, and allow the next valid job to complete.
+    fs::write(root.join("short.bin"), [0u8; 32])?;
+    let mut short = jobs.last().unwrap().clone();
+    short["key"] = json!("short");
+    short["code"] = json!("short.bin");
+    let mut missing = jobs[0].clone();
+    missing["key"] = json!("missing");
+    missing["code"] = json!("absent.bin");
+    let mut invalid = jobs[0].clone();
+    invalid["key"] = json!("invalid");
+    invalid["debug"] = json!("not a boolean");
+    let batch = [short, missing, invalid, jobs[0].clone()];
+    fs::write(root.join("mixed.json"), serde_json::to_vec(&batch)?)?;
+    let mut errors = None;
+    for (installed, out) in [(false, "old_errors"), (true, "new_errors")] {
+        let result = translate(&harness.translator(installed), root, "mixed.json", out)?;
+        ensure!(
+            result.status.code() == Some(1) && result.stdout == b"translated: 1 ok, 3 failed\n",
+            "Unexpected mixed batch status"
+        );
+        let stderr = String::from_utf8(result.stderr)?;
+        ensure!(
+            stderr.lines().count() == 3
+                && stderr
+                    .lines()
+                    .zip(["short", "missing", "invalid"])
+                    .all(|(s, k)| s.starts_with(&format!("[RED] {k}: "))),
+            "Unexpected errors {stderr}"
+        );
+        if let Some(prev) = &errors {
+            ensure!(
+                prev == &stderr,
+                "Diagnostics changed from {prev} to {stderr}"
+            );
+        }
+        errors = Some(stderr);
+        let dir = root.join(out);
+        ensure!(
+            fs::read_dir(&dir)?.count() == 2,
+            "Invalid shader left a partial result"
+        );
+        for suffix in ["spv", "res.json"] {
+            let file = format!("sm50_cs_0.{suffix}");
+            ensure!(
+                fs::read(dir.join(&file))? == fs::read(root.join("old").join(&file))?,
+                "Recovery failed for {file}"
+            );
+        }
+    }
+    println!(
+        "{} distinct Maxwell and Ampere programs matched, including SPIR-V, resources and mixed batch diagnostics",
+        jobs.len()
+    );
+    Ok(())
+}
