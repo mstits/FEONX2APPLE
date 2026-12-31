@@ -7,6 +7,7 @@ mod build;
 mod cache;
 mod entry;
 mod extent;
+mod facts;
 mod feedback;
 mod fetch;
 mod finish;
@@ -29,6 +30,7 @@ mod side;
 mod storage;
 mod vin;
 mod wide;
+mod wrap;
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -43,6 +45,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
     let pass = match stage.as_str() {
         "alpha" => alpha::run,
         "atomic" => atomic::run,
+        "facts" => facts::run,
         "fetch" => fetch::run,
         "extent" => extent::run,
         "finish" => finish::run,
@@ -51,6 +54,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "reflect" => reflect::run,
         "vin" => vin::run,
         "wide" => wide::run,
+        "wrap" => wrap::run,
         "batch" => batch::run,
         "cache" => cache::run,
         "groups" => groups::run,

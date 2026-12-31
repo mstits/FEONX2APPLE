@@ -6,7 +6,7 @@ export FEO_CPU=${FEO_CPU:-native}
 cargo build --release --locked -p feo-install --bin feo-install
 for test in metal_dirty metal_mdx metal_pending metal_pool metal_reports metal_write \
     nvn_buffer nvn_commands nvn_device nvn_objects nvn_pools nvn_queue nvn_sampler nvn_texture \
-    front front_dialog front_display front_hdr front_home front_input front_shot front_view \
+    front front_dialog front_display front_hdr front_home front_hud front_input front_prefs front_settings front_shot front_view \
     vk_caps vk_cmd vk_desc vk_format vk_record \
     gl_draw gl_fixed gl_raster gl_shader gl_uniform \
     hapt \

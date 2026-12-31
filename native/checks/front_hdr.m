@@ -199,10 +199,8 @@ extern void test_screen(NSScreen *);
 extern void test_mute(int);
 id test_win(void) { return g_win; }
 id test_layer(void) { return g_layer; }
-NSArray *feo_dm_mac_launcher_json_rows(NSString *path) { return dm_mac_launcher_json_rows(path); }
-BOOL feo_dm_mac_setting_persist_choice(NSString *domain, const char *env, NSString *value, NSString *def) {
-    return dm_mac_setting_persist_choice(domain, env, value, def);
-}
+// The HDR policy must always supply an explicit domain.
+const void *dm_game_cur(void) { abort(); }
 #endif
 
 static void settings(NSString *path, unsigned n) {

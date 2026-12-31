@@ -15,7 +15,8 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::job_plan::adapt(script)?;
     crate::cache::adapt(script)?;
     crate::shader_finish::adapt(script)?;
-    crate::shader_build::adapt(script)
+    crate::shader_build::adapt(script)?;
+    crate::shader_wrap::adapt_build(script)
 }
 
 fn adapt_reflect(script: &mut String) -> Result<()> {
@@ -30,6 +31,16 @@ fn adapt_rewrite(script: &mut String) -> Result<()> {
 }
 
 const PASSES: &[Pass] = &[
+    (
+        "dmsh_facts.py",
+        "43fb6fc8c654e0f4ce0c989cdbb771cd24fae700c96e461f81f7b5b009a1cae2",
+        crate::shader_facts::adapt,
+    ),
+    (
+        "dmsh_wrap.py",
+        "ccb21b18b7b3ca4571a092e866f4e881e43e5327e15a7dbab92abf63da6c7a1a",
+        crate::shader_wrap::adapt,
+    ),
     (
         "c1_guard.py",
         "76a59f3cae935f50a9041a08cd5fa1ecf867f225acc1d44429d9c6951b68b0b4",
@@ -274,6 +285,7 @@ fn revision() -> String {
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
     let tools = tree.join("dm/gfx/tools");
+    crate::shader_dryrun::apply(&tools)?;
     let path = tools.join("dmsh_abi.py");
     let mut abi = pinned(
         &path,

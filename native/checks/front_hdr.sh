@@ -20,11 +20,13 @@ rustc "$@" --edition=2024 --cfg feo_host_msl -Dwarnings -O \
     --crate-type=staticlib -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 \
     native/checks/front_hdr.rs -o "$work/hdr.a"
 
-# Reuse the pinned HDR policy and shared preference helpers on both sides.
+# Share only the HDR policy. Compare the Rust preference path to the pinned helpers.
 {
     sed -n '/^int mtl_hdr_mode_shown(/,/^}$/p' "$host/../gfx/nvn/nvn_mtl.m"
+    echo '#ifdef REFERENCE'
     sed -n '/^static NSString \*input_preferences_domain(/,/^}$/p; /^static BOOL input_preferences_enabled(/,/^}$/p; /^static BOOL input_preference_write(/,/^}$/p' "$host/input_preferences_mac.h"
     sed -n '/^static inline NSArray<NSDictionary \*> \*dm_mac_launcher_json_rows(/,/^}$/p; /^static inline BOOL dm_mac_setting_persist_choice(/,/^}$/p' "$host/front_mac_settings.h"
+    echo '#endif'
 } > "$work/shared.h"
 {
     sed '/^#import/d; /^#pragma/d' "$host/front_hdr_apple.h"

@@ -1,8 +1,15 @@
 //! Minimal host bridge for the synthetic HDR comparison.
 #[path = "../front_hdr.rs"]
 mod front_hdr;
+#[allow(dead_code)]
+#[path = "../front_prefs.rs"]
+mod front_prefs;
+#[path = "../mac_l10n.rs"]
+mod mac_l10n;
 #[path = "../metal_library.rs"]
 mod metal_library;
+#[path = "../profile.rs"]
+mod profile;
 
 mod front {
     use super::metal_library::{Id, objc_getClass, string};

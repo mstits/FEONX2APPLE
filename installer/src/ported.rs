@@ -190,6 +190,10 @@ fn check_symbols(nm: &str) -> Result<()> {
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "dm_mac_fps_init",
+    "dm_mac_hud_env_init",
+    "dm_mac_hud_init",
+    "dm_mac_menu_finalize",
     "feo_nvn_reset_pools",
     "h_nvnBufferBuilderGetDevice",
     "h_nvnBufferBuilderGetMemoryOffset",

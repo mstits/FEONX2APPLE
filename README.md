@@ -16,13 +16,13 @@ Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnati
 
 The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust packer handles unencrypted NUP v1 files and extracted folders, including filesystem surveys and image reuse. It does not implement LibHac as a general library. The [shader translator](translator/src) now links Rust into Ryujinx. Its remaining C# code compiles to native arm64 during setup. SPIRV-Cross and native codecs remain separate dependencies.
 
-The M4 Max package check covers **1,549 Rust functions** and **41 registration tables** in the linked host, up from 933 functions in [PR #19](https://github.com/mstits/FEONX2APPLE/pull/19). The build omits 94 upstream C and Objective-C files. **Eight first-party C-family units** and four assembly objects still link. A partially ported file counts until its object disappears from the host. See the [remaining files](MIGRATION.md#measure-what-remains).
+The M4 Max package check covers **1,553 Rust functions** and **41 registration tables** in the linked host, up from 933 functions in [PR #19](https://github.com/mstits/FEONX2APPLE/pull/19). The build omits 94 upstream C and Objective-C files. **Eight first-party C-family units** and four assembly objects still link. A partially ported file counts until its object disappears from the host. See the [remaining files](MIGRATION.md#measure-what-remains).
 
-Rust loads guest modules, schedules guest threads and handles system calls, files, saves, networking, audio and input. In graphics, Rust implements 398 of 591 NVN handlers. It also handles Metal memory tracking, indirect draw planning and parts of the GL and Vulkan backends. AppKit bootstrap and menus, graphics encoding and two exception boundaries still require native code.
+Rust loads guest modules, schedules guest threads and handles system calls, files, saves, networking, audio and input. In graphics, Rust implements 398 of 591 NVN handlers. It also handles Metal memory tracking, indirect draw planning and parts of the GL and Vulkan backends. Rust controls the Settings menu, live preferences, Metal HUD and FPS overlay. AppKit bootstrap and other menus, graphics encoding and two exception boundaries still require native code.
 
 The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projects or checks for the iPhone SDK. The only file installed under `dm/ios/` is `tools/ios_metal.py`. Mac shader tools import it and its contents contribute to the shader version.
 
-The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 273 Python source files and 375 C# files, including 374 in Ryujinx. The installed Python build driver is down to 4,416 lines from 6,388 at the engine pin. Compared with PR #19, the staged tools contain 2,770 fewer Python lines across 15 changed files and 4,313 fewer C# lines across 17 changed files. These counts include comments and interface code. The Python environment, engine checkout and game data live separately.
+The [Mac-only cleanup](https://github.com/mstits/FEONX2APPLE/pull/3) reduced the installed runtime from 381 MB to 251 MB on M4 Max. Much of that saving came from dropping unused mobile files, developer fixtures and intermediate compiler output. The current runtime still contains 273 Python source files and 375 C# files, including 374 in Ryujinx. The installed Python build driver is down to 4,416 lines from 6,388 at the engine pin. Compared with PR #19, the staged tools contain 2,895 fewer Python lines across 18 changed files and 4,619 fewer C# lines across 21 changed files. These counts include comments and interface code. The Python environment, engine checkout and game data live separately.
 
 [Indirect draw planning](native/README.md#indirect-draw-planning) took 11.84 ms in Rust and 30.79 ms in the pinned renderer for 1,024 synthetic range builds on M4 Max. Rust completed the CPU work faster in all 200 pairs. This test excludes GPU rendering.
 
@@ -30,7 +30,9 @@ On the same Mac, [writing a pipeline lookup index](native/README.md#mac-build-op
 
 In [200 paired folder builds](native/README.md#building-folder-images) on M4 Max, the new packer cut median image preparation time by 14.8%. Large directories of small files benefited most. The benchmark checks every output byte against the previous build.
 
-The [ARM64 stack frame planner](native/README.md#guest-rewrite-measurements) ran 4.38× faster on the M4 Max across 256 paired synthetic inputs. The [combined Rust and Ryujinx translator](native/README.md#native-translator-measurements) took 4.260 seconds to translate 200 batches of 12 shaders, compared with 4.157 seconds for the pinned translator. Neither measurement predicts game frame rate.
+[NEON restart scans](native/README.md#primitive-restart-scans) speed up indexed drawing when the input has long runs between restart markers. Short runs benefit less. The densest geometry case was about 5% slower on one compiler.
+
+The [ARM64 stack frame planner](native/README.md#guest-rewrite-measurements) ran 4.38× faster on the M4 Max across 256 paired synthetic inputs. The [combined Rust and Ryujinx translator](native/README.md#native-translator-measurements) took 6.914 seconds across 600 batches of 12 shaders, about 0.9% longer than the pinned translator's 6.850 seconds. Neither measurement predicts game frame rate.
 
 Across [200 synthetic module loads](native/README.md#guest-rewrite-measurements), direct decoding into the rewriter's buffer took 290 ms in Rust and 529 ms in Python. Compressed modules benefited most. Uncompressed modules were slower in Rust once library startup was included. In a separate 200-trial test with a mock translator, shader dispatch took 2.78 seconds in Rust and 3.49 seconds with the original scheduler. The test excludes shader compilation.
 
@@ -42,7 +44,7 @@ We compare Rust replacements with the pinned implementation using synthetic inpu
 
 1. The Rust launcher checks the input and starts a separate build process.
 2. Rust plans the build, checks the toolchain, selects the version, language and profile, and decides which modules and shaders can be reused. It stages filesystem images, schedules each step and prepares the Mac app or host launch. Python still supplies upstream callbacks, file readers, worker threads and process launches.
-3. Rust reads executable segments, plans memory layout and stack frames, scans ARM64 instructions and records changes. The Python rewriter still resolves symbols, relocates code and emits patches. For shaders, Rust decodes graphics headers, builds Maxwell and Ampere tables, analyzes control flow, simplifies expressions and emits part of the SPIR-V instruction stream. Ryujinx still uses C# for much of instruction translation and optimization. SPIRV-Cross converts SPIR-V to Metal source. Rust handles reflection, shader rewrites and compiler plans. Python invokes Metal and coordinates the remaining tools.
+3. Rust reads executable segments, plans memory layout and stack frames, scans ARM64 instructions and records changes. The Python rewriter still resolves symbols, relocates code and emits patches. For shaders, Rust decodes graphics headers, builds Maxwell and Ampere tables, analyzes control flow, simplifies expressions and emits part of the SPIR-V instruction stream. Ryujinx still uses C# for much of instruction translation and optimization. SPIRV-Cross converts SPIR-V to Metal source. Rust handles reflection, shader facts, SPIR-V arithmetic rewriting, compiler dry runs and Metal compiler plans. Python invokes Metal and coordinates the remaining tools.
 4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
 ## Build on a Mac
@@ -151,6 +153,12 @@ cargo test --locked --release -p feo-install --test mac_inputs --test clear_stor
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test ryu_translator --test ryu_header --test ryu_resources --test ryu_decode --test ryu_vertex -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test driver_chain --test driver_external --test driver_fingerprint --test driver_layers --test driver_measurements -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test driver_regions --test driver_reports --test driver_survey --test dump_pack --test nup -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test pso_export --test pso_index --test pso_libs --test pso_warm --test pso_worker -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test shader_build --test shader_dryrun --test shader_entry --test shader_extent --test shader_facts -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test shader_meshstage --test shader_metalwa --test shader_pools --test shader_pull --test shader_rewrite -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test shader_side --test shader_storage --test shader_wrap -- --ignored --nocapture
 native/checks/spirv.sh
 cargo test --locked --release -p feo-install --test feedback --test ryu_geometry --test tool_probe --test profile_lookup --test capture_plan --test pso_batch -- --ignored --nocapture
 native/checks/host.sh

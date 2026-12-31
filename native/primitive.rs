@@ -136,32 +136,89 @@ unsafe fn emit(prim: i32, n: usize, words: usize, read: impl Fn(usize) -> u32, o
     }
 }
 
+// On arm64, SHRN keeps the middle eight bits of each pair of bytes.
+// The low and high nibbles are the even and odd lanes respectively.
+// A set nibble marks one index, in the same order as the input.
 #[inline]
-unsafe fn assemble(
+fn marker_mask(flags: [u8; 16]) -> u64 {
+    use core::arch::aarch64::{
+        vget_lane_u64, vld1q_u8, vreinterpret_u64_u8, vreinterpretq_u16_u8, vshrn_n_u16,
+    };
+    // SAFETY: NEON is baseline on Apple silicon. The only load reads
+    // exactly sixteen initialized bytes from the local array.
+    unsafe {
+        let pairs = vreinterpretq_u16_u8(vld1q_u8(flags.as_ptr()));
+        vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(pairs)))
+    }
+}
+
+// Retain a scalar prefix for dense restarts. For longer runs LLVM compares
+// indices in their native width. Narrow lanes can locate the first match
+// directly. On 32-bit indices a scalar replay of the hit block is cheaper.
+#[inline]
+fn run_end<T: PartialEq>(mut i: usize, n: usize, stop: T, read: impl Fn(usize) -> T) -> usize {
+    let narrow = size_of::<T>() < 4;
+    let prefix = if narrow { 8 } else { 12 };
+    for _ in 0..prefix {
+        if i == n || read(i) == stop {
+            return i;
+        }
+        i += 1;
+    }
+    while n - i >= 16 {
+        if narrow {
+            let flags = core::array::from_fn(|j| 0u8.wrapping_sub(u8::from(read(i + j) == stop)));
+            let mask = marker_mask(flags);
+            if mask != 0 {
+                return i + mask.trailing_zeros() as usize / 4;
+            }
+        } else {
+            let mut hit = false;
+            for j in 0..16 {
+                hit |= read(i + j) == stop;
+            }
+            if hit {
+                break;
+            }
+        }
+        i += 16;
+    }
+    while i < n && read(i) != stop {
+        i += 1;
+    }
+    i
+}
+
+#[inline]
+unsafe fn assemble<T: Copy + TryFrom<u32> + Into<u32> + PartialEq>(
     prim: i32,
     n: usize,
-    read: impl Fn(usize) -> u32,
+    read: impl Fn(usize) -> T,
     marker: Option<u32>,
     out: *mut u32,
     capacity: usize,
 ) -> Option<usize> {
+    // An out-of-range marker cannot equal a zero-extended source index.
+    let marker = marker.and_then(|value| T::try_from(value).ok());
     let mut begin = 0;
     let mut used = 0usize;
     while begin < n {
-        let mut end = n;
-        if let Some(stop) = marker {
-            end = begin;
-            while end < n && read(end) != stop {
-                end += 1
-            }
-        }
+        let end = marker.map_or(n, |stop| run_end(begin, n, stop, &read));
         let words = run_words(prim, end - begin)?;
         let total = used.checked_add(words)?;
         if total > capacity {
             return None;
         }
         if !out.is_null() && words != 0 {
-            unsafe { emit(prim, end - begin, words, |i| read(begin + i), out.add(used)) }
+            unsafe {
+                emit(
+                    prim,
+                    end - begin,
+                    words,
+                    |i| read(begin + i).into(),
+                    out.add(used),
+                )
+            }
         }
         used = total;
         if end == n {
@@ -198,18 +255,11 @@ pub(crate) unsafe extern "C" fn nvn_expand_primitive(
             assemble(prim, n, |i| i as u32, marker, out, u32::MAX as usize)
         } else {
             match bytes {
-                1 => assemble(
-                    prim,
-                    n,
-                    |i| u32::from(*src.add(i)),
-                    marker,
-                    out,
-                    u32::MAX as usize,
-                ),
+                1 => assemble(prim, n, |i| *src.add(i), marker, out, u32::MAX as usize),
                 2 => assemble(
                     prim,
                     n,
-                    |i| u32::from(src.cast::<u16>().add(i).read_unaligned()),
+                    |i| src.cast::<u16>().add(i).read_unaligned(),
                     marker,
                     out,
                     u32::MAX as usize,
@@ -309,4 +359,58 @@ pub(crate) unsafe extern "C" fn nvn_geo_compact_map(
         unsafe { out.add(i).write_unaligned(pos as u32) }
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_end;
+
+    #[test]
+    fn wide_restart_marker_does_not_truncate() {
+        let indices = [u8::MAX; 96];
+        for bytes in [1, 2] {
+            let mut out = [0u32; 48];
+            // SAFETY: 48 indices fit at either width. With the index list
+            // already in triangles, expansion writes at most 48 words.
+            let n = unsafe {
+                super::nvn_expand_primitive(
+                    out.as_mut_ptr(),
+                    indices.as_ptr(),
+                    48,
+                    bytes,
+                    4,
+                    1,
+                    u32::MAX,
+                )
+            };
+            assert_eq!(n, 48);
+            assert_eq!(out, [if bytes == 1 { 0xff } else { 0xffff }; 48]);
+        }
+    }
+
+    #[test]
+    fn restart_at_every_lane_and_tail() {
+        let mut indices = [1u8; 96];
+        for begin in 0..16 {
+            for len in 0..=80 {
+                let end = begin + len;
+                for first in begin..=end {
+                    // Include adjacent markers. Indexing the exact slice also
+                    // checks the no-marker case at each possible tail length.
+                    indices.fill(1);
+                    indices[first..(first + 2).min(end)].fill(0);
+                    let input = &indices[begin..end];
+                    assert_eq!(run_end(begin, end, 0, |i| input[i - begin]), first);
+                    assert_eq!(
+                        run_end(begin, end, 0, |i| u16::from(input[i - begin])),
+                        first
+                    );
+                    assert_eq!(
+                        run_end(begin, end, 0, |i| u32::from(input[i - begin])),
+                        first
+                    );
+                }
+            }
+        }
+    }
 }

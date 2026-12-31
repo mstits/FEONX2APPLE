@@ -164,7 +164,15 @@ The offline WebKit test queues a new session, then delivers messages and complet
 
 The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
 
-On M4 Max, 200 alternating pairs of 12-shader batches took 4.157 seconds total with the pinned translator and 4.260 seconds with the installed hybrid translator. Median times per batch were 19.386 ms and 20.450 ms respectively. The new passes showed no overall latency improvement in this run. Each trial included process startup and ran alongside other checks. Every SPIR-V and resource file matched. These timings exclude Metal compilation.
+After the other checks finished, the M4 Max ran three sets of 200 alternating pairs. Each batch translated 12 shaders. Timings include process startup and exclude Metal compilation. Every SPIR-V and resource file matched.
+
+| Set | Pinned median | Rust and Ryujinx median | Pinned total | Rust and Ryujinx total |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 11.110 ms | 11.241 ms | 2.230 s | 2.266 s |
+| 2 | 11.178 ms | 11.201 ms | 2.242 s | 2.299 s |
+| 3 | 11.499 ms | 11.646 ms | 2.378 s | 2.349 s |
+
+Across 600 pairs the combined translator took 6.914 seconds, about 0.9% longer than the pinned translator's 6.850 seconds. Total times varied in both directions. This benchmark shows no consistent speedup from the new passes.
 
 After setup, repeat the translator comparison with other builds idle.
 
@@ -218,3 +226,32 @@ FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_mdx.sh
 ```
 
 Each trial builds 1,024 tables with 512 shuffled ranges and performs 512 probes per table. The benchmark alternates execution order and checks hit counts. Over 200 pairs on M4 Max, median process CPU time was 30.786 ms for the pinned code and 11.839 ms for Rust. Rust was faster in all 200 pairs. This measures CPU bookkeeping under shared build load. The fixture submits no GPU work.
+
+## Primitive restart scans
+
+A restart index ends one strip and begins the next. The Rust host first checks a short prefix one index at a time. For longer runs, it compares groups of 16 indices. On Apple silicon the 8-bit and 16-bit paths use NEON to extract a mask, then count trailing zero bits to locate the first match. LLVM vectorizes the 32-bit path. The final scalar loop handles incomplete groups without a read beyond the slice.
+
+The linked M4 Max host emitted `cmeq.16b` and `cmeq.8h` comparisons followed by `shrn.8b`, `rbit` and `clz`. Inspect the release binary after setup with the command below. Code generation may differ with another compiler.
+
+```sh
+host="$HOME/Library/Application Support/NX2AppleRust/runtime/dm/host/gen/dmhost"
+xcrun llvm-objdump --disassemble-symbols=_nvn_expand_primitive "$host" | grep -E 'cmeq|shrn|rbit|clz'
+```
+
+Run the optional benchmark from a checkout containing the Rust baseline from PR #19. It reads the baseline object from local Git history and links both implementations into the same process.
+
+```sh
+FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/primitive.sh
+RUSTUP_TOOLCHAIN=1.100.0 FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/primitive.sh
+```
+
+On M4 Max, all 14,336 timed pairs matched in output bytes and counts. Each of 32 cases per compiler used 8,192 indices, 12 warmups and 224 measured pairs with alternating order. The table shows the range of median paired ratios across geometry assembly, three index widths and Rust 1.95 and 1.100. A ratio above 1 means the newer code used less time.
+
+| Restart markers | Previous Rust time divided by new Rust time |
+| --- | ---: |
+| Disabled | 0.99–1.03× |
+| Every fourth index | 0.95–1.25× |
+| Random, 1 in 64 | 1.48–2.49× |
+| Every 127th index | 2.28–3.90× |
+
+These are CPU measurements during a shared build. Dense geometry on Rust 1.100 regressed by about 5%. The benchmark does not measure game frame rate.

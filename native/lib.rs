@@ -63,7 +63,13 @@ mod front_hdr;
 #[cfg(feo_host_msl)]
 mod front_home;
 #[cfg(feo_host_msl)]
+mod front_hud;
+#[cfg(feo_host_msl)]
 mod front_input;
+#[cfg(feo_host_msl)]
+mod front_prefs;
+#[cfg(feo_host_msl)]
+mod front_settings;
 #[cfg(feo_host_msl)]
 mod front_shot;
 #[cfg(feo_host_msl)]

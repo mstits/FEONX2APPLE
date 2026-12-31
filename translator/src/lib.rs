@@ -1,5 +1,6 @@
 //! Native shader passes linked directly into the arm64 Ryujinx translator.
 mod amp_decode;
+mod ast_optimizer;
 mod attributes;
 mod bindless;
 mod branches;
@@ -8,6 +9,7 @@ mod decode_cfg;
 mod decoder;
 mod direct_cbe;
 mod fence;
+mod float_patterns;
 mod folding;
 mod gmem;
 mod header;
@@ -18,7 +20,9 @@ mod matchers;
 mod optimizer;
 mod program;
 mod registers;
+mod sample_mask;
 mod simplify;
+mod spills;
 mod spirv;
 mod spirv_types;
 mod spv_declarations;

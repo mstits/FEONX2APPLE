@@ -22,3 +22,18 @@ rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O --crate-type=staticlib
 rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings native/checks/primitive.rs \
     -Clink-arg="$work/ref.o" -Clink-arg="$work/primitive.a" -o "$work/check"
 "$work/check"
+
+# Optional paired M4 measurement against the unmodified Rust implementation
+# in PR 19. No network access. The checkout must contain that revision.
+if [ "${FEO_BENCH:-0}" = 1 ]; then
+    git --no-replace-objects cat-file blob 4b441120bdaaf9665508e1d663a27b4870ac492a >"$work/baseline.rs"
+    sed 's/nvn_/candidate_nvn_/g' native/primitive.rs >"$work/candidate.rs"
+    for variant in baseline candidate; do
+        rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 -O \
+            --crate-type lib --emit=obj "$work/$variant.rs" -o "$work/$variant.o"
+    done
+    rustc --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 -O \
+        -Dwarnings native/checks/primitive_bench.rs -Clink-arg="$work/baseline.o" \
+        -Clink-arg="$work/candidate.o" -o "$work/paired"
+    "$work/paired" 224
+fi

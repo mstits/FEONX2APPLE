@@ -5,20 +5,24 @@ use std::{fs, path::Path};
 const FRONT: &str = "bbc4b89ca06157854a6a40b1ca9deb46c78f76c4d47c731d9d1aab475a43f2c7";
 const SETTINGS: &str = "a12e6d59ef27868772dd5f5e01c1c8ef9756b688828d74603c060aeb2003c721";
 
-// Leave the existing AppKit menus, notification registration and window
-// construction in the pinned tree. Rust owns the host ABI, dynamic classes,
-// event handlers and the state shared with the guest and render threads.
+// Keep window construction, notification registration and the remaining
+// menu UI in the pinned tree. Rust owns the live settings and overlays.
 pub fn apply(tree: &Path) -> Result<()> {
     let host = tree.join("dm/host");
     let path = host.join("front_mac.m");
     let settings = host.join("front_mac_live_settings_mac.inc");
     let src = pinned(&path, FRONT)?;
     let live = pinned(&settings, SETTINGS)?;
-    let (_, live) = live
-        .split_once("static void dm_mac_hud_env_init(")
-        .context("Mac HUD constructor")?;
+    // Keep the unrelated picker exactly as shipped. The menu, frame counter
+    // and HUD logic on either side of it are provided by the Rust host.
+    let picker = live
+        .find("static NSString *dm_mac_amiibo_dir(")
+        .context("Mac picker")?;
+    let end = live[picker..]
+        .find("static void dm_mac_menu_finalize(")
+        .context("Mac menu setup")?;
     let src = render(&src)?;
-    fs::write(settings, format!("static void dm_mac_hud_env_init({live}"))?;
+    fs::write(settings, &live[picker..picker + end])?;
     fs::write(path, src)?;
     Ok(())
 }
@@ -91,7 +95,15 @@ fn render(source: &str) -> Result<String> {
             "#include \"err_dialog_mac.h\"",
             "#include \"modal_alert_mac.h\"",
         ),
-        ("static void dm_mac_hdr_save_choice(int mode); ", ""),
+        ("#import \"front_mac_settings.h\"", ""),
+        (
+            "static void dm_mac_hdr_save_choice(int mode); static void dm_mac_hud_env_init(void); static void dm_mac_hud_init(CAMetalLayer *layer); static void dm_mac_fps_init(void); ",
+            "extern void dm_mac_hud_env_init(void), dm_mac_hud_init(CAMetalLayer *), dm_mac_fps_init(void);\n",
+        ),
+        (
+            "static void dm_mac_menu_finalize(NSMenu *bar);",
+            "extern void dm_mac_menu_finalize(NSMenu *bar);",
+        ),
         (
             "static void mac_power_observe(void)",
             "void feo_front_power_observe(void)",
@@ -217,9 +229,5 @@ NSTextField *feo_hq_label(NSString *text, CGFloat size, NSFontWeight weight, NSC
 }
 NSImageView *feo_hq_glyph(NSString *symbol, NSString *fallback, CGFloat size, NSColor *color) {
     return hq_glyph(symbol, fallback, size, color);
-}
-NSArray *feo_dm_mac_launcher_json_rows(NSString *file) { return dm_mac_launcher_json_rows(file); }
-BOOL feo_dm_mac_setting_persist_choice(NSString *domain, const char *key, NSString *value, NSString *def) {
-    return dm_mac_setting_persist_choice(domain, key, value, def);
 }
 "#;

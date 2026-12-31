@@ -33,5 +33,8 @@ pub(crate) const COMPONENTS: &[(&str, &str)] = &[
     (".feo-shader-rewrite", "dm/gfx/tools/dmsh_rewrite.py"),
     (".feo-shader-side", "dm/gfx/tools/dmsh_side.py"),
     (".feo-shader-extent", "dm/gfx/tools/cb_extent.py"),
+    (".feo-shader-facts", "dm/gfx/tools/dmsh_facts.py"),
+    (".feo-shader-wrap", "dm/gfx/tools/dmsh_wrap.py"),
+    (".feo-shader-dryrun", "dm/gfx/tools/dmsh_dryrun.py"),
     (".feo-shader-guard", "dm/gfx/tools/c1_guard.py"),
 ];

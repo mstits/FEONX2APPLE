@@ -12,7 +12,17 @@ The latest M4 Max inventory contains 2 C, 5 Objective-C, one C++ and four assemb
 | Mac window and exceptions | `front_mac.m`, `haptics_guard.m` |
 | Graphics | `hle_nvn.c`, `nvn_mtl.m`, `hle_gl.m`, `hle_vk.m`, `vk_spirv.cpp` |
 
-The files vary widely in size. The Metal backend alone is about 47,000 lines. A unit count measures how much of the original build still links and gives no estimate of the time left to finish the port.
+### Size of the remaining source
+
+These counts come from the installed M4 Max runtime before and after the latest Rust ports. The first row covers only the eight files listed above. The Python and C# rows cover the full staged source trees, including the build tools. Each count includes comments, blank lines and interface code.
+
+| Installed source | [PR #19](https://github.com/mstits/FEONX2APPLE/pull/19) lines | Current lines | Lines removed, net |
+| --- | ---: | ---: | ---: |
+| Eight linked C-family files | 70,920 | 67,290 | 3,630 |
+| Python, 273 files | 93,744 | 90,849 | 2,895 |
+| C#, 375 files | 84,907 | 80,288 | 4,619 |
+
+The Mac window code in `front_mac.m` shrank from 2,861 to 1,425 lines. The Metal backend in `nvn_mtl.m` still accounts for 46,600 lines. Both files still link. Neither the line count nor the file count estimates how much engineering time remains.
 
 Run `./setup.sh` from this branch, then inspect the actual host with the package test.
 
@@ -53,7 +63,7 @@ The Rust loader maps modules, resolves their imports and handles teardown. The A
 
 The filesystem and save services run in Rust. The save tests cover transaction rollback, concurrent replacement, legacy journals and rejection of conflicting recovery records. Tests use temporary directories and simulated storage callbacks.
 
-Rust now resolves imports, dispatches guest calls, tracks guest objects and clocks, handles display layers and coordinates Mac shutdown. The link check inspects the two clock thread-local descriptors separately from the 1,549 functions and 41 registration tables. The guest clock tests exercise the saved register pair through the actual arm64 return path. The iOS shell callbacks have no Mac callers and are omitted.
+Rust now resolves imports, dispatches guest calls, tracks guest objects and clocks, handles display layers and coordinates Mac shutdown. The link check inspects the two clock thread-local descriptors separately from the 1,553 functions and 41 registration tables. The guest clock tests exercise the saved register pair through the actual arm64 return path. The iOS shell callbacks have no Mac callers and are omitted.
 
 Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. Guarded callbacks use a per-thread host stack. The Rust module retains the arm64 assembly needed to switch stacks while preserving argument registers. If a thread exits on its host stack, the mapping stays live until the kernel reports the thread has exited. The time service covers 40 guest registrations. The staged 32-bit teardown resets the worker stack pool before another session. Rust also owns the account registry and guest account services, friends and offline service handlers, module diagnostics and the libc import table. The keyboard, profile database, local album and offline web sessions are Rust. Rust calls WebKit directly for offline pages. The installer extracts the original JavaScript from the pinned source, including its boundary newlines. The descriptor sampler starts at host entry only when `DM_FD_LOG` requests it. Rust handles Switch 2 reports, Bluetooth sessions and haptics. Keep the Objective-C exception handlers in `native/haptics_guard.m` around Core Haptics calls. Rust manages guest scheduling, wait queues, controller discovery and raw device transports. The Mac window and main menus remain in Objective-C.
 
@@ -65,7 +75,7 @@ Rust supplies the shader translation-chain ID from the regenerated Mac header an
 
 Rust implements 398 NVN handlers including 78 state operations. There are 193 remaining C handlers. The installer preserves registration order and ARM32 signatures. The Metal port covers pool lookup, deferred uniform ranges, page writes, fence queries, conditional reports and indirect draw spans. GL and Vulkan still use Objective-C for resource ownership and Metal encoding. Run `native/checks/nvn_owner.sh --metal` to check device-backed resource ownership separately from the mock fixtures.
 
-The Rust front end controls focus, window and screen state, HDR, controller prompts, screenshots and text input. AppKit startup and menu assembly remain in `front_mac.m`. Keep the C++ SPIRV-Cross and Objective-C Core Haptics exception handlers on the foreign side of the Rust boundary. Their tests exercise both normal calls and exception recovery.
+The Rust front end controls live Settings, preferences, the Metal HUD, FPS display, focus, window and screen state, HDR, controller prompts, screenshots and text input. AppKit startup and other menu assembly remain in `front_mac.m`. Keep the C++ SPIRV-Cross and Objective-C Core Haptics exception handlers on the foreign side of the Rust boundary. Their tests exercise both normal calls and exception recovery.
 
 ## Game preparation
 
@@ -107,7 +117,9 @@ The rewriter opens each module once and decodes directly into its bytearray thro
 
 The in-process `feo-shader` crate converts shadow vertex inputs, geometry capture, fragment alpha and logic operations, image atomics and wide storage accesses. It computes translation keys, filters cache records, assembles metadata, groups related shaders and plans translation jobs. Rust also resolves screen reads, analyzes raster and driver-buffer declarations, sequences final transformations and prepares offline compiler requests. Python retains the database connection, locks and worker pool. An assignment in the installed shader ABI module ties the Rust sources to both the per-shader fingerprint and the translation chain. The Mac host and offline builder must use the same new chain ID. Setup checks the pinned translator sources and binary, regenerates just their two entries in the private lock and preserves the SPIRV-Cross and Metal versions. A changed chain requires rebuilding the affected shader library. Only setup writes the installed header. A build with conflicting translation options must fail before changing it.
 
-Rust now handles additional Ryujinx passes for control-flow decoding, function matching, bindless access, shared memory fences, storage buffers, direct constant-buffer writes, multiply-add recognition, loop exits, first-store hoisting, SPIR-V declarations and execution modes. Managed code still supplies IR objects, orchestration and many instruction emitters.
+Rust now handles additional Ryujinx passes for control-flow decoding, function matching, bindless access, shared memory fences, storage buffers, direct constant-buffer writes, multiply-add recognition, loop exits, first-store hoisting, SPIR-V declarations and execution modes. Rust also selects AST rewrites, resolves bindless spills, checks sample masks and recognizes multiply patterns. C# still mutates the managed graphs and supplies many instruction emitters.
+
+The shader worker calls Rust directly for SPIR-V arithmetic rewriting. Rust reads shader facts and canonicalizes their cache rows. It accepts standard JSON with a nesting limit of 128. The Python interfaces remain for existing scripts. The dry-run command delegates to `feo-pack shader-dryrun`.
 
 The Mac translator combines Rust and Ryujinx in a single arm64 executable. During setup, Rust generates the 16,384 Maxwell lookup slots from 294 pinned instruction rows and 4,096 Ampere slots from 192 registrations. At runtime the managed code calls Rust for graphics headers, texture slot resolution, double precision detection, vertex counter lowering, control-flow postorder, dominators, dominance frontiers, register analysis, instruction feature scans, constant folding, SSA merge placement, SPIR-V type and opcode lookup and binary serialization. Rust also builds Ampere control-flow graphs, links attributes, assigns structured IR types, folds branches and supplies simplification and three-input logic tables. A single table transfer selects 77 scalar and atomic SPIR-V handlers. C# retains the IR objects, most instruction emitters, additional optimizations and other SPIR-V operations. The separate Mac builder uses Rust to link Maxwell vertex programs, find compute entry points, decode resource bindings, prepare transform feedback, classify geometry shaders and rewrite single-lane SPIR-V subgroups.
 

@@ -175,6 +175,10 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     crate::ryu_spv_declarations::apply(tree)?;
     crate::ryu_spv_modes::apply(tree)?;
     crate::ryu_xmad::apply(tree)?;
+    crate::ryu_ast_optimizer::apply(tree)?;
+    crate::ryu_float_patterns::apply(tree)?;
+    crate::ryu_sample_mask::apply(tree)?;
+    crate::ryu_spills::apply(tree)?;
     let additions = format!(
         r#"  <!-- FEONX Rust input digest {} -->
   <ItemGroup>

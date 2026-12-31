@@ -65,6 +65,7 @@ mod rewrite_plan;
 mod seen_shaders;
 mod settings;
 mod shader_cache;
+mod shader_dryrun;
 mod shader_keys;
 mod shader_rows;
 mod shaders;
@@ -444,6 +445,7 @@ fn main() -> Result<()> {
         Some("mac-manifest") => mac_manifest::run(&paths()),
         Some("shader-rows") => shader_rows::run(&paths()),
         Some("seen-shaders") => seen_shaders::run(&paths()),
+        Some("shader-dryrun") => shader_dryrun::run(&paths()),
         Some("shader-cache") => shader_cache::run(&paths()),
         Some("obsolete") => obsolete::run(&paths()),
         Some("pso-pairs") => pso_pairs::run(&paths()),

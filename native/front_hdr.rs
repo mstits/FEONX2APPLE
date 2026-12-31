@@ -3,6 +3,7 @@
 //! Mac HDR output, menu and saved Window menu choices. Only the requested
 //! layer mode and EDR poll flag cross threads. AppKit owns the main thread.
 use crate::front::{class, layer, ns, win};
+use crate::front_prefs::{feo_dm_mac_launcher_json_rows, feo_dm_mac_setting_persist_choice};
 use crate::metal_library::{Id, Owned, objc_msgSend, sel_registerName, send};
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -27,8 +28,6 @@ unsafe extern "C" {
     fn mtl_hdr_mode_shown(requested: i32, native: i32) -> i32;
     fn mtl_hdr_mode_allowed(mode: i32, native: i32, edr: i32) -> i32;
     fn mtl_hdr_mode_next(shown: i32, native: i32, edr: i32) -> i32;
-    fn feo_dm_mac_launcher_json_rows(override_file: Id) -> Id;
-    fn feo_dm_mac_setting_persist_choice(domain: Id, env: Text, value: Id, default: Id) -> bool;
 
     static _dispatch_main_q: u8;
     fn dispatch_async_f(queue: Id, context: Id, handler: unsafe extern "C" fn(Id));
