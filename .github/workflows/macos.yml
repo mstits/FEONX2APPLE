@@ -1,10 +1,15 @@
 name: FEONX2APPLE for Apple silicon
-on: [push, pull_request]
+# Each update to a pull request tests its merge with main. Repeating the
+# same build on branch pushes and merges consumes two extra hosted Macs.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   rust:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
