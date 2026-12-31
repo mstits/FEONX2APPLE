@@ -166,6 +166,7 @@ dependencies = [
  "libc",
  "libloading",
  "objc2",
+ "objc2-foundation",
  "objc2-metal",
  "regex",
  "serde_json",
@@ -217,6 +218,7 @@ dependencies = [
  "libc",
  "regex",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

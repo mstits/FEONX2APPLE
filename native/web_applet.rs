@@ -240,6 +240,17 @@ fn page() -> MutexGuard<'static, Page> {
     PAGE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+// Recheck after locking. A WebKit callback can enter before a replacement
+// starts and then block on PAGE while that replacement is queued.
+fn report_page() -> Option<MutexGuard<'static, Page>> {
+    let guard = page();
+    #[cfg(feo_host_msl)]
+    if crate::web_apple::superseded() {
+        return None;
+    }
+    Some(guard)
+}
+
 impl Page {
     fn active(&self) -> bool {
         matches!(self.phase, Phase::Started | Phase::Shown)
@@ -322,7 +333,9 @@ unsafe extern "C" fn dm_web_message(msg: Text, n: usize) {
     if msg.is_null() && n != 0 || n > isize::MAX as usize {
         return;
     }
-    let mut page = page();
+    let Some(mut page) = report_page() else {
+        return;
+    };
     if page.log_message > 0 {
         page.log_message -= 1;
         let text = if msg.is_null() { c"".as_ptr() } else { msg };
@@ -346,7 +359,15 @@ unsafe extern "C" fn dm_web_message(msg: Text, n: usize) {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dm_web_ended(reason: u32, url: Text) {
-    let mut page = page();
+    let Some(mut page) = report_page() else {
+        return;
+    };
+    unsafe { end_page(&mut page, reason, url) }
+}
+
+// Guest requests act on the locked session regardless of which view is
+// still visible while the main queue drains.
+unsafe fn end_page(page: &mut Page, reason: u32, url: Text) {
     if page.active() {
         let text = if url.is_null() || unsafe { *url == 0 } {
             c"(none)".as_ptr()
@@ -366,7 +387,9 @@ unsafe extern "C" fn dm_web_ended(reason: u32, url: Text) {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dm_web_failed(why: Text) {
-    let mut page = page();
+    let Some(mut page) = report_page() else {
+        return;
+    };
     if page.real && page.active() {
         let why = if why.is_null() { c"?".as_ptr() } else { why };
         unsafe {
@@ -479,10 +502,11 @@ extern "C" fn work_size() -> usize {
 }
 extern "C" fn initialize(_: Ptr, _: Ptr, _: usize) {}
 extern "C" fn finalize(_: Ptr) {
-    if page().active() {
+    let mut page = page();
+    if page.active() {
         unsafe {
-            dm_web_ended(2, ptr::null());
-            page().finish(ptr::null_mut())
+            end_page(&mut page, 2, ptr::null());
+            page.finish(ptr::null_mut())
         };
     }
 }
@@ -578,7 +602,7 @@ extern "C" fn needs_wait(_: *const c_void) -> u32 {
 extern "C" fn request_exit(_: Ptr) {
     unsafe {
         dm_log(c"[dm] web::OfflineWebSession::RequestExit".as_ptr());
-        dm_web_ended(2, ptr::null());
+        end_page(&mut page(), 2, ptr::null());
     }
 }
 

@@ -53,16 +53,33 @@ impl Harness {
         })
     }
 
-    /// A translator comparison runs each native tool directly, without
-    /// invoking the Python interpreter or selecting a second runtime link.
     #[allow(dead_code)]
-    pub fn translator(&self, installed: bool) -> PathBuf {
+    pub fn check_revision(&self) -> Result<()> {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../native/id.sh");
+        let revision = Command::new(script).output()?;
+        ensure!(
+            revision.status.success()
+                && revision.stdout == fs::read(self.runtime.join(".feo-revision"))?,
+            "The installed runtime does not match this checkout. Run ./setup.sh first."
+        );
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn graphics_tools(&self, installed: bool) -> PathBuf {
         let root = if installed {
             &self.runtime
         } else {
             &self.engine
         };
-        root.join("dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate")
+        root.join("dm/gfx/tools")
+    }
+
+    /// Run the native translator directly, without resolving the runtime link again.
+    #[allow(dead_code)]
+    pub fn translator(&self, installed: bool) -> PathBuf {
+        self.graphics_tools(installed)
+            .join("dmsh_xlate_bin/dmsh_xlate")
     }
 
     #[allow(dead_code)]

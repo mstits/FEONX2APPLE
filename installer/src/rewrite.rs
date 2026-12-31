@@ -43,6 +43,7 @@ fn compose(tree: &Path) -> Result<(String, String)> {
     guest_order::adapt(&mut script)?;
     guest_registers::adapt(&mut script)?;
     changed_runs::adapt(&mut script)?;
+    crate::module_info::adapt(&mut script)?;
     // Both rewrite() and the per-module build_src manifest fingerprint the
     // installed scripts. Include the Rust passes in both cache decisions.
     let revision = hash(
@@ -50,6 +51,7 @@ fn compose(tree: &Path) -> Result<(String, String)> {
             include_str!("../../Cargo.lock"),
             include_str!("../../packer/Cargo.toml"),
             include_str!("../../packer/src/module_load.rs"),
+            include_str!("../../packer/src/module_info.rs"),
             include_str!("../../packer/src/regular.rs"),
             include_str!("../../packer/src/module_unwind.rs"),
             include_str!("../../packer/src/guest_order.rs"),

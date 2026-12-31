@@ -1,6 +1,9 @@
 //! Translate synthetic Maxwell and Ampere programs with both executables.
 //! The expected metadata and execution models are independent of the baseline.
+#[path = "support/ryu.rs"]
+mod ryu;
 mod support;
+use ryu::{ampere, maxwell};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -22,24 +25,6 @@ const CASES: [(&str, &str, bool); 6] = [
     ("sm50", "ps", false),
     ("sm86", "ps", false),
 ];
-
-fn maxwell(code: &mut Vec<u8>, body: &[u64]) {
-    const NOP: u64 = 0x50b0_0000_0007_0f00;
-    const EXIT: u64 = 0xe300_0000_0007_000f;
-    let words = [body, &[EXIT]].concat();
-    for group in words.chunks(3) {
-        // One scheduling word per three instructions.
-        code.extend(0x001f_8000_fc00_07e0u64.to_le_bytes());
-        for i in 0..3 {
-            code.extend(group.get(i).unwrap_or(&NOP).to_le_bytes());
-        }
-    }
-}
-
-fn ampere(code: &mut Vec<u8>, low: u64, high: u64) {
-    code.extend((low | 7 << 12).to_le_bytes());
-    code.extend((high | 0x000f_ea00_0000_0000).to_le_bytes());
-}
 
 fn outputs(i: usize, sm86: bool) -> u32 {
     // Each of the eight render targets, with one to four components enabled.
@@ -185,38 +170,15 @@ fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "requires setup and the pinned translator"]
-fn compare_translators() -> Result<()> {
-    let harness = Harness::load(&[
+fn translator_harness() -> Result<Harness> {
+    Harness::load(&[
         (".feo-ryu", "dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate"),
         (".feo-ryu-lock", "dm/gfx/tools/dmsh_chain.lock"),
-    ])?;
-    let tmp = tempfile::tempdir()?;
-    let root = tmp.path();
-    let mut jobs = Vec::new();
-    let mut inputs = HashSet::new();
-    for (arch, stage, fp64) in CASES {
-        for i in 0..LANES {
-            let tag = if fp64 { "_fp64" } else { "" };
-            let key = format!("{arch}_{stage}{tag}_{i}");
-            let path = format!("{key}.bin");
-            let bytes = fixture(stage, arch == "sm86", fp64, i);
-            fs::write(root.join(&path), &bytes)?;
-            ensure!(inputs.insert(bytes), "Duplicated synthetic shader {key}");
-            let mut job = json!({"key": key, "code":path, "stage":stage,
-                "attr":{}, "fout":{}, "tex":{}, "img":{},
-                "debug":i%2!=0, "reduced":i%3==2, "local":[i+1,1,1], "shared":4096});
-            if arch == "sm86" {
-                job["arch"] = json!(arch);
-            }
-            if stage == "ps" {
-                job["early_fragment_tests"] = json!(i % 5 == 0);
-            }
-            jobs.push(job);
-        }
-    }
-    fs::write(root.join("jobs.json"), serde_json::to_vec(&jobs)?)?;
+    ])
+}
+
+fn compare_batch(harness: &Harness, root: &Path, jobs: &[Value]) -> Result<()> {
+    fs::write(root.join("jobs.json"), serde_json::to_vec(jobs)?)?;
     let mut reference = None;
     for (installed, out) in [(false, "old"), (true, "new")] {
         let result = translate(&harness.translator(installed), root, "jobs.json", out)?;
@@ -239,24 +201,126 @@ fn compare_translators() -> Result<()> {
         }
         reference = Some(result.stdout);
     }
+    Ok(())
+}
+
+fn matching_output(root: &Path, key: &str, suffix: &str) -> Result<Vec<u8>> {
+    let file = format!("{key}.{suffix}");
+    let bytes = fs::read(root.join("new").join(&file))?;
+    ensure!(
+        bytes == fs::read(root.join("old").join(&file))?,
+        "Translated {file} changed"
+    );
+    Ok(bytes)
+}
+
+fn synthetic_jobs(root: &Path) -> Result<Vec<Value>> {
+    let mut jobs = Vec::new();
+    let mut inputs = HashSet::new();
+    for (arch, stage, fp64) in CASES {
+        for i in 0..LANES {
+            let tag = if fp64 { "_fp64" } else { "" };
+            let key = format!("{arch}_{stage}{tag}_{i}");
+            let path = format!("{key}.bin");
+            let bytes = fixture(stage, arch == "sm86", fp64, i);
+            fs::write(root.join(&path), &bytes)?;
+            ensure!(inputs.insert(bytes), "Duplicated synthetic shader {key}");
+            let mut job = json!({"key": key, "code":path, "stage":stage,
+                "attr":{}, "fout":{}, "tex":{}, "img":{},
+                "debug":i%2!=0, "reduced":i%3==2, "local":[i+1,1,1], "shared":4096});
+            if arch == "sm86" {
+                job["arch"] = json!(arch);
+            }
+            if stage == "ps" {
+                job["early_fragment_tests"] = json!(i % 5 == 0);
+            }
+            jobs.push(job);
+        }
+    }
+    Ok(jobs)
+}
+
+// Include process startup and file output. Rotate two programs from every
+// case and alternate which translator runs first to reduce ordering bias.
+#[test]
+#[ignore = "requires setup and the pinned translator, run on an idle Mac for timing"]
+fn measure_translator_batches() -> Result<()> {
+    const PAIRS: usize = 200;
+    const WARMUP: usize = 2;
+    let harness = translator_harness()?;
+    harness.check_revision()?;
+    let executables = [harness.translator(false), harness.translator(true)];
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let jobs = synthetic_jobs(root)?;
+    let mut times = [Vec::with_capacity(PAIRS), Vec::with_capacity(PAIRS)];
+    for trial in 0..PAIRS + WARMUP {
+        let mut batch = Vec::with_capacity(CASES.len() * 2);
+        for group in 0..CASES.len() {
+            let first = trial * (5 + 2 * group) + group * (trial / LANES + 7);
+            for offset in 0..2 {
+                batch.push(&jobs[group * LANES + (first + offset) % LANES]);
+            }
+        }
+        fs::write(root.join("batch.json"), serde_json::to_vec(&batch)?)?;
+        let expected = format!("translated: {} ok, 0 failed\n", batch.len());
+        for i in [trial % 2, 1 - trial % 2] {
+            let output = ["old", "new"][i];
+            let start = std::time::Instant::now();
+            let result = translate(&executables[i], root, "batch.json", output)?;
+            let elapsed = start.elapsed().as_secs_f64();
+            ensure!(
+                result.status.success()
+                    && result.stderr.is_empty()
+                    && result.stdout == expected.as_bytes(),
+                "Failed {output} translation on trial {trial}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            ensure!(fs::read_dir(root.join(output))?.count() == 2 * batch.len());
+            if trial >= WARMUP {
+                times[i].push(elapsed);
+            }
+        }
+        for job in batch {
+            let key = job["key"]
+                .as_str()
+                .context("Missing synthetic shader key")?;
+            matching_output(root, key, "spv")?;
+            matching_output(root, key, "res.json")?;
+        }
+        for output in ["old", "new"] {
+            fs::remove_dir_all(root.join(output))?;
+        }
+    }
+    for (label, mut samples) in ["pinned", "installed"].into_iter().zip(times) {
+        samples.sort_unstable_by(f64::total_cmp);
+        let median = (samples[PAIRS / 2 - 1] + samples[PAIRS / 2]) * 500.;
+        let total: f64 = samples.iter().sum();
+        println!(
+            "{label} {PAIRS} pairs, {} shaders each, median {median:.3} ms, total {total:.3} s",
+            CASES.len() * 2
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires setup and the pinned translator"]
+fn compare_translators() -> Result<()> {
+    let harness = translator_harness()?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let jobs = synthetic_jobs(root)?;
+    compare_batch(&harness, root, &jobs)?;
     let mut generated = HashSet::new();
     for (n, job) in jobs.iter().enumerate() {
         let (arch, stage, fp64) = CASES[n / LANES];
         let i = n % LANES;
         let key = job["key"].as_str().unwrap();
-        let compare = |suffix: &str| -> Result<Vec<u8>> {
-            let file = format!("{key}.{suffix}");
-            let bytes = fs::read(root.join("new").join(&file))?;
-            ensure!(
-                bytes == fs::read(root.join("old").join(&file))?,
-                "Translated {file} changed"
-            );
-            Ok(bytes)
-        };
-        let spv = compare("spv")?;
+        let spv = matching_output(root, key, "spv")?;
         check_spirv(&spv, stage, i).with_context(|| key.to_string())?;
         ensure!(generated.insert(spv), "Duplicate SPIR-V for {key}");
-        let res: Value = serde_json::from_slice(&compare("res.json")?)?;
+        let res: Value = serde_json::from_slice(&matching_output(root, key, "res.json")?)?;
         let notes = if fp64 {
             json!(["FP64 lowered to FP32 (DoubleToFloat)"])
         } else {
@@ -338,5 +402,157 @@ fn compare_translators() -> Result<()> {
         "{} distinct Maxwell and Ampere programs matched, including SPIR-V, resources and mixed batch diagnostics",
         jobs.len()
     );
+    Ok(())
+}
+
+// Split handles use one texture word and different sampler words. TXQ.B
+// cannot learn the shape from its own binding. A matching TEX.B supplies
+// the shape, while no sample or conflicting shapes require metadata.
+fn query_fixture(i: usize, typed: bool, dim: u64) -> Vec<u8> {
+    let texture = 0x168 + 8 * (i as u64 % 128);
+    let mov = |r: u64| 0x0100_0000_0007_f000 | r;
+    let store = |r: u64| 0xef5c_0000_0007_ff00 | r | ((4 * r) << 20);
+    let handle = |rd: u64, sampler: u64| {
+        let offset = 0x568 + 8 * ((i as u64 + sampler) % 128);
+        [
+            0xef94_0020_0007_ff0a | (texture << 20), // LDC R10, c[2][texture]
+            0xef94_0020_0007_ff0b | (offset << 20),  // LDC R11, c[2][sampler]
+            0x5c40_0200_00b7_0a00 | rd,              // LOP.OR Rd, R10, R11
+        ]
+    };
+    let mut body = vec![mov(0), mov(1), mov(2), mov(5)];
+    let query = |body: &mut Vec<u64>| {
+        body.extend(handle(4, 0));
+        body.extend([0xdf50_0000_8047_0408, store(8)]); // TXQ.B width
+    };
+    let sample = |body: &mut Vec<u64>, dim: u64, sampler| {
+        body.extend(handle(6, sampler));
+        body.extend([0xde80_0020_8067_0009 | (dim << 28), store(9)]); // TEX.B.LZ
+    };
+    if i < 128 {
+        query(&mut body);
+    }
+    if typed || i >= 128 {
+        sample(&mut body, dim, 1);
+    }
+    if !typed && i >= 128 {
+        sample(&mut body, if dim == 6 { 4 } else { 6 }, 2);
+    }
+    if i >= 128 {
+        query(&mut body);
+    }
+    let mut code = Vec::new();
+    maxwell(&mut code, &body);
+    code
+}
+
+#[test]
+#[ignore = "requires setup and the pinned translator"]
+fn compare_texture_queries() -> Result<()> {
+    let harness = translator_harness()?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut jobs = Vec::new();
+    let mut inputs = HashSet::new();
+    // Maxwell TexDim -> SamplerType for 2D array, 3D and cube textures.
+    let shapes = [(3, 259), (4, 4), (6, 5)];
+    for i in 0..256 {
+        for typed in [false, true] {
+            let key = format!("txq_{i}_{typed}");
+            let path = format!("{key}.bin");
+            let bytes = query_fixture(i, typed, shapes[i % 3].0);
+            fs::write(root.join(&path), &bytes)?;
+            ensure!(inputs.insert(bytes), "Duplicated query shader {key}");
+            jobs.push(
+                json!({"key":key, "code":path, "stage":"cs", "tex":{}, "img":{},
+                "local":[i+1,1,1], "shared":4096, "debug":i%2!=0}),
+            );
+        }
+    }
+    compare_batch(&harness, root, &jobs)?;
+    for (n, job) in jobs.iter().enumerate() {
+        let i = n / 2;
+        let slot = 128 + i % 128;
+        let key = job["key"].as_str().unwrap();
+        let spv = matching_output(root, key, "spv")?;
+        check_spirv(&spv, "cs", i).with_context(|| key.to_string())?;
+        let res: Value = serde_json::from_slice(&matching_output(root, key, "res.json")?)?;
+        let notes = res["notes"].as_array().context("Missing query notes")?;
+        let textures = res["textures"]
+            .as_array()
+            .context("Missing query bindings")?;
+        let marker = format!("nvn_texq_{slot}");
+        let meta = spv.windows(marker.len()).any(|w| w == marker.as_bytes());
+        ensure!(notes.len() == 1, "Unexpected notes for {key}: {notes:?}");
+        let note = notes[0].as_str().context("Missing query note")?;
+        if n % 2 == 1 {
+            let expected = shapes[i % 3].1;
+            ensure!(
+                !meta
+                    && note.contains(&format!("texture slot {slot}:"))
+                    && note.ends_with("from the shader's other instructions")
+                    && textures.len() == 2
+                    && textures.iter().all(|t| t["type"] == expected),
+                "Typed query failed for {key}: {res}"
+            );
+        } else {
+            ensure!(
+                meta && note.ends_with(&format!("per-slot descriptor metadata ({marker})"))
+                    && textures.len() == if i < 128 { 0 } else { 2 },
+                "Metadata query failed for {key}: {res}"
+            );
+        }
+    }
+    println!(
+        "256 paired texture and metadata queries matched, including conflicting sampler shapes"
+    );
+    Ok(())
+}
+
+// Force the managed bridge to pin a heap array and consume many returned
+// rows. Direct TXQ depth reads cover combined, image and separate slots.
+#[test]
+#[ignore = "requires setup and the pinned translator"]
+fn compare_wide_query_batch() -> Result<()> {
+    let harness = translator_harness()?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let slots = (0..40).chain(128..153);
+    let mut body = vec![0x0100_0000_0007_f005]; // MOV32I R5, 0
+    for slot in slots.clone().rev() {
+        let offset = if slot < 40 {
+            0x20 + 8 * slot
+        } else {
+            0x168 + 8 * (slot - 128)
+        };
+        body.push(0xdf48_0002_0047_0508 | ((offset / 4) << 36));
+        body.push(0xef5c_0000_0007_ff08 | ((4 * slot) << 20));
+    }
+    let mut code = Vec::new();
+    maxwell(&mut code, &body);
+    fs::write(root.join("wide.bin"), code)?;
+    let job = json!({"key":"wide","code":"wide.bin","stage":"cs","local":[1,1,1],
+                     "shared":4096,"tex":{},"img":{},"debug":true});
+    compare_batch(&harness, root, &[job])?;
+    let spv = matching_output(root, "wide", "spv")?;
+    check_spirv(&spv, "cs", 0)?;
+    let res: Value = serde_json::from_slice(&matching_output(root, "wide", "res.json")?)?;
+    let notes = res["notes"].as_array().context("Missing query notes")?;
+    ensure!(
+        res["textures"] == json!([]) && notes.len() == 65,
+        "Invalid wide query results: {res}"
+    );
+    for slot in slots {
+        let marker = format!("nvn_texq_{slot}");
+        let name = format!("{marker}\0");
+        ensure!(
+            spv.windows(name.len()).any(|w| w == name.as_bytes())
+                && notes
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|n| n.ends_with(&format!("({marker})"))),
+            "Missing metadata for slot {slot}"
+        );
+    }
     Ok(())
 }

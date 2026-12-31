@@ -2,9 +2,11 @@
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("FEONX2APPLE requires Apple silicon macOS");
 mod build_inputs;
+mod build_plan;
 mod build_reuse;
 mod build_scheduler;
 mod build_space;
+mod cache;
 mod capture_plan;
 mod changed_runs;
 mod clear_storage;
@@ -32,7 +34,9 @@ mod mac_inputs;
 mod mac_manifest;
 mod media;
 mod metal_helpers;
+mod metal_jobs;
 mod mixer;
+mod module_info;
 mod module_load;
 mod module_plan;
 mod module_unwind;
@@ -51,10 +55,13 @@ mod pso_pairs;
 mod pso_planner;
 mod rewrite;
 mod rewrite_plan;
+mod ryu_ampere;
 mod ryu_decode;
 mod ryu_geometry;
 mod ryu_header;
+mod ryu_job;
 mod ryu_opcode;
+mod ryu_optimizer;
 mod ryu_program;
 mod ryu_resources;
 mod ryu_spirv;
@@ -76,6 +83,7 @@ mod staging;
 mod tool_probe;
 mod translator;
 mod versions;
+mod vk_prepare;
 
 include!("ported.rs");
 use anyhow::{Context, Result, bail, ensure};
@@ -142,10 +150,10 @@ fn marker(dir: &Path, name: &str) -> Result<String> {
 }
 const ID: &str = include_str!("../../native/engine-id");
 const PARTS: &[&str] = &[
+    "vk_prepare",
     "dirty",
     "exl",
     "audio",
-    "mixer",
     "pacing",
     "mapping",
     "primitive",
@@ -157,13 +165,21 @@ const PARTS: &[&str] = &[
     "controls",
 ];
 fn adapt(tree: &Path, unit: &str) -> Result<()> {
-    for rel in ["dm", "dm/host", "dm/gfx", "dm/gfx/nvn", "dm/gfx/tex"] {
+    for rel in [
+        "dm",
+        "dm/host",
+        "dm/gfx",
+        "dm/gfx/nvn",
+        "dm/gfx/tex",
+        "dm/gfx/vk",
+    ] {
         let dir = tree.join(rel);
         if let Ok(meta) = dir.symlink_metadata() {
             ensure!(meta.is_dir(), "No symlinked adapter directories");
         }
     }
     match unit {
+        "vk_prepare" => vk_prepare::apply(tree),
         "dirty" => dirty::apply(tree),
         "exl" => exl::apply(tree),
         "metal_helpers" => metal_helpers::apply(tree),

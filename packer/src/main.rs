@@ -2,6 +2,7 @@
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("The game packer only supports Apple silicon macOS");
 mod build_inputs;
+mod build_plan;
 mod build_reuse;
 mod build_scheduler;
 mod build_space;
@@ -30,6 +31,7 @@ mod image_reuse;
 mod languages;
 mod mac_manifest;
 mod metadata;
+mod metal_jobs;
 mod module_plan;
 mod module_unwind;
 mod nacp_meta;
@@ -442,6 +444,8 @@ fn main() -> Result<()> {
         Some("write-profile") => profile_writer::run(&paths()),
         Some("versions") => versions::run(&paths()),
         Some("build-inputs") => build_inputs::run(&paths()),
+        Some("build-plan") => build_plan::run(&paths()),
+        Some("metal-jobs") => metal_jobs::run(&paths()),
         Some("build-reuse") => build_reuse::run(&paths()),
         Some("profile-programs") => profile_programs::run(&paths()),
         Some("build-scheduler") => build_scheduler::run(&paths()),

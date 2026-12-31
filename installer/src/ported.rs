@@ -1,5 +1,10 @@
 // Omitted from the Mac build. Also checked against the final linker map.
 const EXCLUDED: &[&str] = &[
+    "host/hle_audren_sv.c",
+    "host/hle_codec.c",
+    "host/hle_movie_avc.c",
+    "host/web_apple.m",
+    "host/hle_sdk16.c",
     "host/hle_ro.c",
     "host/hle_ssl.c",
     "host/hle_net_resolve.c",
@@ -69,6 +74,8 @@ const EXCLUDED: &[&str] = &[
 
 // Static tables in the section consumed by the guest service resolver.
 const REGISTRATIONS: &[&str] = &[
+    "feo_codec_services",
+    "feo_sdk16_services",
     "feo_ro_services",
     "feo_eos_services",
     "feo_ssl_services",
@@ -148,6 +155,30 @@ fn check_symbols(nm: &str) -> Result<()> {
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "feo_vk_prepare",
+    "dm_amiibo_scan",
+    "dm_amiibo_remove",
+    "dm_amiibo_name",
+    "dm_sdk16_teardown",
+    "dm_vsync_stop_all",
+    "mavc_new",
+    "mavc_free",
+    "mavc_param_sets",
+    "mavc_avcc",
+    "mavc_decode",
+    "mavc_take",
+    "mavc_take_picture",
+    "mavc_queued",
+    "mavc_ready",
+    "mavc_bt709",
+    "mavc_set_rgba",
+    "mavc_drop",
+    "front_web_open",
+    "front_web_show",
+    "front_web_send",
+    "front_web_close",
+    "front_web_shot",
+    "front_web_touch",
     "dm_native_window_offscreen_handle",
     "dm_native_window_offscreen",
     "dm_ue_heap_owns",

@@ -4,6 +4,34 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/web_apple.m",
+        "5f21484c377f06102277510a41e2942e290b7583afbee8c27d8a2404ef67772f",
+    ),
+    (
+        "host/hle_sdk16.c",
+        "1b4e0fccdd75814ded7e90b14c8f28f7170018f69e0ed67544cebbf290aeec53",
+    ),
+    (
+        "host/hle_movie_avc.h",
+        "616d493f1a3276cdbc7670c515b428e2cff566b9b2716d11a95827e092ef9350",
+    ),
+    (
+        "host/hle_movie_avc.c",
+        "11ffd4298fea0f49da8aea6d56dc1b78b86eaa438f159755ba01bf2a28fef006",
+    ),
+    (
+        "host/hle_codec.c",
+        "ff3ff0d929f26bb4ba74a49f1bfe0284133353d2256417c43c3bfdc7a3291373",
+    ),
+    (
+        "host/hle_audren_sv.c",
+        "16f007ca66f2b5d6477518642118fb0825d5eade24580e7dfef4f7651c7dfd82",
+    ),
+    (
+        "gfx/vk/vk_spirv.cpp",
+        "2241e3c0d717bdf2e289d9857db91036f525176e9b746484aba0e0a8ca5836d5",
+    ),
+    (
         "third_party/dav1d/include/dav1d/picture.h",
         "66680595e5c6686395073ce55a5dc123369daa7d2f2a0c6df9a13ce8cfb57e17",
     ),
@@ -511,6 +539,7 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("tool_probe", tool_probe::adapt),
     ("profile_lookup", profile_lookup::adapt),
     ("capture_plan", capture_plan::adapt),
+    ("build_plan", build_plan::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
@@ -992,10 +1021,19 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     let chain = Regex::new(r#"(?m)^#define DMSH_CHAIN "([0-9a-f]{12})"$"#)?
         .captures(&header)
         .context("Missing shader translation chain")?;
+    // Keep the exact JavaScript injected at document start, including both
+    // bounding newlines. Only this literal enters the host from web_apple.m.
+    let web_source = fs::read_to_string(host.join("web_apple.m"))?;
+    let web_shim = web_source
+        .split_once("static NSString *const SHIM = @R\"JS(")
+        .and_then(|(_, script)| script.split_once(")JS\";"))
+        .context("Missing offline web script")?
+        .0;
     let lib = host.join("libfeo.a");
     run(Command::new("rustc")
         .env("FEO_MSL_TABLE", &table)
         .env("FEO_SHADER_CHAIN", &chain[1])
+        .env("FEO_WEB_SHIM", web_shim)
         .args([
             "--cfg",
             "feo_host_msl",

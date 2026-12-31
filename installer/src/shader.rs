@@ -10,7 +10,8 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::ryu_decode::adapt(script)?;
     crate::shader_header::adapt(script)?;
     crate::ryu_geometry::adapt(script)?;
-    crate::feedback::adapt(script)
+    crate::feedback::adapt(script)?;
+    crate::cache::adapt(script)
 }
 
 const PASSES: &[Pass] = &[
@@ -174,6 +175,32 @@ def _feo_load_shader():
     transform.gs_slice = gs_slice
     transform.single_lane = single_lane
 
+    cache_ptrs = ctypes.c_char_p * 9
+    cache_sizes = ctypes.c_size_t * 9
+    cache_hashes = ctypes.c_ubyte * 64
+    cache_range = ctypes.c_size_t * 2
+    lib.feo_shader_cache_key.argtypes = (cache_ptrs, cache_sizes, cache_hashes)
+    lib.feo_shader_cache_key.restype = ctypes.c_bool
+    lib.feo_shader_cache_chain.argtypes = (ctypes.c_char_p, ctypes.c_size_t, cache_range)
+    lib.feo_shader_cache_chain.restype = ctypes.c_bool
+
+    def cache_key(*fields):
+        hashes = cache_hashes()
+        if len(fields) != 9 or not lib.feo_shader_cache_key(
+                cache_ptrs(*fields), cache_sizes(*map(len, fields)), hashes):
+            raise ValueError('Invalid shader cache key inputs')
+        result = bytes(hashes).hex()
+        return result[:64], result[64:]
+
+    def cache_chain(data, chain):
+        span = cache_range()
+        if not lib.feo_shader_cache_chain(data, len(data), span): return data
+        return data[:span[0]] + chain.encode() + data[span[1]:]
+
+    transform.cache_key = cache_key
+    transform.cache_chain = cache_chain
+
+
     return transform
 
 
@@ -194,6 +221,7 @@ fn revision() -> String {
         include_str!("../../shader/src/wide.rs"),
         include_str!("../../shader/src/batch.rs"),
         include_str!("../../shader/src/ryu_header.rs"),
+        include_str!("../../shader/src/cache.rs"),
         include_str!("../../shader/src/ryu_decode.rs"),
         include_str!("../../shader/src/ryu_resources.rs"),
         include_str!("../../shader/src/ryu_geometry.rs"),
@@ -242,7 +270,7 @@ from dmsh_abi import _feo_shader
 if _feo_shader('atomic', '_split_args', source='a, f(1,2)') != ['a', 'f(1,2)']:
     raise ValueError('Invalid Metal pass result')
 loader = ctypes.CDLL(sys.argv[2])
-for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
+for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_module_info', 'feo_module_pages', 'feo_module_output', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
     getattr(loader, entry)
 "#,
         ])

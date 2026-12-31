@@ -16,6 +16,13 @@ trap 'rm -rf "$work"' EXIT
 cpu=$(cat "$tree/.feo-cpu")
 # The input stub must be the only device backend in the audio fixture.
 export FEO_SHADER_CHAIN=$(awk -F'"' '/^#define DMSH_CHAIN / {print $2}' "$gfx/nvn/dmsh_chain.h")
+# A sentinel keeps the final newline through shell command substitution.
+web_shim=$(sed -n '/^static NSString \*const SHIM = @R"JS(/,/^)JS";/{
+    s/^static NSString \*const SHIM = @R"JS(//
+    s/^)JS";$/@/
+    p
+}' "$host/web_apple.m")
+export FEO_WEB_SHIM="${web_shim%@}"
 FEO_MSL_TABLE="$host/gen/msl-macosx/host_msl_gen.rs" rustc --edition=2024 \
     --crate-type=staticlib --emit=metadata --cfg feo_host_msl -Dwarnings \
     -Cpanic=abort -Ctarget-cpu="$cpu" native/lib.rs -o "$work/production.rmeta"
