@@ -16,7 +16,6 @@ use objc2_foundation::{
 use std::{
     cell::{OnceCell, RefCell},
     path::PathBuf,
-    sync::mpsc::TryRecvError,
 };
 
 struct Panel {
@@ -120,29 +119,37 @@ impl Delegate {
         }
     }
     fn cancel(&self, _: &NSButton) {
-        if let Some(job) = self.ivars().job.borrow().as_ref() {
-            let _ = job.cancel.send(());
+        if self
+            .ivars()
+            .job
+            .borrow()
+            .as_ref()
+            .is_some_and(jobs::Running::cancel)
+        {
             self.panel().cancel.setEnabled(false);
-            self.panel().message("Stopping build…")
         }
     }
     fn tick(&self, timer: &NSTimer) {
         let mut active = self.ivars().job.borrow_mut();
-        let Some(job) = active.as_ref() else {
+        let Some(job) = active.as_mut() else {
             timer.invalidate();
             return;
         };
-        let text = match job.result.try_recv() {
-            Err(TryRecvError::Empty) => return,
-            Err(_) => "Worker stopped unexpectedly.".into(),
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => e.to_string(),
-        };
-        active.take();
-        timer.invalidate();
-        drop(active);
-        self.panel().busy(false, false);
-        self.panel().message(&text);
+        match job.poll() {
+            None => {}
+            Some(jobs::Update::Active { text, cancellable }) => {
+                drop(active);
+                self.panel().cancel.setEnabled(cancellable);
+                self.panel().message(&text);
+            }
+            Some(jobs::Update::Finished(text)) => {
+                active.take();
+                drop(active);
+                timer.invalidate();
+                self.panel().busy(false, false);
+                self.panel().message(&text);
+            }
+        }
     }
     fn panel(&self) -> &Panel {
         self.ivars().panel.get().unwrap()
@@ -192,21 +199,17 @@ impl Delegate {
             Ok(running) => {
                 self.ivars().job.replace(Some(running));
                 p.busy(true, build);
-                p.message(if build {
-                    "Building for this Mac… Open Games to inspect build.log."
-                } else {
-                    "Verifying app signature…"
-                });
                 // The timer retains the delegate and is invalidated on completion.
-                unsafe {
+                let timer = unsafe {
                     NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-                        0.3,
+                        0.5,
                         self,
                         sel!(tick:),
                         None,
                         true,
-                    );
-                }
+                    )
+                };
+                self.tick(&timer);
             }
         }
     }
@@ -297,6 +300,7 @@ impl Delegate {
             13.,
             false,
         );
+        status.setTextColor(Some(&NSColor::labelColor()));
         button("Open Games", 23., 19., 148., Some(sel!(games:)));
         let cancel = button("Cancel Build", 416., 19., 148., Some(sel!(cancel:)));
         cancel.setEnabled(false);

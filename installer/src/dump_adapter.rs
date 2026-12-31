@@ -1,9 +1,107 @@
-//! Share Rust folder discovery, version staging and image generation between
-//! the folder CLI and the Mac build driver.
-//! Only the verified private copy of pack_dump.py is rewritten.
+//! Keep the pinned dump script's CLI, Path API, exception type and live
+//! progress callbacks. Selection and filesystem work belong to feo-pack.
 use crate::pinned;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
+
+const API: &str = r#"import argparse, json, os, subprocess, sys
+from pathlib import Path
+
+_PACKER = Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack'
+
+
+class Error(Exception): pass
+
+
+def _dump(op, data, say=None):
+    payload = json.dumps({op: data}, default=os.fspath)
+    try:
+        p = subprocess.Popen([_PACKER, 'dump-pack'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
+    except OSError as e: raise Error(str(e)) from e
+    with p:
+        try:
+            p.stdin.write(payload)
+            p.stdin.close()
+        except BrokenPipeError: pass
+        result = []
+        for line in p.stdout:
+            if say is not None and line.startswith('{"say":'):
+                say(json.loads(line)['say'])
+            else: result.append(line)
+        if p.wait(): raise Error(''.join(result).strip().removeprefix('Error: ') or f'{op} failed')
+    try: return json.loads(''.join(result))['value']
+    except (KeyError, TypeError, ValueError) as e: raise Error('Invalid dump result') from e
+
+
+def program_id(npdm):
+    npdm.stat()   # Preserve FileNotFoundError for absent optional metadata.
+    return _dump('id', npdm)
+
+
+def version_program_id(src, app): return _dump('version', (src, app))
+def clone(src, dst): _dump('clone', (src, dst))
+def has_code(src): return _dump('has_code', src)
+def is_version(src): return _dump('is_version', src)
+def is_dump(folder): return _dump('is_dump', folder)
+def updates(folder): return {v: Path(p) for v, p in _dump('updates', folder)}
+def programs(folder): return {i: Path(p) for i, p, _ in _dump('programs', folder)}
+def _path(p): return None if p is None else Path(p)
+def base_of(folder): return _path(_dump('base', folder))
+def pick_icon(directory): return _path(_dump('icon', directory))
+def copy_control(src, out): _dump('control', (src, out))
+def layered_size(under, own): return _dump('size', (own, under))
+
+
+def exefs(src, dst):
+    if src.name != 'exefs': raise Error('Expected an exefs directory')
+    try: p = subprocess.run([_PACKER, 'build-inputs', 'modules', src.parent, dst],
+                            capture_output=True, encoding='utf-8', errors='replace')
+    except OSError as e: raise Error(str(e)) from e
+    if p.returncode: raise Error(p.stderr.strip().removeprefix('Error: ') or 'Module staging failed')
+
+
+def control_sources(src, app=None):
+    nacp, icon = _dump('sources', (src, app))
+    return {'control.nacp': _path(nacp), 'icon.jpg': _path(icon)}
+
+
+def inventory(dump):
+    index = _dump('scan', dump)
+    vers = {v: Path(p) for v, p in index['updates']}
+    dlc = {tid: Path(p) for tid, p in index['dlc']}
+    progs = {i: Path(p) for i, p, _ in index['programs']}
+    ids = {i: pid for i, _, pid in index['programs']}
+    return index['app'], vers, dlc, _path(index['base']), index['aoc_base'], progs, ids
+
+
+def scan(dump): return inventory(dump)[:3]
+
+
+def select_versions(app, base, vers, package):
+    pid, base, updates = _dump('select', (app, base, list(vers.items()), package or ''))
+    return pid, _path(base), [(v, Path(p)) for v, p in updates]
+
+
+def pack(src, img, say=print, *, under=None, siblings=None):
+    _dump('image', (src, img, under, siblings), say)
+
+
+def pack_layered(under, own, img, say=print):
+    pack(own, img, say, under=under)
+
+
+def pack_version(src, app, out, say=print, under=None, siblings=None):
+    roots = list((siblings or {}).items())
+    _dump('stage', (src, app, out, under, roots))
+    pack(src / 'romfs', out / 'RomFS.img', say, under=under, siblings=roots)
+
+
+def pack_dlc(app, dlc, aoc, say=print, *, aoc_base=None):
+    _dump('dlc', (app, aoc_base, aoc, list(dlc.items())), say)
+
+
+"#;
 
 pub fn apply(tree: &Path) -> Result<()> {
     let path = tree.join("scripts/pack_dump.py");
@@ -11,160 +109,47 @@ pub fn apply(tree: &Path) -> Result<()> {
         &path,
         "6dc0ead4d0553e06a1e49f8caff8630a3fc44c3acee0f5524bab72cd6997e5eb",
     )?;
-    for (from, until, replacement) in [
-        (
-            "import argparse, filecmp,",
-            "from pathlib import Path",
-            "import argparse, filecmp, json, shutil, subprocess, sys\n",
-        ),
-        (
-            "import nacp as _nacp,",
-            "\n\nICON_LANGS",
-            "import nacp as _nacp, npdm as _npdm",
-        ),
-        ("def pack(src, img, say=print):", "def has_code(", ""),
-        (
-            "def identities(dump, app, vers):",
-            "def pick_icon(",
-            r#"def _feo(mode, *args):
-    cmd = [Path(__file__).resolve().parents[1] / 'dm/mac/feo-pack', mode, *args]
-    try:
-        result = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
-    except OSError as e: raise Error(str(e)) from e
-    if result.returncode: raise Error(result.stderr.strip().removeprefix('Error: ') or f'{mode} failed')
-    return result.stdout.strip()
-
-
-def inventory(dump):
-    try: index = json.loads(_feo('dump-scan', dump))
-    except ValueError as e: raise Error('Invalid folder inventory') from e
-    base = Path(index['base']) if index['base'] is not None else None
-    vers = {v: Path(p) for v, p in index['updates']}
-    dlc = {tid: Path(p) for tid, p in index['dlc']}
-    progs = {i: Path(p) for i, p, _ in index['programs']}
-    ids = {i: pid for i, _, pid in index['programs']}
-    return index['app'], vers, dlc, base, index['aoc_base'], progs, ids
-
-
-def scan(dump):
-    return inventory(dump)[:3]
+    let start = script
+        .find("import argparse, filecmp,")
+        .context("Missing dump imports")?;
+    let end = script.find("def main():").context("Missing dump CLI")?;
+    script.replace_range(start..end, API);
+    let start = script
+        .find("    dump = a.dump.resolve()")
+        .context("Missing dump selection")?;
+    let end = script
+        .find("if __name__ ==")
+        .context("Missing dump entry point")?;
+    script.replace_range(
+        start..end,
+        r#"    requested = None if a.version is None else str(a.version)
+    work = a.work_dir.resolve() if a.work_dir else None
+    try: _dump('cli', (a.dump.resolve(), requested, work), lambda s: print(s, flush=True))
+    except Error as e: sys.exit(f'[RED] {e}')
 
 
 "#,
-        ),
-        (
-            "def _remove_entry(path):",
-            "def pack_version(",
-            r#"def _clear_legacy(out):
-    # Only nx_extract's html/html<n>/ trees are recognizable. Old layered
-    # directories have no ownership marker, so leave nonempty ones intact.
-    html, key, layered = out / 'html', out / 'html.key', out / 'romfs.layered'
-    if not key.is_symlink() and key.is_dir(): raise Error(f'Invalid HTML key at {key}')
-    if html.is_symlink(): html.unlink()
-    elif html.is_dir():
-        marked = not key.is_symlink() and key.is_file()
-        if any(not marked or p.is_symlink() or not p.is_dir() or
-               not p.name.startswith('html') or not p.name[4:].isdecimal() for p in html.iterdir()):
-            raise Error(f'Unrecognized HTML output at {html}')
-        shutil.rmtree(html)
-    key.unlink(missing_ok=True)
-    if layered.is_symlink(): layered.unlink()
-    elif layered.is_dir() and not any(layered.iterdir()): layered.rmdir()
-
-
-def layered_size(under, own):
-    size = _feo('dump-size', own) if under is None else _feo('dump-size', own, under)
-    if not size.isdecimal(): raise Error('Invalid folder image size')
-    return int(size)
-
-
-def _image(own, img, say, under=None):
-    if under is None: say(f'packing {own} → {img}')
-    roots = () if under is None else (under,)
-    try: result = json.loads(_feo('dump-image', own, img, *roots))
-    except ValueError as e: raise Error('Invalid folder image result') from e
-    if (not isinstance(result, dict) or type(result.get('entries')) is not int or
-            result['entries'] < 0 or type(result.get('reused')) is not bool):
-        raise Error('Invalid folder image result')
-    if under is not None:
-        line = f'packing {own} over {under} → {img}'
-        say(line + (' (reused)' if result['reused'] else ''))
-        if result['reused']: return
-    say(f"  {result['entries']:,} entries, {img.stat().st_size / 2**30:.2f} GB")
-
-
-def pack(src, img, say=print):
-    _image(src, img, say)
-
-
-def pack_layered(under, own, img, say=print):
-    _image(own, img, say, under)
-
-
-def _pack_images(folder, wanted, say):
-    for index, roms in wanted.items(): pack(roms, folder / f'{index}.img', say)
-    _feo('dump-prune', folder, *map(str, wanted))
-
-
-"#,
-        ),
-        (
-            "    if not (src / 'exefs/main').is_file()",
-            "    if under is not None: pack_layered(",
-            r#"    siblings = siblings or {}
-    if any(type(i) is not int or not 0 <= i <= 0xFFF for i in siblings):
-        raise Error('Invalid sibling program index')
-    other_roots = ([under] if under is not None else []) + list(siblings.values())
-    if _feo('dump-stage', src, out, str(app), *other_roots) not in ('kept', 'packed'):
-        raise Error('Invalid folder staging result')
-"#,
-        ),
-        (
-            "    progs = out / 'romfs_programs'",
-            "def pack_dlc(",
-            r#"    _pack_images(out / 'romfs_programs', dict(sorted(siblings.items())), say)
-    _clear_legacy(out)
-
-
-"#,
-        ),
-        (
-            "    want = {f'{tid - base}.img':",
-            "def main():",
-            r#"    if (aoc.name != 'aoc' or type(base) is not int or
-            any(type(tid) is not int or not 1 <= tid - base <= 2000 for tid in dlc)):
-        raise Error('Invalid DLC output or index')
-    _pack_images(aoc, {tid - base: roms for tid, roms in dlc.items()}, say)
-
-
-"#,
-        ),
-        // The standalone CLI already has all of these fields from dump-scan.
-        (
-            "        app, vers, dlc = scan(dump)",
-            "        ver = a.version",
-            "        app, vers, dlc, base, aoc_base, _, _ = inventory(dump)\n",
-        ),
-        (
-            "        base = base_of(dump)",
-            "        if not ver and not base:",
-            "",
-        ),
-        (
-            "        _, aoc_base = identities(",
-            "        pid = version_program_id(",
-            "",
-        ),
-    ] {
-        let start = script
-            .find(from)
-            .with_context(|| format!("Missing {from}"))?;
-        let end = start
-            + script[start..]
-                .find(until)
-                .with_context(|| format!("Missing {until}"))?;
-        script.replace_range(start..end, replacement);
-    }
+    );
     fs::write(path, script)?;
+    Ok(())
+}
+
+// Adapt only the single-program branch. The profile provider owns the
+// live multi-program lookup above it, including user-supplied profiles.
+pub(crate) fn adapt(driver: &mut String) -> Result<()> {
+    let hook = "        versions = {f'v{v}': src for v, src in vers.items()}";
+    ensure!(
+        driver.matches(hook).count() == 1,
+        "Unexpected dump version hook"
+    );
+    let start = driver.find(hook).unwrap();
+    let end = start
+        + driver[start..]
+            .find("    except pack_dump.Error as e:")
+            .context("Missing dump version boundary")?;
+    driver.replace_range(
+        start..end,
+        "        pid, base, updates = pack_dump.select_versions(app, base, vers, package)\n",
+    );
     Ok(())
 }

@@ -7,7 +7,7 @@ const UPGRADE: &str = r#"    if not (app & 0xfff) or not dlc_roms: return None, 
     # The caller always unpacks the pair, even when no RomFS is available.
     if not Path(str(source)).exists(): return None, False
     if not rfs.is_image(source): return None, False
-    result = _library_call('split', action=dict(stage='upgrade', game=game, app=app, dlc=dlc_roms))
+    result = _split_call('split', action=dict(stage='upgrade', game=game, app=app, dlc=dlc_roms))
     if result is None: return None, False
     stub, keep, message = result
     say(message)
@@ -22,7 +22,7 @@ const SPLIT: &str = r#"    promoted = None
         promoted = kind
         env = dict(env, DM_GAMES_DIR=gamemod.join_games_dir([g.dir.parent, *gamemod.extra_dirs(env)]), DM_GAMES_FIRST='1')
 
-    with _library_stage() as send:
+    with _split_stage() as send:
         def ask(stage, **fields): return send('split', action=dict(stage=stage, **fields))
         proof = fingerprint(key, ('files', [Path(__file__)])) if key and not write_tables and (derive_dlc or derive_compute) else None
         kind, stamps = ask('proofs', pkg=pkg, key=proof, dlc=bool(derive_dlc), compute=bool(derive_compute))

@@ -170,7 +170,7 @@ fn tree(hash: &mut Sha256, value: &Value, stat: bool) -> Result<()> {
     Ok(())
 }
 
-fn fingerprint(items: &Value) -> Result<String> {
+pub(crate) fn fingerprint(items: &Value) -> Result<String> {
     let mut hash = Sha256::new();
     for item in items.as_array().context("Expected fingerprint items")? {
         let [tag, value] = item
@@ -208,7 +208,7 @@ fn fingerprint(items: &Value) -> Result<String> {
     Ok(hex(&hash.finalize()))
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+pub fn run(args: &[PathBuf]) -> Result<()> {
     ensure!(
         args.is_empty(),
         "Expected fingerprints with a JSON request on stdin"

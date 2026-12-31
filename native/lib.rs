@@ -53,11 +53,43 @@ mod fpslock;
 #[cfg(feo_host_msl)]
 mod friends;
 #[cfg(feo_host_msl)]
+mod front;
+#[cfg(feo_host_msl)]
+mod front_dialog;
+#[cfg(feo_host_msl)]
+mod front_display;
+#[cfg(feo_host_msl)]
+mod front_hdr;
+#[cfg(feo_host_msl)]
+mod front_home;
+#[cfg(feo_host_msl)]
+mod front_hud;
+#[cfg(feo_host_msl)]
+mod front_input;
+#[cfg(feo_host_msl)]
+mod front_prefs;
+#[cfg(feo_host_msl)]
+mod front_settings;
+#[cfg(feo_host_msl)]
+mod front_shot;
+#[cfg(feo_host_msl)]
+mod front_view;
+#[cfg(feo_host_msl)]
 mod fs;
 mod game_profile;
 mod gestures;
 #[cfg(feo_host_msl)]
+mod gl_draw;
+#[cfg(feo_host_msl)]
+mod gl_fixed;
+#[cfg(feo_host_msl)]
+mod gl_raster;
+#[cfg(feo_host_msl)]
+mod gl_shader;
+#[cfg(feo_host_msl)]
 mod gl_state;
+#[cfg(feo_host_msl)]
+mod gl_uniform;
 #[cfg(feo_host_msl)]
 mod glslc;
 mod gmem;
@@ -101,11 +133,23 @@ mod mac_l10n;
 mod mapping;
 #[cfg(feo_host_msl)]
 mod memstat;
+#[cfg(feo_host_msl)]
+mod metal_dirty;
 mod metal_helpers;
 #[cfg(feo_host_msl)]
 mod metal_library;
 #[cfg(feo_host_msl)]
+mod metal_mdx;
+#[cfg(feo_host_msl)]
 mod metal_ops;
+#[cfg(feo_host_msl)]
+mod metal_pending;
+#[cfg(feo_host_msl)]
+mod metal_pool;
+#[cfg(feo_host_msl)]
+mod metal_reports;
+#[cfg(feo_host_msl)]
+mod metal_write;
 #[cfg(feo_host_msl)]
 mod mic;
 #[cfg(feo_host_msl)]
@@ -132,13 +176,27 @@ mod net;
 mod net_backend;
 #[cfg(feo_host_msl)]
 mod nv_bridge;
+#[cfg(feo_host_msl)]
+mod nvn_buffer;
 mod nvn_capture;
+#[cfg(feo_host_msl)]
+mod nvn_commands;
+#[cfg(feo_host_msl)]
+mod nvn_device;
 #[cfg(feo_host_msl)]
 mod nvn_dirty;
 #[cfg(feo_host_msl)]
 mod nvn_owner;
 #[cfg(feo_host_msl)]
+mod nvn_pools;
+#[cfg(feo_host_msl)]
+mod nvn_queue;
+#[cfg(feo_host_msl)]
+mod nvn_sampler;
+#[cfg(feo_host_msl)]
 mod nvn_state;
+#[cfg(feo_host_msl)]
+mod nvn_texture;
 #[cfg(feo_host_msl)]
 mod oe;
 #[cfg(feo_host_msl)]
@@ -223,9 +281,19 @@ mod uemalloc;
 mod vi_host;
 mod video;
 #[cfg(feo_host_msl)]
+mod vk_caps;
+#[cfg(feo_host_msl)]
+mod vk_cmd;
+#[cfg(feo_host_msl)]
+mod vk_desc;
+#[cfg(feo_host_msl)]
+mod vk_format;
+#[cfg(feo_host_msl)]
 mod vk_msl;
 #[cfg(feo_host_msl)]
 mod vk_prepare;
+#[cfg(feo_host_msl)]
+mod vk_record;
 #[cfg(feo_host_msl)]
 mod web_apple;
 #[cfg(feo_host_msl)]

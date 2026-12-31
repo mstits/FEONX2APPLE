@@ -98,13 +98,16 @@ else:
     import build_ipa_from_nsp as api
     assert Path(api.__file__) == root / 'scripts/build_ipa_from_nsp.py'
     modes = []
+    plan = api._driver_plan
+    def trace(stage, **facts):
+        result = plan(stage, **facts)
+        if stage == 'fingerprint':
+            op = facts['op']
+            modes.append((op, result is not None) if op == 'cache' else op)
+        return result
+    api._driver_plan = trace
     def audit(event, args):
-        if event == 'subprocess.Popen' and args[1][1:2] == ['fingerprints']:
-            assert Path(args[0]) == packer
-            modes.append('fingerprints')
-        if event == 'subprocess.Popen' and args[1][1:2] == ['shader-key']:
-            assert Path(args[0]) == packer
-            modes.append(args[1][2])
+        if event == 'subprocess.Popen': raise AssertionError(args[1])
     sys.addaudithook(audit)
 
 # Reuse the same files in an independent interpreter for the staged driver.
@@ -123,7 +126,7 @@ for seed in (0, 1, 2, 3, 5, 6, 10, 11, 12, 31, 32, 63):
     stage = api.fingerprint('stage', ('files', files), ('tree', pkg), False, tool)
     print(seed, key, generated, side, stage)
 if not reference:
-    assert set(modes) == {'package', 'output', 'fingerprints'}, modes
+    assert set(modes) == {'package', 'output', 'items'}, modes
 
 # A warm split reads the original Python stamps. Exercise generated tables
 # and both possible sources of side tables, including a profile that already
@@ -148,7 +151,7 @@ for kind in ('generated', 'side', 'registered'):
         expected = ('cached split', expected_key) if hit else (None, None)
         assert value == expected, (kind, key, value, expected)
         if not reference:
-            assert modes == (['package', 'output'] if hashed else []), (kind, key, modes)
+            assert modes == [('cache', hashed)], (kind, key, modes)
     cache('input', True, True)
     cache('different', False, False)
     cache(None, False, False)
@@ -175,6 +178,7 @@ fn shader_keys() -> Result<()> {
     let packer = runtime.join("dm/mac/feo-pack");
     for (marker, name) in [
         (".feo-pack", "dm/mac/feo-pack"),
+        (".feo-module", "dm/mac/libfeo_module.dylib"),
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
     ] {
         let path = runtime.join(name);

@@ -19,14 +19,21 @@ mod derive;
 mod dirty;
 mod driver_app;
 mod driver_build;
+mod driver_chain;
 mod driver_cli;
+mod driver_external;
+mod driver_fingerprint;
+mod driver_layers;
 mod driver_lib;
 mod driver_main;
 mod driver_modules;
 mod driver_progress;
+mod driver_regions;
+mod driver_reports;
 mod driver_romfs;
 mod driver_split;
 mod driver_stages;
+mod driver_survey;
 mod dump_adapter;
 mod existing_build;
 mod exl;
@@ -34,7 +41,13 @@ mod export;
 mod feedback;
 mod fingerprints;
 mod frame_plan;
+mod front;
+mod gl_draw;
+mod gl_fixed;
+mod gl_raster;
+mod gl_shader;
 mod gl_state;
+mod gl_uniform;
 mod graphics;
 mod guest_order;
 mod guest_registers;
@@ -47,6 +60,7 @@ mod mac_driver;
 mod mac_inputs;
 mod mac_manifest;
 mod media;
+mod metal_driver;
 mod metal_helpers;
 mod metal_jobs;
 mod metal_ops;
@@ -56,7 +70,9 @@ mod module_load;
 mod module_plan;
 mod module_unwind;
 mod nacp_meta;
+mod nup;
 mod nup_label;
+mod nvn_objects;
 mod nvn_state;
 mod profile_guess;
 mod profile_lookup;
@@ -67,42 +83,66 @@ mod pso_archive;
 mod pso_batch;
 mod pso_build;
 mod pso_compiler;
+mod pso_export;
 mod pso_identity;
 mod pso_keys;
+mod pso_libs;
 mod pso_pairs;
 mod pso_planner;
 mod pso_records;
+mod pso_warm;
+mod pso_worker;
 mod rewrite;
 mod rewrite_plan;
 mod ryu_amp_decode;
 mod ryu_ampere;
+mod ryu_ast_optimizer;
 mod ryu_attributes;
+mod ryu_bindless;
 mod ryu_branches;
+mod ryu_cohort;
 mod ryu_decode;
+mod ryu_decode_cfg;
 mod ryu_decoder;
+mod ryu_direct_cbe;
+mod ryu_fence;
+mod ryu_float_patterns;
 mod ryu_folding;
 mod ryu_geometry;
+mod ryu_gmem;
 mod ryu_header;
+mod ryu_hoist;
 mod ryu_job;
 mod ryu_lop3;
+mod ryu_matchers;
 mod ryu_opcode;
 mod ryu_optimizer;
 mod ryu_program;
 mod ryu_registers;
 mod ryu_resources;
+mod ryu_sample_mask;
 mod ryu_simplify;
+mod ryu_spills;
 mod ryu_spirv;
 mod ryu_spirv_types;
+mod ryu_spv_declarations;
 mod ryu_spv_dispatch;
+mod ryu_spv_modes;
 mod ryu_ssa;
 mod ryu_structured;
+mod ryu_xmad;
 mod seen_shaders;
 mod services;
 mod shader;
 mod shader_alpha;
 mod shader_atomic;
 mod shader_batch;
+mod shader_build;
 mod shader_cache;
+mod shader_dryrun;
+mod shader_entry;
+mod shader_extent;
+mod shader_facts;
 mod shader_fetch;
 mod shader_finish;
 mod shader_geometry;
@@ -110,16 +150,30 @@ mod shader_groups;
 mod shader_header;
 mod shader_keys;
 mod shader_logic;
+mod shader_meshstage;
+mod shader_metalwa;
+mod shader_pools;
+mod shader_pull;
 mod shader_reflect;
+mod shader_rewrite;
 mod shader_rows;
+mod shader_side;
+mod shader_storage;
 mod shader_vin;
 mod shader_wide;
+mod shader_wrap;
 mod staging;
 mod tool_probe;
 mod translator;
 mod versions;
+mod vk;
+mod vk_caps;
+mod vk_cmd;
+mod vk_desc;
+mod vk_format;
 mod vk_msl;
 mod vk_prepare;
+mod vk_record;
 
 include!("ported.rs");
 use anyhow::{Context, Result, bail, ensure};
@@ -201,6 +255,10 @@ const PARTS: &[&str] = &[
     "vk_msl",
     "metal_ops",
     "kbd_mac",
+    "metal_driver",
+    "nvn_objects",
+    "front",
+    "vk",
 ];
 fn adapt(tree: &Path, unit: &str) -> Result<()> {
     for rel in [
@@ -225,6 +283,10 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         "vk_msl" => vk_msl::apply(tree),
         "metal_ops" => metal_ops::apply(tree),
         "kbd_mac" => kbd_mac::apply(tree),
+        "metal_driver" => metal_driver::apply(tree),
+        "nvn_objects" => nvn_objects::apply(tree),
+        "front" => front::apply(tree),
+        "vk" => vk::apply(tree),
         "dirty" => dirty::apply(tree),
         "exl" => exl::apply(tree),
         "metal_helpers" => metal_helpers::apply(tree),

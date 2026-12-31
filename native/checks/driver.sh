@@ -46,7 +46,38 @@ done
 cd "$runtime"
 python="$base/python/bin/python3"
 "$python" -B -I "$work/test_nsp_registered_update.py"
-"$python" -B -I "$work/test_nsp_incremental.py" \
+# The Rust split cache skips the package (null), hashes stale bytes
+# ([null, null]), or hashes a hit ([note, digest]). Count both measured
+# outcomes alongside the upstream Python spy on the newly installed package.
+# Assert the actual cache trace and the precomputed digest passed to output.
+sed -e '/^        real_pkg_key = nsp\.package_key$/a\
+        real_plan, trace = nsp._driver_plan, []\
+        def count_plan(stage, **facts):\
+            nonlocal calls\
+            result = real_plan(stage, **facts)\
+            op = facts.get("op")\
+            if stage == "fingerprint" and op in ("cache", "package", "output"):\
+                self.assertEqual(facts["pkg"], self.pkg)\
+                if op == "cache" and result is not None:\
+                    calls += 1\
+                    trace.append((op, (result[0] is not None, result[1])))\
+                else:\
+                    trace.append((op, facts["pkg_key"] if op == "output" else result))\
+            return result\
+        patch = mock.patch.object(nsp, "_driver_plan", count_plan)\
+        patch.start()\
+        self.addCleanup(patch.stop)
+' \
+    -e '/^            self\.assertEqual(calls, 4)$/a\
+            self.assertEqual(trace, [\
+                ("cache", None), ("package", k1), ("output", k1),\
+                ("cache", (True, k1)),\
+                ("cache", (False, None)), ("package", k1), ("output", k1),\
+                ("cache", None)])
+' \
+    "$work/test_nsp_incremental.py" >"$work/incremental_mac.py"
+grep -q '^            self.assertEqual(trace, \[$' "$work/incremental_mac.py"
+"$python" -B -I "$work/incremental_mac.py" \
     ProvisionalVersionSelection ProvisionalModules SplitShaders ShaderToolFiles \
     ShaderProfileKey StreamedFingerprints ExtractAocCleanup \
     CollectNrosDiscovery DlcOnlyShaders ComputeReaderAdditions

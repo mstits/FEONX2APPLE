@@ -52,29 +52,32 @@ fn compose(path: &Path) -> Result<String> {
     crate::pso_build::adapt(&mut script).context("Scheduling Metal builds")?;
     crate::pso_records::adapt(&mut script).context("Publishing Metal prewarm records")?;
     crate::pso_compiler::adapt(&mut script).context("Compiling and merging Metal archives")?;
+    crate::pso_worker::adapt(&mut script).context("Running Metal batch workers")?;
+    crate::pso_libs::adapt(&mut script).context("Staging Metal libraries")?;
+    crate::pso_warm::adapt(&mut script).context("Compiling Metal prewarm batches")?;
+    crate::pso_export::adapt(&mut script).context("Publishing Metal exports")?;
     let anchor = "def _say(msg):";
     ensure!(
         script.matches(anchor).count() == 1,
         "Missing Metal builder entry"
     );
-    let mut helper = String::from(BRIDGE);
-    for source in [
-        include_bytes!("../../packer/src/pso_pairs.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_planner.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_keys.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_archive.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_identity.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_batch.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_compiler.rs").as_slice(),
-        include_bytes!("../../packer/src/metal_jobs.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_build.rs").as_slice(),
-        include_bytes!("../../packer/src/pso_records.rs").as_slice(),
-        include_bytes!("../../packer/src/shader_keys.rs").as_slice(),
-        include_bytes!("../../native/archive.rs").as_slice(),
-    ] {
-        helper.push_str(&format!("# Rust pipeline input {}\n", hash(source)));
-    }
-    helper.push_str("\n\n");
+    // Quick reuse covers the packer, including shared readers. Archive
+    // publication also checks the index writer separately. An index format
+    // change must not discard reusable Metal compiler pieces.
+    let index = hash(
+        concat!(
+            include_str!("../../packer/src/pso_keys.rs"),
+            include_str!("pso_keys.rs")
+        )
+        .as_bytes(),
+    );
+    let helper = format!(
+        "{BRIDGE}# Rust pipeline inputs {} {} {} {}\n_FEO_INDEX = '{index}'\n\n",
+        env!("FEO_PACK_INPUTS"),
+        hash(include_bytes!("../../native/archive.rs")),
+        hash(include_bytes!("../../native/romfs.rs")),
+        hash(include_bytes!("../../shader/src/metal_cut.rs")),
+    );
     script.insert_str(script.find(anchor).unwrap(), &helper);
     Ok(script)
 }

@@ -174,7 +174,7 @@ def published_parts(out, work, arch, most=0, legacy_pipelines=None, trim=''):
         script,
         "            parts_record(work, arch).write_text(parts_text(total,",
         "\n",
-        "            _store_parts(work, arch, total, a.part_pipelines, trim, key)",
+        "            _store_parts(work, arch, total, a.part_pipelines, trim, key + _FEO_INDEX)",
     )?;
     Ok(())
 }

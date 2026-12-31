@@ -52,7 +52,7 @@ fn fixtures(work: &Path) -> Result<()> {
 }
 
 const PROBE: &str = r#"
-import sys
+import json, subprocess, sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,7 +65,13 @@ image = Path('virtual tree.img')
 if not installed:
     driver.romfs_image.pack('guest', image)
 
-calls = []
+calls, requests = [], []
+if installed:
+    plan = driver._driver_plan
+    def trace(stage, **facts):
+        if stage == 'fingerprint': requests.append(facts)
+        return plan(stage, **facts)
+    driver._driver_plan = trace
 def audit(event, args):
     if event == 'subprocess.Popen' and args[1][1:2] == ['fingerprints']:
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
@@ -74,8 +80,15 @@ sys.addaudithook(audit)
 
 def trial(label, *items, env=None):
     calls.clear()
+    requests.clear()
     result = driver.fingerprint(*items, env=env)
-    assert calls == (['fingerprints'] if installed else []), (label, calls)
+    assert not calls, (label, calls)
+    if installed:
+        assert len(requests) == 1 and requests[0]['op'] == 'items', label
+        # Also exercise the standalone command on the identical normalized inputs.
+        check = subprocess.run([root / 'dm/mac/feo-pack', 'fingerprints'], text=True,
+                               input=json.dumps(requests[0]['items']), capture_output=True, check=True)
+        assert check.stdout.strip() == result and calls == ['fingerprints'], label
     assert len(result) == 64 and all(c in '0123456789abcdef' for c in result)
     print(index, label, result)
     return result
@@ -130,7 +143,7 @@ for index in range(int(sys.argv[3])):
 #[test]
 #[ignore = "requires the pinned engine and installed Mac build driver"]
 fn fingerprints() -> Result<()> {
-    let harness = Harness::load(&[])?;
+    let harness = Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let work = tempfile::tempdir()?;
     fixtures(work.path())?;
     let probe = |mode: &str| -> Result<String> {

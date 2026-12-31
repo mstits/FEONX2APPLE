@@ -17,13 +17,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-struct Pipe<'a> {
+pub(super) struct Pipe<'a> {
     input: &'a mut dyn BufRead,
     output: &'a mut dyn Write,
 }
 
-impl Pipe<'_> {
-    fn read<T: DeserializeOwned>(&mut self) -> Result<T> {
+impl<'a> Pipe<'a> {
+    pub(super) fn new(input: &'a mut dyn BufRead, output: &'a mut dyn Write) -> Self {
+        Self { input, output }
+    }
+    pub(super) fn read<T: DeserializeOwned>(&mut self) -> Result<T> {
         let mut line = Vec::new();
         self.input.take(64 << 20).read_until(b'\n', &mut line)?;
         ensure!(
@@ -32,13 +35,13 @@ impl Pipe<'_> {
         );
         Ok(serde_json::from_slice(&line)?)
     }
-    fn send(&mut self, value: impl Serialize) -> Result<()> {
+    pub(super) fn send(&mut self, value: impl Serialize) -> Result<()> {
         serde_json::to_writer(&mut self.output, &value)?;
         self.output.write_all(b"\n")?;
         self.output.flush()?;
         Ok(())
     }
-    fn call<T: DeserializeOwned>(&mut self, value: impl Serialize) -> Result<T> {
+    pub(super) fn call<T: DeserializeOwned>(&mut self, value: impl Serialize) -> Result<T> {
         self.send(value)?;
         self.read()
     }
@@ -80,7 +83,7 @@ enum Request {
     Merge(Merge),
 }
 
-fn compiler_line(why: &str) -> String {
+pub(super) fn compiler_line(why: &str) -> String {
     let normalized = why.replace("\r\n", "\n");
     let mut selected = "";
     for line in normalized.split_terminator([

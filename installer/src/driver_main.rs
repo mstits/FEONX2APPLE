@@ -115,7 +115,46 @@ const FINISH: &str = r#"    dlc_roms = list(map(Path, main_plan('dlc', folder=st
     app_name = extracted_app_name(args.app_name, APP_NAME, game, base, g.get('name'), edition)
 "#;
 
+// Image accounting shares the same no-follow walk used for workspace
+// estimates. Polls are asynchronous, so only paths cross the boundary.
+fn measurements(driver: &mut String) -> Result<()> {
+    for (start, end, body) in [
+        (
+            "def tree_size(d):",
+            "def in_ipython(",
+            r#"def tree_size(d):
+    return tuple(_driver_plan('main', op='tree', root=str(d)))
+
+
+"#,
+        ),
+        (
+            "def romfs_progress(dst, siblings):",
+            "def extract_nup(",
+            r#"def romfs_progress(dst, siblings):
+    parts = [dst / 'RomFS.img.part', *(dst / pack_nup.PROGRAMS / f'{i}.img.part' for i in sorted(siblings))]
+    return lambda: _driver_plan('main', op='progress', parts=parts)
+
+
+"#,
+        ),
+    ] {
+        ensure!(
+            driver.matches(start).count() == 1,
+            "Unexpected measurement hook {start}"
+        );
+        let first = driver.find(start).context("Missing measurement hook")?;
+        let last = first
+            + driver[first..]
+                .find(end)
+                .context("Missing measurement boundary")?;
+        driver.replace_range(first..last, body);
+    }
+    Ok(())
+}
+
 pub(crate) fn adapt(driver: &mut String) -> Result<()> {
+    measurements(driver)?;
     let start = driver
         .find("def _main(args, cleanup):\n")
         .context("Missing build entry")?;

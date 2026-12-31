@@ -14,15 +14,73 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::shader_groups::adapt(script)?;
     crate::job_plan::adapt(script)?;
     crate::cache::adapt(script)?;
-    crate::shader_finish::adapt(script)
+    crate::shader_finish::adapt(script)?;
+    crate::shader_build::adapt(script)?;
+    crate::shader_wrap::adapt_build(script)
 }
 
 fn adapt_reflect(script: &mut String) -> Result<()> {
     crate::shader_reflect::adapt(script)?;
-    crate::ryu_resources::adapt(script)
+    crate::ryu_resources::adapt(script)?;
+    crate::shader_pools::adapt(script)
+}
+
+fn adapt_rewrite(script: &mut String) -> Result<()> {
+    crate::shader_rewrite::adapt(script)?;
+    crate::shader_storage::adapt(script)
 }
 
 const PASSES: &[Pass] = &[
+    (
+        "dmsh_facts.py",
+        "43fb6fc8c654e0f4ce0c989cdbb771cd24fae700c96e461f81f7b5b009a1cae2",
+        crate::shader_facts::adapt,
+    ),
+    (
+        "dmsh_wrap.py",
+        "ccb21b18b7b3ca4571a092e866f4e881e43e5327e15a7dbab92abf63da6c7a1a",
+        crate::shader_wrap::adapt,
+    ),
+    (
+        "c1_guard.py",
+        "76a59f3cae935f50a9041a08cd5fa1ecf867f225acc1d44429d9c6951b68b0b4",
+        crate::shader_extent::adapt_guard,
+    ),
+    (
+        "cb_extent.py",
+        "22c7a55a77af45d018fd63be05f914d684ab692453d06b993fcd99463a503566",
+        crate::shader_extent::adapt,
+    ),
+    (
+        "dmsh_entry.py",
+        "b195d27d7845b0929a848c8013afcbc17204f8209afee52eacd9514360923606",
+        crate::shader_entry::adapt,
+    ),
+    (
+        "dmsh_meshstage.py",
+        "a6b390a67b8c3feb79fcb7b0ebbd98a5dba98ea9e9e5c72ce00b89c8ffd8b7dd",
+        crate::shader_meshstage::adapt,
+    ),
+    (
+        "dmsh_metalwa.py",
+        "c3323db96fa336db57ee4aaaf02ed799620895a7bb4f6772bcecd963623cbd95",
+        crate::shader_metalwa::adapt,
+    ),
+    (
+        "dmsh_pull.py",
+        "6aa216825aa4e1e032fd0a992b5572a3be26c3f884bf859203240086ae7e3106",
+        crate::shader_pull::adapt,
+    ),
+    (
+        "dmsh_rewrite.py",
+        "7114d0fca4e291535c81f2a9887e802766e4b6b66f978a168e3058f44431c8d3",
+        adapt_rewrite,
+    ),
+    (
+        "dmsh_side.py",
+        "267f5a154e1af6cc27abcd74e5c160007fc739e8cd0b85baf4d6ce9cac1956bf",
+        crate::shader_side::adapt,
+    ),
     (
         "dmsh_reflect.py",
         "1404d258c8596b28e8f0982924eaf3de41b61361a39638a1af50e9e5a5934a72",
@@ -222,34 +280,12 @@ del _feo_load_shader
 "#;
 
 fn revision() -> String {
-    let passes = concat!(
-        include_str!("../../Cargo.lock"),
-        include_str!("../../shader/Cargo.toml"),
-        include_str!("../../shader/src/lib.rs"),
-        include_str!("../../shader/src/alpha.rs"),
-        include_str!("../../shader/src/atomic.rs"),
-        include_str!("../../shader/src/fetch.rs"),
-        include_str!("../../shader/src/finish.rs"),
-        include_str!("../../shader/src/geometry.rs"),
-        include_str!("../../shader/src/logic.rs"),
-        include_str!("../../shader/src/reflect.rs"),
-        include_str!("../../shader/src/vin.rs"),
-        include_str!("../../shader/src/wide.rs"),
-        include_str!("../../shader/src/batch.rs"),
-        include_str!("../../shader/src/ryu_header.rs"),
-        include_str!("../../shader/src/cache.rs"),
-        include_str!("../../shader/src/groups.rs"),
-        include_str!("../../shader/src/job_plan.rs"),
-        include_str!("../../shader/src/ryu_decode.rs"),
-        include_str!("../../shader/src/ryu_resources.rs"),
-        include_str!("../../shader/src/ryu_geometry.rs"),
-        include_str!("../../shader/src/feedback.rs"),
-    );
-    hash(format!("{passes}{}", crate::translator::revision()).as_bytes())
+    hash(concat!(env!("FEO_SHADER_INPUTS"), env!("FEO_RYU_INPUTS")).as_bytes())
 }
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
     let tools = tree.join("dm/gfx/tools");
+    crate::shader_dryrun::apply(&tools)?;
     let path = tools.join("dmsh_abi.py");
     let mut abi = pinned(
         &path,
@@ -258,6 +294,7 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
     abi.push_str(BRIDGE);
     crate::shader_groups::adapt_abi(&mut abi)?;
     crate::job_plan::adapt_abi(&mut abi)?;
+    crate::shader_side::adapt_abi(&mut abi)?;
     // code_form() ignores comments. Use a real assignment in the ABI
     // module shared by the per-shader fingerprint and the chain version.
     abi.push_str(&format!("_FEO_SHADER_REVISION = '{}'\n", revision()));
@@ -266,7 +303,7 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         let path = tools.join(file);
         let mut source = pinned(&path, digest)?;
         adapt(&mut source).with_context(|| format!("Adapting {file}"))?;
-        if file != "shader_split.py" {
+        if !matches!(file, "shader_split.py" | "c1_guard.py" | "cb_extent.py") {
             source.insert_str(0, "from dmsh_abi import _feo_shader\n");
         }
         fs::write(path, source)?;

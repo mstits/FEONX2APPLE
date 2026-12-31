@@ -21,8 +21,33 @@ const NO_DIR: u32 = u32::MAX;
 // Limit index memory independently of the size of the game data.
 const MAX_INDEX: u64 = 512 << 20;
 
-fn invalid(reason: &'static str) -> Error {
+fn invalid(reason: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
     Error::new(ErrorKind::InvalidData, reason)
+}
+
+// Container names are bytes. Keep diagnostics unambiguous and bounded even
+// for a damaged string pool or a component containing control characters.
+fn label(bytes: &[u8]) -> String {
+    let prefix = &bytes[..bytes.len().min(1024)];
+    let quote = if prefix.contains(&b'\'') && !prefix.contains(&b'"') {
+        b'"'
+    } else {
+        b'\''
+    };
+    let mut out = String::from("b");
+    out.push(quote as char);
+    for &b in prefix {
+        if b != quote && matches!(b, b'\'' | b'"') {
+            out.push(b as char);
+        } else {
+            out.extend(b.escape_ascii().map(char::from));
+        }
+    }
+    if prefix.len() != bytes.len() {
+        out.push('…');
+    }
+    out.push(quote as char);
+    out
 }
 
 // These offsets always address fixed-width records, established before use.
@@ -39,7 +64,7 @@ pub(super) fn records<'a, const N: usize>(
 ) -> Result<&'a [[u8; N]]> {
     let (rows, _) = data.as_chunks::<N>();
     if count > rows.len() as u64 {
-        return Err(invalid("Truncated NUP inventory"));
+        return Err(invalid("malformed table of contents"));
     }
     let count = count as usize;
     *data = &data[N * count..];
@@ -55,7 +80,7 @@ pub(super) fn name<'a>(row: &[u8], pool: &'a [u8]) -> Result<&'a [u8]> {
     let length = word(row, 4) as usize;
     pool.get(offset..)
         .and_then(|s| s.get(..length))
-        .ok_or_else(|| invalid("Invalid NUP name offset"))
+        .ok_or_else(|| invalid("name out of bounds"))
 }
 
 fn check_tree(
@@ -69,16 +94,20 @@ fn check_tree(
     // unnamed root, so validate component names only on real child edges.
     for slot in slots {
         if u32::from_le_bytes(*slot) as usize >= dirs.len() + files.len() {
-            return Err(invalid("Invalid NUP child index"));
+            return Err(invalid(format!(
+                "child {} out of bounds",
+                u32::from_le_bytes(*slot)
+            )));
         }
     }
+    let mut invalid_name = None;
     for dir in dirs {
-        name(dir, pool)?;
+        let folder = name(dir, pool)?;
         let first = word(dir, 8) as usize;
         let count = word(dir, 12) as usize;
         let children = slots
             .get(first..first + count)
-            .ok_or_else(|| invalid("Invalid NUP folder range"))?;
+            .ok_or_else(|| invalid(format!("folder {} out of bounds", label(folder))))?;
         // Within one folder each name must resolve to exactly one child.
         // Reject file/directory collisions too. Different layers may still
         // replace one another. Keep only one folder's labels during validation.
@@ -94,7 +123,13 @@ fn check_tree(
                 .checked_sub(1 + label.len())
                 .ok_or_else(|| invalid("Excessive NUP folder references"))?;
             if matches!(label, b"" | b"." | b"..") || label.iter().any(|&b| b == 0 || b == b'/') {
-                return Err(invalid("Invalid NUP path component"));
+                // A cycle through an unnamed root should be reported as a cycle.
+                let reason = if child < dirs.len() {
+                    "invalid folder name"
+                } else {
+                    "invalid file name"
+                };
+                invalid_name.get_or_insert((reason, label));
             }
             if count > 1 && !labels.insert(label) {
                 return Err(invalid("Duplicate NUP child name"));
@@ -124,7 +159,12 @@ fn check_tree(
             let child = u32::from_le_bytes(slots[slot]) as usize;
             if child < dirs.len() {
                 match state[child] {
-                    1 => return Err(invalid("Cycle in NUP folders")),
+                    1 => {
+                        return Err(invalid(format!(
+                            "folder {} (index {child}) contains itself (damaged file)",
+                            label(name(&dirs[child], pool)?)
+                        )));
+                    }
                     0 => {
                         state[child] = 1;
                         stack.push((child as u32, 0));
@@ -134,6 +174,9 @@ fn check_tree(
             }
         }
     }
+    if let Some((reason, bytes)) = invalid_name {
+        return Err(invalid(format!("{reason} {}", label(bytes))));
+    }
     Ok(())
 }
 
@@ -142,7 +185,7 @@ fn inventory(toc: &[u8], package_count: u32, metadata: Range<u64>, data: Range<u
         return Err(invalid("Short NUP table of contents"));
     };
     if &head[..4] != b"TOC\x01" || package_count == 0 || word(head, 4) != package_count {
-        return Err(invalid("Invalid NUP package count or table version"));
+        return Err(invalid("malformed table of contents"));
     }
     let packages = records::<PACKAGE>(&mut body, package_count.into())?;
     let dirs = records::<DIRECTORY>(&mut body, wide(head, 8))?;
@@ -152,70 +195,124 @@ fn inventory(toc: &[u8], package_count: u32, metadata: Range<u64>, data: Range<u
     let end = toc.len() as u64;
     let start = end - body.len() as u64;
     if !within(&(start..end), offset, length) || !(offset - start).is_multiple_of(4) {
-        return Err(invalid("Invalid NUP string pool"));
+        return Err(invalid("malformed table of contents"));
     }
     let slots = records::<4>(&mut body, (offset - start) / 4)?;
     let pool = &body[..length as usize];
 
-    for package in packages {
+    for (i, package) in packages.iter().enumerate() {
         let valid_dir = |id: u32| id == NO_DIR || (id as usize) < dirs.len();
-        if package[24] > 4 || package[25] & !1 != 0 || package[26..32] != [0; 6] {
-            return Err(invalid("Unknown NUP package kind or flags"));
+        if package[24] > 4 {
+            return Err(invalid(format!(
+                "package {i} of unknown kind {}",
+                package[24]
+            )));
         }
+        if package[25] & !1 != 0 || package[26..32] != [0; 6] {
+            return Err(invalid(format!(
+                "package {i} has reserved fields or flags set"
+            )));
+        }
+        let size = word(package, 40);
         if word(package, 8) as usize >= dirs.len()
             || !valid_dir(word(package, 12))
             || !valid_dir(word(package, 16))
+            || (size != 0 && !within(&metadata, wide(package, 32), size.into()))
         {
-            return Err(invalid("Invalid NUP package directory"));
-        }
-        let size = word(package, 40);
-        if size != 0 && !within(&metadata, wide(package, 32), size.into()) {
-            return Err(invalid("Invalid NUP package metadata range"));
+            return Err(invalid(format!("package {i} out of bounds")));
         }
     }
     for file in files {
-        name(file, pool)?;
+        let filename = name(file, pool)?;
         let size = wide(file, 8);
         let offset = wide(file, 16);
         let stored = wide(file, 24);
         let codec = file[64];
         if codec > 2 || file[65] != 0 {
-            return Err(invalid("Unsupported NUP file codec or flags"));
+            return Err(invalid(format!(
+                "file {} uses unsupported codec {codec} or codec flags {:#x}",
+                label(filename),
+                file[65]
+            )));
         }
         if size == 0 {
             if offset != 0 || stored != 0 || codec != 0 {
-                return Err(invalid("Unexpected data for empty NUP file"));
+                return Err(invalid(format!("empty file {} with data", label(filename))));
             }
         } else if !offset.is_multiple_of(16)
             || stored == 0
             || !within(&data, offset, stored)
             || (codec == 0 && stored != size)
         {
-            return Err(invalid("Invalid NUP file extent"));
+            return Err(invalid(format!("file {} out of bounds", label(filename))));
         }
     }
     check_tree(dirs, files, slots, pool, toc.len() * 4)
 }
 
-pub(super) fn open(path: &Path) -> Result<(File, Vec<u8>, [u8; 32])> {
+fn grouped(n: u128) -> String {
+    let mut text = n.to_string();
+    for i in (1..text.len()).rev().skip(2).step_by(3) {
+        text.insert(i, ',');
+    }
+    text
+}
+
+pub(super) fn open(path: &Path) -> Result<(File, Vec<u8>, [u8; HEADER])> {
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let stat = file.metadata()?;
     let length = stat.len();
-    if !stat.is_file() || length < HEADER as u64 {
-        return Err(invalid("Expected a complete NUP file"));
+    if !stat.is_file() {
+        return Err(invalid("Expected a regular NUP file"));
+    }
+    if length == 0 {
+        return Err(invalid("empty file"));
+    }
+    if length < HEADER as u64 {
+        return Err(invalid("not a NUP (too short)"));
     }
     let mut h = [0; HEADER];
     file.read_exact_at(&mut h, 0)?;
-    if &h[..4] != b"NUP\x01" || word(&h, 76) != 0 {
-        return Err(invalid("Unsupported NUP version or flags"));
+    if &h[..3] != b"NUP" {
+        return Err(invalid("not a NUP"));
+    }
+    if h[3] != 1 {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("NUP format version {}; this reads version 1", h[3]),
+        ));
     }
     let header = u64::from(u16::from_le_bytes([h[4], h[5]]));
     let off = wide(&h, 8);
     let size = wide(&h, 16);
-    if header < HEADER as u64 || !within(&(header..length), off, size) || size < TOC as u64 {
+    if header < HEADER as u64 || off < header || word(&h, 76) != 0 {
+        return Err(invalid("unsupported NUP header"));
+    }
+    if off == header && wide(&h, 64) != length {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "{} bytes, its header says {} (copied or downloaded partly?)",
+                grouped(length.into()),
+                grouped(wide(&h, 64).into())
+            ),
+        ));
+    }
+    let end = u128::from(off) + u128::from(size);
+    if off != header && end != u128::from(length) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "{} bytes, but its table of contents ends at {} (copied or downloaded partly?)",
+                grouped(length.into()),
+                grouped(end)
+            ),
+        ));
+    }
+    if !within(&(header..length), off, size) || size < TOC as u64 {
         return Err(invalid("Invalid or truncated NUP table of contents"));
     }
     if size > MAX_INDEX {
@@ -223,16 +320,12 @@ pub(super) fn open(path: &Path) -> Result<(File, Vec<u8>, [u8; 32])> {
     }
     let (metadata, data) = if off == header {
         let blob = wide(&h, 56);
-        if wide(&h, 64) != length || !blob.is_multiple_of(16) || blob < off + size || blob > length
-        {
-            return Err(invalid("Incomplete NUP or overlapping data sections"));
+        if !blob.is_multiple_of(16) || blob < off + size || blob > length {
+            return Err(invalid("TOC and data regions overlap"));
         }
         (off + size..length, blob..length)
     } else {
         // Trailing-table producers repurpose both size and blob fields.
-        if off + size != length {
-            return Err(invalid("NUP table does not end at file boundary"));
-        }
         (header..off, header..off)
     };
     let mut toc = Vec::new();
@@ -240,10 +333,12 @@ pub(super) fn open(path: &Path) -> Result<(File, Vec<u8>, [u8; 32])> {
     toc.resize(size as usize, 0);
     file.read_exact_at(&mut toc, off)?;
     if Sha256::digest(&toc)[..] != h[24..56] {
-        return Err(invalid("NUP table of contents failed its SHA-256 check"));
+        return Err(invalid(
+            "table of contents does not match its SHA-256 (damaged file)",
+        ));
     }
     inventory(&toc, word(&h, 72), metadata, data)?;
-    Ok((file, toc, h[24..56].try_into().unwrap()))
+    Ok((file, toc, h))
 }
 
 #[cfg(test)]

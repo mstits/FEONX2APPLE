@@ -304,6 +304,21 @@ pub unsafe extern "C" fn feo_ryu_structured(output: *mut Tables, bytes: i32) -> 
     0
 }
 
+// AstOptimizer uses the same instruction arity as the managed type table.
+pub(super) fn unary(inst: u32) -> Option<i16> {
+    let flags = inst >> 16;
+    let bank = if flags == 0 {
+        0
+    } else {
+        1 + (flags & 3) as usize
+    };
+    Some(
+        TABLES.instructions[bank]
+            .get((inst & 0xffff) as usize)?
+            .unary,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

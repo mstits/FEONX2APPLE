@@ -6,7 +6,7 @@ use crate::{
     metadata::regular,
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json, to_value};
+use serde::Serialize;
 use std::{
     collections::HashMap,
     os::unix::fs::FileExt,
@@ -62,7 +62,7 @@ pub(crate) fn updates(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
     Ok(paths.entries)
 }
 
-fn complete(src: &Path) -> Result<bool> {
+pub(crate) fn complete(src: &Path) -> Result<bool> {
     Ok(directory(src)? && code(src)?.is_some() && directory(&src.join("romfs"))?)
 }
 
@@ -171,9 +171,7 @@ fn addons(root: &Path, owner: u64, aoc: u64) -> Result<Vec<(u64, PathBuf)>> {
     Ok(result.entries)
 }
 
-fn scan(root: &Path) -> Result<Value> {
-    dump::folder(root)?;
-    let programs = programs(root)?;
+pub(crate) fn base(root: &Path, programs: &[(u64, PathBuf, u64)]) -> Result<Option<PathBuf>> {
     let named = root.join("base");
     let base = if let Some((_, path, _)) = programs.first() {
         Some(path.clone())
@@ -184,19 +182,41 @@ fn scan(root: &Path) -> Result<Value> {
     } else {
         None
     };
+    Ok(base)
+}
+
+pub(crate) fn source<'a>(
+    base: &'a Option<PathBuf>,
+    newest: &[&'a (u64, PathBuf)],
+) -> Result<Option<&'a PathBuf>> {
+    // A base can supply only code when an update supplies its RomFS.
+    // With no base, take the latest update that supplies both.
+    for path in base.iter().chain(newest.iter().map(|(_, p)| p)) {
+        if directory(&path.join("romfs"))? && (base.is_some() || code(path)?.is_some()) {
+            return Ok(Some(base.as_ref().unwrap_or(path)));
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Serialize)]
+pub(crate) struct Inventory {
+    pub app: u64,
+    pub aoc_base: u64,
+    pub base: Option<PathBuf>,
+    pub updates: Vec<(u64, PathBuf)>,
+    pub dlc: Vec<(u64, PathBuf)>,
+    pub programs: Vec<(u64, PathBuf, u64)>,
+}
+
+pub(crate) fn scan(root: &Path) -> Result<Inventory> {
+    dump::folder(root)?;
+    let programs = programs(root)?;
+    let base = base(root, &programs)?;
     let updates = updates(root)?;
     let mut newest: Vec<_> = updates.iter().collect();
     newest.sort_unstable_by_key(|(n, _)| std::cmp::Reverse(*n));
-    // A base can supply only code when an update supplies its RomFS.
-    // With no base, take the latest update that supplies both.
-    let mut source = None;
-    for path in base.iter().chain(newest.iter().map(|(_, p)| p)) {
-        if directory(&path.join("romfs"))? && (base.is_some() || code(path)?.is_some()) {
-            source = Some(base.as_ref().unwrap_or(path));
-            break;
-        }
-    }
-    let source = source.with_context(|| format!("{}: no base/exefs/main.npdm with a RomFS in base/ or updates/<version>/, nor exefs/main.npdm and romfs in the folder or in updates/<version>/", root.display()))?;
+    let source = source(&base, &newest)?.with_context(|| format!("{}: no base/exefs/main.npdm with a RomFS in base/ or updates/<version>/, nor exefs/main.npdm and romfs in the folder or in updates/<version>/", root.display()))?;
     let app = match programs.first() {
         Some((_, _, id)) => *id,
         None => program_id(&source.join("exefs/main.npdm"))?,
@@ -209,16 +229,20 @@ fn scan(root: &Path) -> Result<Value> {
     let sources = newest.into_iter().map(|(_, p)| p).chain(&base);
     let (owner, aoc_base) = identities(app, sources)?;
     let dlc = addons(root, owner, aoc_base)?;
-    Ok(json!({
-        "app": app, "aoc_base": aoc_base, "base": to_value(base)?,
-        "updates": to_value(updates)?, "dlc": to_value(dlc)?, "programs": to_value(programs)?
-    }))
+    Ok(Inventory {
+        app,
+        aoc_base,
+        base,
+        updates,
+        dlc,
+        programs,
+    })
 }
 
 pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     let [root] = args else {
         bail!("Expected one dump directory")
     };
-    println!("{}", scan(root)?);
+    println!("{}", serde_json::to_string(&scan(root)?)?);
     Ok(())
 }

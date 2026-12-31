@@ -79,16 +79,16 @@ unsafe extern "C" {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct Front {
-    slot_of: extern "C" fn(Object) -> i32,
-    join: extern "C" fn(Object, Text) -> i32,
-    leave: extern "C" fn(Object, i32),
-    can_input: extern "C" fn() -> i32,
-    prompt_phase: extern "C" fn() -> u32,
-    prompt_poll: extern "C" fn() -> i32,
-    prompt_key: extern "C" fn(i32, i32),
-    on_activity: extern "C" fn(),
-    publish: extern "C" fn(i32, u64, i32, i32, i32, i32),
-    keys: *const [i8; 128],
+    pub(crate) slot_of: extern "C" fn(Object) -> i32,
+    pub(crate) join: extern "C" fn(Object, Text) -> i32,
+    pub(crate) leave: extern "C" fn(Object, i32),
+    pub(crate) can_input: extern "C" fn() -> i32,
+    pub(crate) prompt_phase: extern "C" fn() -> u32,
+    pub(crate) prompt_poll: extern "C" fn() -> i32,
+    pub(crate) prompt_key: extern "C" fn(i32, i32),
+    pub(crate) on_activity: extern "C" fn(),
+    pub(crate) publish: extern "C" fn(i32, u64, i32, i32, i32, i32),
+    pub(crate) keys: *const [i8; 128],
 }
 const _: () = assert!(size_of::<Front>() == 80 && size_of::<KeyState>() == 132);
 

@@ -85,7 +85,8 @@ pub(super) enum Image {
     Folder(PathBuf),
 }
 
-fn tree_bytes(root: PathBuf) -> Result<u64> {
+pub(crate) fn tree_size(root: PathBuf) -> Result<(u64, u64)> {
+    let mut count = 0_u64;
     let mut total = 0_u64;
     let mut pending = vec![root];
     while let Some(dir) = pending.pop() {
@@ -95,28 +96,30 @@ fn tree_bytes(root: PathBuf) -> Result<u64> {
         for entry in entries.flatten() {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 pending.push(entry.path());
-            } else if let Ok(meta) = entry.metadata() {
+            } else {
+                count += 1;
+                let Ok(meta) = entry.metadata() else { continue };
                 total = total
                     .checked_add(meta.len())
                     .context("Folder size overflow")?;
             }
         }
     }
-    Ok(total)
+    Ok((count, total))
 }
 
 fn measure(images: Vec<(String, Image)>, siblings: Vec<PathBuf>) -> Result<Value> {
     // Each version includes the same set of sibling images. Walk those
     // trees only once, regardless of the number of versions in a profile.
     let shared = siblings.into_iter().try_fold(0_u64, |sum, dir| {
-        sum.checked_add(tree_bytes(dir)?)
+        sum.checked_add(tree_size(dir)?.1)
             .context("Sibling image size overflow")
     })?;
     let mut totals = json!({});
     for (v, image) in images {
         let bytes = match image {
             Image::Measured(size) => size,
-            Image::Folder(path) => tree_bytes(path)?,
+            Image::Folder(path) => tree_size(path)?.1,
         };
         totals[v] = json!(bytes.checked_add(shared).context("Image size overflow")?);
     }
@@ -147,6 +150,12 @@ fn dlc_images(folder: &Path) -> Result<Vec<PathBuf>> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Request {
+    Tree {
+        root: PathBuf,
+    },
+    Progress {
+        parts: Vec<PathBuf>,
+    },
     Program {
         index: String,
         explicit: bool,
@@ -372,6 +381,23 @@ impl Request {
                     ],
                     mount
                 ])
+            }
+            Self::Tree { root } => json!(tree_size(root)?),
+            Self::Progress { parts } => {
+                // Count only completed predecessors of the current .part
+                // image. Later siblings can be left over from an old build.
+                let Some((i, active)) = parts
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, p)| p.metadata().ok().map(|m| (i, m.len())))
+                else {
+                    return Ok(Value::Null);
+                };
+                let done = parts[..i].iter().try_fold(active, |n, p| {
+                    n.checked_add(p.with_extension("").metadata()?.len())
+                        .context("Image size overflow")
+                })?;
+                json!({"done":done})
             }
             Self::Schedule {
                 source,

@@ -18,12 +18,34 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, BufRead, Write},
     os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 use tempfile::NamedTempFile;
+
+// The split worker still accepts the original line protocol. The installed
+// driver also runs the library plans directly through the module dylib.
+pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+    ensure!(args.is_empty(), "Unexpected shader driver argument");
+    let mut session = crate::driver_lib::Session::default();
+    let mut out = io::stdout().lock();
+    for row in io::stdin().lock().lines() {
+        let row = row?;
+        let response = match serde_json::from_str(&row)
+            .map_err(anyhow::Error::from)
+            .and_then(|job| session.request(job, Request::plan))
+        {
+            Ok(value) => json!({"value":value}),
+            Err(err) => json!({"error":format!("{err:#}")}),
+        };
+        serde_json::to_writer(&mut out, &response)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    }
+    Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]

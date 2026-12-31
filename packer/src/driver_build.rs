@@ -10,6 +10,9 @@ use std::{
 };
 
 #[derive(Deserialize)]
+enum NoSplit {}
+
+#[derive(Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
 enum Request {
     Target {
@@ -56,6 +59,18 @@ enum Request {
     Main(crate::driver_main::Request),
     Mac(Box<crate::driver_app::Request>),
     DriverStep(crate::driver_stages::Step),
+    Chain(Box<crate::driver_chain::Request>),
+    External(Box<crate::driver_external::Request>),
+    Fingerprint(Box<crate::driver_fingerprint::Request>),
+    Layers(Box<crate::driver_layers::Request>),
+    Regions(Box<crate::driver_regions::Request>),
+    Reports(Box<crate::driver_reports::Request>),
+    Survey(Box<crate::driver_survey::Request>),
+    Library {
+        job: Box<crate::driver_lib::Job<NoSplit>>,
+        #[serde(default)]
+        counters: crate::driver_lib::Session,
+    },
 }
 
 fn title(s: &str, flag: &str) -> Result<Option<u64>> {
@@ -343,6 +358,17 @@ fn plan(bytes: &[u8]) -> Result<Value> {
         Request::Main(request) => request.plan(),
         Request::Mac(request) => request.plan(),
         Request::DriverStep(step) => step.advance(),
+        Request::Chain(request) => request.plan(),
+        Request::External(request) => request.plan(),
+        Request::Fingerprint(request) => request.plan(),
+        Request::Layers(request) => request.plan(),
+        Request::Regions(request) => request.plan(),
+        Request::Reports(request) => request.plan(),
+        Request::Survey(request) => request.plan(),
+        Request::Library { job, mut counters } => {
+            let value = counters.request(*job, |never| match never {})?;
+            Ok(json!([value, counters]))
+        }
     }
 }
 

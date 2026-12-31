@@ -125,7 +125,7 @@ fn parent(path: &Path) -> Result<&Path> {
     Ok(dir)
 }
 
-fn write_changed(path: &Path, text: &str) -> Result<()> {
+pub(super) fn write_changed(path: &Path, text: &str) -> Result<()> {
     let dir = parent(path)?;
     if existing(path)?.is_some()
         && read_text(path, text.len() as u64 * 2).is_ok_and(|old| old == text)
@@ -425,7 +425,7 @@ fn outputs(out: &Path, work: &Path, archs: &[String]) -> Result<Value> {
     Ok(json!({"files":files, "keys":keys}))
 }
 
-fn compact(src: &Path, dst: &Path, maximum: u64) -> Result<()> {
+pub(super) fn compact(src: &Path, dst: &Path, maximum: u64) -> Result<()> {
     let source = existing(src)?.context("Missing archive")?;
     let previous = existing(dst)?;
     if src != dst

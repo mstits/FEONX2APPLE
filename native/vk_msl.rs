@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nxnative contributors
-//! Runtime Vulkan fallback. The C++ shim owns the SPIRV-Cross objects and
-//! catches exceptions. All per-entry data lives in one translation context.
+//! Runtime Vulkan fallback. Rust plans all compiler options, registrations and
+//! output records. The pinned library is C++ only. Its objects and exceptions
+//! stay in vk_spirv.cpp, which borrows the plan for a single compile call.
 use std::{
     ffi::{CStr, c_void},
     ptr, slice,
@@ -49,40 +50,159 @@ struct Output {
     error: [u8; 256],
 }
 
-// Shared only with the installer-generated shim. NONE denotes an absent
-// binding. The shim fills used/arg_used/pc_used after comp.compile().
+// Shared with vk_spirv.cpp. NONE denotes an absent slot or optional override.
+#[repr(C)]
+struct EntryOptions {
+    name: *const u8,
+    active_only: bool,
+    query_workgroup: bool,
+    flip_y: bool,
+}
+
 #[repr(C)]
 struct Input {
     set: u32,
     binding: u32,
-    kind: u32,
+    group: u32,
     dimensions: u32,
     count: u32,
 }
+
+// The last two fields are private to Rust. Using a common stride keeps
+// each descriptor in a single allocation from reflection through reporting.
 #[repr(C)]
+#[derive(Default)]
 struct Binding {
     set: u32,
     binding: u32,
-    kind: u32,
     count: u32,
     slot: u32,
-    dynamic_index: u32,
+    texture: u32,
+    sampler: u32,
     used: u32,
+    kind: u8,
+    dynamic_index: u32,
 }
+
 #[repr(C)]
-struct Layout {
+#[derive(Clone, Copy, Default)]
+struct Dynamic {
+    set: u32,
+    binding: u32,
+    index: u32,
+}
+
+#[repr(C)]
+struct Plan {
     bindings: *mut Binding,
     count: usize,
-    arg: [u32; 8],
-    pc: u32,
-    dynamic: u32,
-    arg_used: u32,
-    pc_used: u32,
+    argument_start: usize,
+    discrete: [u32; 8],
+    discrete_count: u32,
+    dynamic: [Dynamic; 32],
+    dynamic_count: u32,
+    offsets: u32,
+    platform: u32,
+    major: u32,
+    minor: u32,
+    tier: u32,
+    decorations: bool,
+    one_as_two: bool,
+    native_texels: bool,
+    argument_buffers: bool,
 }
 const _: () = {
     assert!(size_of::<Resource>() == 10 && size_of::<Entry>() == 120 && size_of::<Output>() == 272);
-    assert!(size_of::<Input>() == 20 && size_of::<Binding>() == 28 && size_of::<Layout>() == 64);
+    assert!(
+        size_of::<Input>() == 20 && size_of::<EntryOptions>() == 16 && size_of::<Binding>() == 36
+    );
+    assert!(size_of::<Plan>() == 472 && std::mem::offset_of!(Plan, offsets) == 448);
 };
+
+#[derive(Default)]
+struct Layout {
+    arg: [u32; 8],
+    pc: u32,
+    dynamic: u32,
+    descriptors: usize,
+}
+
+// Checked against the corresponding SPIRV-Cross constants by vk_spirv.cpp.
+const ARGUMENT_BUFFER: u32 = !3;
+const PUSH_SET: u32 = !0;
+const PUSH_BINDING: u32 = 0;
+
+impl Layout {
+    fn compiler_plan(&self, bindings: &mut Vec<Binding>) -> Result<Plan> {
+        // MSL 2.3 on macOS, argument buffer tier 1. Match offline vk_shaders.
+        let arguments = self.arg.iter().filter(|&&slot| slot != NONE).count();
+        let mut plan = Plan {
+            bindings: ptr::null_mut(),
+            count: 0,
+            argument_start: 0,
+            discrete: [0; 8],
+            discrete_count: 0,
+            dynamic: [Dynamic::default(); 32],
+            dynamic_count: 0,
+            offsets: self.dynamic,
+            platform: 1,
+            major: 2,
+            minor: 3,
+            tier: if arguments != 0 { 0 } else { NONE },
+            decorations: true,
+            one_as_two: true,
+            native_texels: true,
+            argument_buffers: arguments != 0,
+        };
+
+        // Append special bindings after the descriptors so that planning
+        // never needs to shift them. The shim registers the argument suffix
+        // first, followed by dynamic offsets, descriptors and push constants.
+        bindings
+            .try_reserve(arguments + usize::from(self.pc != NONE))
+            .map_err(|_| OOM)?;
+        for b in bindings.iter_mut() {
+            b.texture = b.slot;
+            b.sampler = b.slot;
+            if b.dynamic_index != NONE {
+                // plan() bounds the number of dynamic entries at 32.
+                plan.dynamic[b.dynamic_index as usize] = Dynamic {
+                    set: b.set,
+                    binding: b.binding,
+                    index: b.dynamic_index,
+                };
+                plan.dynamic_count += 1;
+            }
+        }
+        if self.pc != NONE {
+            bindings.push(Binding {
+                set: PUSH_SET,
+                binding: PUSH_BINDING,
+                slot: self.pc,
+                ..Binding::default()
+            });
+        }
+        plan.argument_start = bindings.len();
+        if plan.argument_buffers {
+            for (set, &slot) in self.arg.iter().enumerate() {
+                if slot == NONE {
+                    plan.discrete[plan.discrete_count as usize] = set as u32;
+                    plan.discrete_count += 1;
+                } else {
+                    bindings.push(Binding {
+                        set: set as u32,
+                        binding: ARGUMENT_BUFFER,
+                        slot,
+                        ..Binding::default()
+                    });
+                }
+            }
+        }
+        plan.count = bindings.len();
+        plan.bindings = bindings.as_mut_ptr();
+        Ok(plan)
+    }
+}
 
 #[derive(Default, Clone, Copy)]
 struct Counts {
@@ -119,7 +239,7 @@ fn argument_sets(bindings: &[Binding], push: bool) -> Result<[bool; 8]> {
     let mut sets = [Counts::default(); 8];
     for b in bindings {
         let s = &mut sets[b.set as usize];
-        match b.kind as u8 {
+        match b.kind {
             b'u' | b'b' => s.buffer += b.count,
             b't' => s.texture += b.count,
             b's' => s.sampler += b.count,
@@ -200,11 +320,14 @@ fn plan(input: &[Input], push_count: usize, bindings: &mut Vec<Binding>) -> Resu
         let item = Binding {
             set: r.set,
             binding: r.binding,
-            kind: r.kind,
+            // Flattened ShaderResources lists: uniform, storage, separate image,
+            // storage image, separate sampler, combined image sampler.
+            kind: *b"ubttsc"
+                .get(r.group as usize)
+                .ok_or(&b"invalid reflection group"[..])?,
             count,
-            slot: 0,
             dynamic_index: NONE,
-            used: 0,
+            ..Binding::default()
         };
         let i = &mut indices[(r.set * 128 + r.binding) as usize];
         if *i == u16::MAX {
@@ -221,7 +344,7 @@ fn plan(input: &[Input], push_count: usize, bindings: &mut Vec<Binding>) -> Resu
     let mut dynamic_count = 0;
     for b in bindings.iter_mut() {
         let set = b.set as usize;
-        let kind = b.kind as u8;
+        let kind = b.kind;
         if chosen[set] {
             if kind == b'c' {
                 return Err(b"combined image sampler in argument buffer not supported");
@@ -247,17 +370,26 @@ fn plan(input: &[Input], push_count: usize, bindings: &mut Vec<Binding>) -> Resu
         return Err(EXCEEDED);
     }
     Ok(Layout {
-        bindings: bindings.as_mut_ptr(),
-        count: bindings.len(),
         arg,
         pc,
         dynamic,
-        arg_used: 0,
-        pc_used: 0,
+        descriptors: bindings.len(),
     })
 }
 
 fn resources(bindings: &[Binding], layout: &Layout, msl: &[u8]) -> Result<Vec<Resource>> {
+    // The bridge writes usage flags in place. Special bindings follow
+    // the descriptors and use reserved SPIRV-Cross set and binding IDs.
+    let (bindings, special) = bindings.split_at(layout.descriptors);
+    let mut arg_used = 0u32;
+    let mut pc_used = false;
+    for b in special {
+        if b.set == PUSH_SET {
+            pc_used = b.used != 0;
+        } else {
+            arg_used |= b.used << b.set;
+        }
+    }
     let mut out = Vec::new();
     // At most one normal record per binding, one per dynamic offset and
     // one each for the push constant and dynamic offsets buffers.
@@ -269,7 +401,7 @@ fn resources(bindings: &[Binding], layout: &Layout, msl: &[u8]) -> Result<Vec<Re
         ..Resource::default()
     };
     let record = |b: &Binding| Resource {
-        kind: b.kind as u8,
+        kind: b.kind,
         set: b.set as u8,
         slot: b.slot as u8,
         binding: b.binding as u16,
@@ -281,13 +413,13 @@ fn resources(bindings: &[Binding], layout: &Layout, msl: &[u8]) -> Result<Vec<Re
             out.push(record(b));
         }
     }
-    if layout.pc_used != 0 {
+    if pc_used {
         out.push(single(b'p', layout.pc));
     }
     for b in bindings {
-        if b.used != 0 && layout.arg_used & (1 << b.set) != 0 {
+        if b.used != 0 && arg_used & (1 << b.set) != 0 {
             out.push(Resource {
-                kind: (b.kind as u8).to_ascii_uppercase(),
+                kind: b.kind.to_ascii_uppercase(),
                 slot: layout.arg[b.set as usize] as u8,
                 arg_id: b.slot as u16,
                 ..record(b)
@@ -412,6 +544,7 @@ struct Translation {
     last_error: &'static [u8],
     name: [u8; 56],
     bindings: Vec<Binding>,
+    layout: Layout,
 }
 
 impl Translation {
@@ -460,10 +593,10 @@ impl Translation {
         Ok(())
     }
 
-    fn finish(&mut self, layout: &Layout, source: &[u8]) -> Result<()> {
+    fn finish(&mut self, source: &[u8]) -> Result<()> {
         let entry = unsafe { &mut *self.output.entries.add(self.output.count as usize) };
         let msl = precise(source)?;
-        let used = resources(&self.bindings, layout, &msl)?;
+        let used = resources(&self.bindings, &self.layout, &msl)?;
         let dual = if entry.stage == 1 {
             let name = self.name.split(|b| *b == 0).next().unwrap_or_default();
             dual_source(&msl, name)?
@@ -519,14 +652,23 @@ unsafe extern "C" fn feo_vk_msl_begin(
     name: *const u8,
     len: usize,
     model: u32,
-) -> *const u8 {
+    options: *mut EntryOptions,
+) -> bool {
     let ctx = unsafe { &mut *ctx };
     let name = unsafe { slice::from_raw_parts(name, len) };
     if let Err(error) = ctx.begin(total, name, model) {
         ctx.last_error = error;
-        return ptr::null();
+        return false;
     }
-    ctx.name.as_ptr()
+    unsafe {
+        options.write(EntryOptions {
+            name: ctx.name.as_ptr(),
+            active_only: total > 1,
+            query_workgroup: model == 5,
+            flip_y: model == 0,
+        });
+    }
+    true
 }
 
 #[unsafe(no_mangle)]
@@ -557,7 +699,7 @@ unsafe extern "C" fn feo_vk_msl_plan(
     input: *const Input,
     count: usize,
     push: usize,
-    layout: *mut Layout,
+    output: *mut Plan,
 ) -> bool {
     let ctx = unsafe { &mut *ctx };
     let input = if count == 0 {
@@ -565,9 +707,13 @@ unsafe extern "C" fn feo_vk_msl_plan(
     } else {
         unsafe { slice::from_raw_parts(input, count) }
     };
-    match plan(input, push, &mut ctx.bindings) {
+    let plan = plan(input, push, &mut ctx.bindings).and_then(|layout| {
+        ctx.layout = layout;
+        ctx.layout.compiler_plan(&mut ctx.bindings)
+    });
+    match plan {
         Ok(value) => {
-            unsafe { layout.write(value) };
+            unsafe { output.write(value) };
             true
         }
         Err(error) => {
@@ -578,15 +724,10 @@ unsafe extern "C" fn feo_vk_msl_plan(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_msl_finish(
-    ctx: *mut Translation,
-    layout: *const Layout,
-    source: *const u8,
-    len: usize,
-) {
+unsafe extern "C" fn feo_vk_msl_finish(ctx: *mut Translation, source: *const u8, len: usize) {
     let ctx = unsafe { &mut *ctx };
     let source = unsafe { slice::from_raw_parts(source, len) };
-    if let Err(error) = ctx.finish(unsafe { &*layout }, source) {
+    if let Err(error) = ctx.finish(source) {
         let entry = unsafe { &mut *ctx.output.entries.add(ctx.output.count as usize) };
         unsafe { release(entry) };
         ctx.last_error = error;
@@ -626,6 +767,7 @@ unsafe extern "C" fn vk_spirv_translate(
         last_error: b"SPIR-V module has no entry points",
         name: [0; 56],
         bindings: Vec::new(),
+        layout: Layout::default(),
     };
     let mut exception = [0; 256];
     let error: &[u8] = if code.is_null()

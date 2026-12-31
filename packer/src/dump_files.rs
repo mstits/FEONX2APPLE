@@ -83,7 +83,7 @@ pub(crate) fn control(src: &Path, app: u64) -> Result<Option<PathBuf>> {
     nacp(&control_dirs(src, id >> 56 == 4)?)
 }
 
-fn pick_icon(dir: &Path) -> Result<Option<PathBuf>> {
+pub(crate) fn pick_icon(dir: &Path) -> Result<Option<PathBuf>> {
     for label in LABELS {
         let name = format!("icon_{}.dat", label.replace(' ', ""));
         if let Some(path) = file(dir.join(name))? {
@@ -134,7 +134,7 @@ pub(crate) fn stage_modules(src: &Path, exefs: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn stage_control(src: &Path, out: &Path, ounce: bool) -> Result<()> {
+pub(crate) fn sources(src: &Path, ounce: bool) -> Result<[Option<PathBuf>; 2]> {
     let dirs = control_dirs(src, ounce)?;
 
     // A partial edition directory can supply one file without the other.
@@ -149,6 +149,11 @@ pub(crate) fn stage_control(src: &Path, out: &Path, ounce: bool) -> Result<()> {
     if icon.is_none() {
         icon = file(src.join("icon.jpg"))?;
     }
+    Ok([nacp, icon])
+}
+
+pub(crate) fn stage_control(src: &Path, out: &Path, ounce: bool) -> Result<()> {
+    let [nacp, icon] = sources(src, ounce)?;
     for (source, dest) in [(nacp, "control.nacp"), (icon, "icon.jpg")] {
         if let Some(source) = source {
             files::transfer(&source, &out.join(dest))?;

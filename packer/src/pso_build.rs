@@ -2,7 +2,11 @@
 //! Coordinate offline Metal builds. A single session schedules the render
 //! groups, waits for them to finish, then schedules the cheaper compute jobs.
 //! Only the compiler callbacks and temporary Metal files live in the driver.
-use crate::shader_keys::{digest, hex};
+use crate::{
+    pso_compiler::Pipe,
+    pso_worker::{Cache, Report},
+    shader_keys::{digest, hex},
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json, ser::Formatter};
@@ -120,7 +124,7 @@ fn run_key(run: Run) -> Result<Value> {
     Ok(Value::String(hex(&Sha256::digest(&data))))
 }
 
-fn current(work: &Path, arch: &str, key: &str, tag: &str, piece: bool) -> bool {
+pub(super) fn current(work: &Path, arch: &str, key: &str, tag: &str, piece: bool) -> bool {
     if piece
         && !work
             .join(format!("{arch}.mtl4a"))
@@ -197,7 +201,6 @@ fn groups(counts: [usize; 2], sizes: [usize; 2]) -> Result<Vec<Group>> {
 type Base = [String; 4];
 type Compute = Vec<String>;
 type Function = [String; 2];
-type Sparse = (String, Vec<String>);
 
 #[derive(Deserialize)]
 struct Build {
@@ -205,15 +208,7 @@ struct Build {
     computes: Vec<Compute>,
     sizes: [usize; 2],
     workers: [i64; 2],
-}
-
-#[derive(Deserialize)]
-struct Report {
-    index: usize,
-    failed: Vec<Base>,
-    kernels: Vec<Compute>,
-    sparse: Vec<Sparse>,
-    recovered: Vec<Function>,
+    cache: Option<Cache>,
 }
 
 #[derive(Default)]
@@ -302,6 +297,9 @@ fn send(output: &mut dyn Write, value: impl Serialize) -> Result<()> {
 fn schedule(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
     let build: Build = read(input)?;
     let groups = groups([build.bases.len(), build.computes.len()], build.sizes)?;
+    if let Some(cache) = &build.cache {
+        cache.prepare(groups.iter().map(|g| g.name.as_str()))?;
+    }
     let split = groups.partition_point(|g| g.render);
     let mut workers = build.workers.map(|v| v.max(1) as usize);
     workers[0] = workers[0].min(split);
@@ -323,7 +321,19 @@ fn schedule(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
                 next += 1;
             }
             send(output, ("jobs", jobs))?;
-            let finished: Vec<Report> = read(input)?;
+            let finished: Vec<Report> = if let Some(cache) = &build.cache {
+                let mut pipe = Pipe::new(input, output);
+                let completed: Vec<(usize, bool, Vec<Function>)> = pipe.read()?;
+                let mut results = Vec::with_capacity(completed.len());
+                for item in completed {
+                    ensure!(running.contains(&item.0), "Unexpected Metal worker result");
+                    let group = &groups[item.0];
+                    results.push(cache.finish(&mut pipe, &group.name, group.render, item)?);
+                }
+                results
+            } else {
+                read(input)?
+            };
             ensure!(!finished.is_empty(), "Missing Metal worker result");
             for report in finished {
                 let i = report.index;

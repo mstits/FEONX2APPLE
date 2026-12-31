@@ -3,19 +3,17 @@
 use anyhow::{Context, Result, ensure};
 
 const BRIDGE: &str = r#"@contextlib.contextmanager
-def _library_stage():
+def _split_stage():
     try:
         proc = subprocess.Popen([_FEO_PACK, 'driver-lib'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 encoding='utf-8', errors='replace')
     except OSError as error: raise BuildError(str(error)) from error
     with proc:
-        lock = threading.Lock()  # ShaderWatch runs on the progress thread
         def ask(op, **fields):
             try:
-                with lock:
-                    proc.stdin.write(json.dumps(dict(op=op, **fields), default=os.fspath, separators=(',', ':')) + '\n')
-                    proc.stdin.flush()
-                    reply = json.loads(proc.stdout.readline())
+                proc.stdin.write(json.dumps(dict(op=op, **fields), default=os.fspath, separators=(',', ':')) + '\n')
+                proc.stdin.flush()
+                reply = json.loads(proc.stdout.readline())
                 if 'error' in reply: raise BuildError(reply['error'])
                 return reply['value']
             except (OSError, ValueError, KeyError, TypeError) as error:
@@ -24,8 +22,25 @@ def _library_stage():
     if proc.returncode: raise BuildError(f'Shader driver exited with code {proc.returncode}')
 
 
+def _split_call(op, **fields):
+    with _split_stage() as ask: return ask(op, **fields)
+
+
 def _library_call(op, **fields):
-    with _library_stage() as ask: return ask(op, **fields)
+    return _driver_plan('library', job=dict(op=op, **fields))[0]
+
+
+@contextlib.contextmanager
+def _library_stage():
+    # Only PSO lines carry counters. Other requests, including asynchronous
+    # progress polls, are independent and never need a shared lock.
+    counters = {}
+    def ask(op, **fields):
+        nonlocal counters
+        if op != 'pso_line': return _library_call(op, **fields)
+        report, counters = _driver_plan('library', job=dict(op=op, **fields), counters=counters)
+        return report
+    yield ask
 
 
 class ShaderWatch:
@@ -193,7 +208,7 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
             .with_context(|| format!("Missing Mac shader driver boundary {end}"))?;
         driver.replace_range(i..j, body);
     }
-    // Keep a single worker for the plan, progress polls and completion.
+    // Scope the plan, progress polls and completion as one stage.
     let start = driver.find(NVN).context("Missing shader plan")?;
     let end = start
         + driver[start..]
@@ -208,6 +223,8 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
         scoped.push('\n');
     }
     driver.replace_range(start..end, &scoped);
+    let index = crate::hash(include_bytes!("../../packer/src/image_index.rs"));
+    driver.push_str(&format!("\n# Rust image index {index}\n"));
     let digest = crate::hash(include_bytes!("../../packer/src/driver_lib.rs"));
     driver.push_str(&format!("\n# Rust shader driver {digest}\n"));
     Ok(())

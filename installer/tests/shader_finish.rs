@@ -32,7 +32,7 @@ def load(file, names):
     exec(compile(ast.Module(funcs, []), file, 'exec'), globals())
 
 load('dmsh_build.py', {'finish','geometry_finish','_finish_plan','_finish_rewrite','write_refl'})
-load('dmsh_entry.py', {'layer_out'})
+from dmsh_entry import layer_out
 if not installed:
     load('dmsh_geometry.py', {'output_layout','passthrough'})
     load('dmsh_reflect.py', {'attributes'})
@@ -215,6 +215,7 @@ fn shader_finish() -> Result<()> {
         (".feo-shader", "dm/mac/libfeo_shader.dylib"),
         (".feo-shader-abi", "dm/gfx/tools/dmsh_abi.py"),
         (".feo-shader-batch", "dm/gfx/tools/dmsh_build.py"),
+        (".feo-shader-entry", "dm/gfx/tools/dmsh_entry.py"),
     ])?;
     let expected = run(&harness, "reference")?;
     let actual = run(&harness, "installed")?;

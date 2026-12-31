@@ -21,3 +21,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2 = "0.6.5"
 objc2-metal = {version="0.3.2", default-features=false, features=["std","MTLDevice","MTLTypes","MTLCommandQueue","MTLCommandBuffer","MTLBuffer","MTLResource","MTLAllocation","MTLCommandEncoder","MTLComputeCommandEncoder","MTLTexture","MTLPixelFormat","MTL4CommandQueue","MTL4CommandBuffer","MTL4CommandAllocator","MTL4CommandEncoder","MTL4ComputeCommandEncoder","MTL4ArgumentTable","MTLEvent","MTLResidencySet","MTLGPUAddress","MTLLibrary","MTLComputePipeline"]}
 libloading = "0.8.9"
+
+[build-dependencies]
+sha2 = "0.11"

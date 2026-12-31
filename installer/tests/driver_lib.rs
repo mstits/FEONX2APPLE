@@ -15,10 +15,14 @@ import build_ipa_from_nsp as d
 assert Path(d.__file__) == root / 'scripts/build_ipa_from_nsp.py'
 starts = []
 def audit(event, args):
-    if event != 'subprocess.Popen': return
-    assert Path(args[0]) == root / 'dm/mac/feo-pack' and args[1][1] == 'driver-lib', args[:2]
-    starts.append(None)
+    if event == 'subprocess.Popen': raise AssertionError(args[:2])
 sys.addaudithook(audit)
+if sys.argv[2] == 'installed':
+    original = d._driver_plan
+    def observe_call(stage, **data):
+        if stage == 'library': starts.append(data['job']['op'])
+        return original(stage, **data)
+    d._driver_plan = observe_call
 
 class Progress:
     def __init__(self): self.poll = None
@@ -154,9 +158,13 @@ for i in range(int(sys.argv[3])):
     events.append((work/'pso/mac').exists())
     print(json.dumps(events, sort_keys=True, default=str))
 if sys.argv[2]=='installed':
-    # Each shader build, layer, prebuild and archive has one worker. A poll
-    # or an out-of-order batch must never spawn another executable.
-    assert len(starts) == int(sys.argv[3])*6, len(starts)
+    # Both cold and reused plans use the dylib. No poll or offline
+    # compiler line is sent to a separate helper process.
+    n = int(sys.argv[3])
+    assert starts.count('nvn') == n*2
+    assert starts.count('layer') >= n*2
+    assert starts.count('prebuild') == starts.count('gpus') == n
+    assert {'pso_line','archive','prebuild_line','watch','nvn_result'} <= set(starts)
 else: assert not starts
 "#;
 

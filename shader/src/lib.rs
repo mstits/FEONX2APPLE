@@ -3,7 +3,11 @@
 mod alpha;
 mod atomic;
 mod batch;
+mod build;
 mod cache;
+mod entry;
+mod extent;
+mod facts;
 mod feedback;
 mod fetch;
 mod finish;
@@ -11,13 +15,22 @@ mod geometry;
 mod groups;
 mod job_plan;
 mod logic;
+mod meshstage;
+mod metal_cut;
+mod metalwa;
+mod pools;
+mod pull;
 mod reflect;
+mod rewrite;
 mod ryu_decode;
 mod ryu_geometry;
 mod ryu_header;
 mod ryu_resources;
+mod side;
+mod storage;
 mod vin;
 mod wide;
+mod wrap;
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -32,17 +45,29 @@ fn translate(bytes: &[u8]) -> Result<Value> {
     let pass = match stage.as_str() {
         "alpha" => alpha::run,
         "atomic" => atomic::run,
+        "facts" => facts::run,
         "fetch" => fetch::run,
+        "extent" => extent::run,
         "finish" => finish::run,
         "geometry" => geometry::run,
         "logic" => logic::run,
         "reflect" => reflect::run,
         "vin" => vin::run,
         "wide" => wide::run,
+        "wrap" => wrap::run,
         "batch" => batch::run,
         "cache" => cache::run,
         "groups" => groups::run,
         "ryu_resources" => ryu_resources::run,
+        "build" => build::run,
+        "entry" => entry::run,
+        "meshstage" => meshstage::run,
+        "metalwa" => metalwa::run,
+        "pools" => pools::run,
+        "pull" => pull::run,
+        "rewrite" => rewrite::run,
+        "side" => side::run,
+        "storage" => storage::run,
         _ => bail!("Unknown shader stage {stage}"),
     };
     pass(&action, &fields)

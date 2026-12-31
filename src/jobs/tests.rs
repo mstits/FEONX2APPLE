@@ -64,6 +64,8 @@ fn command_is_mac_only_with_literal_paths() {
         let args = cmd.get_args().collect::<Vec<_>>();
         assert_eq!(args[3], path.as_os_str());
         assert_eq!(args[5], "mac-app");
+        assert_eq!(args[10], "--progress");
+        assert_eq!(args[11], "lines");
         assert_eq!(
             *args.last().unwrap(),
             if bake { "--prebake" } else { "--no-prebake" }
@@ -107,12 +109,15 @@ fn unsigned_or_unrelated_app_refused() {
     assert!(verify(&app).is_err());
     fs::write(app.join("Contents/MacOS/nxnative"), b"fake").unwrap();
     assert!(verify(&app).is_err());
+    let progress = Progress(Arc::new(Mutex::new(Phase::Verifying)));
+    assert!(play(&app, false, false, &progress).is_err());
+    assert!(*progress.0.lock().unwrap() == Phase::Verifying);
 }
 #[test]
 fn build_exit_handling() {
     for (binary, ok) in [("/usr/bin/true", true), ("/usr/bin/false", false)] {
         let (_tx, rx) = mpsc::channel();
-        assert_eq!(run_build(Command::new(binary), rx).is_ok(), ok);
+        assert_eq!(run_build(Command::new(binary), rx, || {}).is_ok(), ok);
     }
 }
 #[test]
@@ -122,7 +127,7 @@ fn cancel_and_reap() {
     let mut cmd = Command::new("/bin/sleep");
     cmd.arg("60");
     assert_eq!(
-        run_build(cmd, rx).unwrap_err().kind(),
+        run_build(cmd, rx, || {}).unwrap_err().kind(),
         io::ErrorKind::Interrupted
     );
 }
@@ -135,10 +140,11 @@ fn logs_are_bounded() {
         format!("glslangValidator not found{}", "x".repeat(18000)),
     )
     .unwrap();
-    assert!(failure_reason(&log).is_err());
+    let file = fs::File::open(&log).unwrap();
+    assert!(failure_reason(&file).is_err());
     fs::write(&log, b"[RED] the Metal compiler does not run").unwrap();
     assert_eq!(
-        failure_reason(&log).unwrap(),
+        failure_reason(&file).unwrap(),
         "the Metal compiler does not run"
     );
 }
@@ -274,4 +280,184 @@ fn select_one_nup_and_reject_ambiguous_folders() -> Result<()> {
     assert!(input(dir).is_err());
     assert_eq!(input(&extra)?, extra);
     Ok(())
+}
+
+#[test]
+fn progress_uses_whole_driver_lines_and_private_labels() -> Result<()> {
+    use std::io::{Seek, Write};
+    let t = Temp::new();
+    let mut log = fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(t.0.join("progress"))?;
+    let now = Instant::now();
+    let mut monitor = BuildLog::default();
+    for i in 0..200 {
+        let k = 1 + i % 11;
+        let pct = i % 100;
+        let line =
+            format!("[12:34:56] [{k}/11] Mac shaders · compiling: {pct}%, 98/200 shaders, 0:30\n");
+        let cut = i % line.len();
+        log.write_all(&line.as_bytes()[..cut])?;
+        assert!(monitor.sample(&log, now).is_none());
+        log.write_all(&line.as_bytes()[cut..])?;
+        let end = log.stream_position()?;
+        let message = Phase::Building(monitor.sample(&log, now)).message(3661);
+        assert_eq!(log.stream_position()?, end);
+        assert_eq!(
+            message,
+            format!(
+                "Compiling Metal shaders…  ·  1:01:01 elapsed\nStage {k} of 11  ·  {pct}% of this step"
+            )
+        );
+        writeln!(
+            log,
+            "[12:35:00] [{k}/11] Pipeline archive · /private/fixture-{i}\u{202e} …"
+        )?;
+        let message = Phase::Building(monitor.sample(&log, now)).message(59);
+        assert_eq!(
+            message,
+            format!("Building the Metal pipeline archive…  ·  0:59 elapsed\nStage {k} of 11")
+        );
+        let mark = ["✓", "⚠", "✗"][i % 3];
+        writeln!(
+            log,
+            "[12:35:01] {mark} [{k}/11] Pipeline archive (0:31): private"
+        )?;
+        assert!(monitor.sample(&log, now).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn progress_recovers_from_long_invalid_stale_or_truncated_output() -> Result<()> {
+    use std::io::Write;
+    let t = Temp::new();
+    let mut log = fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(t.0.join("progress"))?;
+    let now = Instant::now();
+    let mut monitor = BuildLog::default();
+    log.write_all(&vec![b'x'; 48000])?;
+    log.write_all(b"\n[12:34:56] [4/6] Mac app \xff\n")?;
+    writeln!(log, "[12:34:56] [7/6] Mac app …")?;
+    writeln!(log, "[12:34:56] [0/6] Mac app …")?;
+    writeln!(log, "[12:34:56] [999999/999999] Mac app …")?;
+    assert!(monitor.sample(&log, now).is_none());
+    log.write_all(&vec![b'x'; 48000])?;
+    writeln!(log, "\n[12:34:56] [4/6] Mac app · signing …")?;
+    let phase = Phase::Building(monitor.sample(&log, now));
+    assert!(
+        phase
+            .message(60)
+            .starts_with("Signing the Mac app…  ·  1:00")
+    );
+    writeln!(log, "arbitrary diagnostic with no progress")?;
+    assert!(
+        monitor
+            .sample(&log, now + Duration::from_secs(60))
+            .is_some()
+    );
+    assert!(
+        monitor
+            .sample(&log, now + Duration::from_secs(76))
+            .is_none()
+    );
+    writeln!(log, "[12:36:12] [1/2] unpack base: 75%, 1.5/~2.0 GB, 0:30")?;
+    let phase = Phase::Building(monitor.sample(&log, now + Duration::from_secs(77)));
+    assert!(
+        phase
+            .message(77)
+            .ends_with("Stage 1 of 2  ·  About 75% of this step")
+    );
+    log.set_len(0)?;
+    assert!(monitor.sample(&log, now).is_none());
+    Ok(())
+}
+
+#[test]
+fn cancellation_is_sticky_and_terminal_outcomes_win() {
+    for i in 0..1600 {
+        let (cancel, rx) = mpsc::channel();
+        let (tx, result) = mpsc::channel();
+        let started = Instant::now();
+        let phase = [
+            Phase::Input,
+            Phase::Tools,
+            Phase::Building(None),
+            Phase::Verifying,
+        ][i % 4];
+        let progress = Progress(Arc::new(Mutex::new(phase)));
+        let mut job = Running {
+            cancel,
+            result,
+            progress: progress.clone(),
+            started,
+            displayed: None,
+        };
+        let time = started + Duration::from_secs(i as u64 * 37);
+        let Some(Update::Active { text, cancellable }) = job.poll_at(time) else {
+            panic!()
+        };
+        assert!(text.contains(&elapsed(i as u64 * 37)));
+        assert!(job.poll_at(time).is_none());
+        if phase == Phase::Verifying {
+            assert!(!cancellable && !job.cancel());
+            progress.advance(Phase::Opening).unwrap();
+            assert!(!job.cancel());
+            let Some(Update::Active {
+                text,
+                cancellable: false,
+            }) = job.poll_at(time)
+            else {
+                panic!()
+            };
+            assert!(text.starts_with("Asking macOS to open the app"));
+            let (outcome, expected) = if i % 8 == 3 {
+                (
+                    Ok(LAUNCH_ACCEPTED.into()),
+                    "Launch request accepted by macOS.",
+                )
+            } else {
+                (
+                    Err(Error::other("macOS declined the launch")),
+                    "macOS declined the launch",
+                )
+            };
+            tx.send((outcome, Duration::from_secs(61))).unwrap();
+            let Some(Update::Finished(text)) = job.poll_at(time) else {
+                panic!()
+            };
+            assert_eq!(text, format!("{expected}  ·  1:01 elapsed"));
+        } else {
+            assert!(cancellable && job.cancel() && !job.cancel());
+            rx.try_recv().unwrap();
+            assert!(rx.try_recv().is_err());
+            assert!(progress.advance(Phase::Building(None)).is_err());
+            let Some(Update::Active {
+                text,
+                cancellable: false,
+            }) = job.poll_at(time)
+            else {
+                panic!()
+            };
+            assert!(text.starts_with("Stopping build"));
+            if i % 2 == 0 {
+                tx.send((Err(cancelled()), Duration::from_secs(2))).unwrap();
+                let Some(Update::Finished(text)) = job.poll_at(time) else {
+                    panic!()
+                };
+                assert!(text.starts_with("Build cancelled."));
+            } else {
+                drop(tx);
+                let Some(Update::Finished(text)) = job.poll_at(time) else {
+                    panic!()
+                };
+                assert_eq!(text, "Worker stopped unexpectedly.");
+            }
+        }
+    }
 }
