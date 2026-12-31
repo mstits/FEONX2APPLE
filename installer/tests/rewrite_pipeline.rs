@@ -20,7 +20,10 @@ tools = root / 'dm/tools'
 sys.path.insert(0, str(tools))
 seen = set()
 def audit(event, args):
+    if event == 'ctypes.dlopen' and args[0] == str(root / 'dm/mac/libfeo_module.dylib'):
+        seen.add('module-load')
     if event == 'subprocess.Popen' and Path(args[0]).name == 'feo-pack':
+        assert args[1][1] != 'module-load'
         assert Path(args[0]) == root / 'dm/mac/feo-pack'
         seen.add(args[1][1])
 sys.addaudithook(audit)
@@ -150,6 +153,7 @@ fn rewrite(harness: &Harness, work: &Path, mode: &str, round: usize) -> Result<(
 fn rewrite_pipeline() -> Result<()> {
     let harness = Harness::load(&[
         (".feo-rewrite", "dm/tools/patch_nso.py"),
+        (".feo-module", "dm/mac/libfeo_module.dylib"),
         (".feo-unwind", "dm/tools/nso_code.py"),
     ])?;
     for round in 0..MODULES {

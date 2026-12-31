@@ -16,7 +16,7 @@ The report lists first-party C, Objective-C, C++ and assembly objects by path. I
 
 ## Keep the runtime Mac-only
 
-Verify the complete pinned Git listing and blob stream before accepting an export. The installer omits mobile sources, packaging tools, obsolete launchers and upstream test fixtures outside the Mac suites. The shared shader helper under `dm/ios/tools` must still produce the chain ID in `dm/gfx/nvn/dmsh_chain.h`. The driver defaults to `mac-app` and supports `mac` for a host run command. Neither target needs the iPhone SDK.
+Verify the complete pinned Git listing and blob stream before accepting an export. The installer omits mobile sources, packaging tools, obsolete launchers and upstream test fixtures outside the Mac suites. The shared Metal helper under `dm/ios/tools` still contributes to the chain ID. Verify the original header, adapt the tools in the disposable tree and regenerate `dm/gfx/nvn/dmsh_chain.h` before compiling the host. The driver defaults to `mac-app` and supports `mac` for a host run command. Neither target needs the iPhone SDK.
 
 The installer compares the arm64 UUIDs of the host and its dSYM before discarding intermediate objects and libraries in the fresh staging directory. Keep the Rust archive, generated headers, Metal table and dSYM for packaging and verification. The Mac test scripts read the selected Python fixtures from the pinned Git tree. No files under `dm/tools/tests` are installed. Recreating the dSYM from object files requires a rebuild.
 
@@ -35,7 +35,7 @@ Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks 
 
 Use `native/force.rs` and `native/checks/stack_alloc.sh` for callbacks in the Mach-O `__DATA,swforce` section. Include tables in `REGISTRATIONS` so the linker retains them. Direct libc imports use `__DATA,swhle` and 16-byte entries. Check ordinary and guarded stacks. The service dispatcher reads a different section, `__DATA,swsf`. The installer and package test verify its four Rust registrations and the private audio entry form a contiguous array. The package test also checks the byte size of each of the three sections against the pinned inventory.
 
-Rust supplies the shader translation-chain ID from the pinned header and handles the guest GLSLC callbacks. The Metal adapter redirects seven pinned headers to Rust for pipeline formats, D16 clears, sampler borders, GPU clock policy, GPU memory maps, replay cache lookups and texture hashes. Rust also checks the texture streaming pool on presentation when the game profile requests it. Header changes do not remove a linked object. The standalone C prewarm parser still uses inline format helpers. Most of `nvn_mtl.m`, the GL and Vulkan front ends and the SPIR-V adapter remain.
+Rust supplies the shader translation-chain ID from the regenerated Mac header and handles the guest GLSLC callbacks. The Metal adapter redirects seven pinned headers to Rust for pipeline formats, D16 clears, sampler borders, GPU clock policy, GPU memory maps, replay cache lookups and texture hashes. Rust also checks the texture streaming pool on presentation when the game profile requests it. Header changes do not remove a linked object. The standalone C prewarm parser still uses inline format helpers. Most of `nvn_mtl.m`, the GL and Vulkan front ends and the SPIR-V adapter remain.
 
 ## Game preparation
 
@@ -63,6 +63,10 @@ For extracted folders, matching an existing build reads the 16-byte ID from each
 
 The Rust rewrite planner checks output completeness, including the changed-word map, and budgets workers. Rust reads NSO and NRO segments, builds unwind ranges, scans ARM64 instructions for reserved-register uses, handles memory ordering and stack spills, and writes changed-word runs. The installed rewriter still uses Python for symbol handling, relocations, code emission and the optional ZBIC codec. A change to a Rust pass invalidates the installed rewrite fingerprints. The installer and launcher verify both adapted scripts against their recorded digests.
 
+The rewriter opens each module once and decodes directly into its bytearray through `libfeo_module.dylib`. The module handle closes on errors. The Python buffer can grow again after the Rust call returns. The installer loads both native libraries before publishing a new runtime.
+
+The in-process `feo-shader` crate converts shadow vertex inputs, geometry capture, fragment alpha and logic operations, image atomics and wide storage accesses. It plans translator batches and cache misses while the worker pool runs the pinned tools. An assignment in the installed shader ABI module ties the Rust sources to both the per-shader fingerprint and the translation chain. The Mac host and offline builder must use the same new chain ID. The translator source, binary and SPIRV-Cross lock remain separate. A changed chain requires rebuilding the affected shader library. Only setup writes the installed header. A build with conflicting translation options must fail before changing it.
+
 The pipeline test compares all seven outputs from ten synthetic modules with twenty functions each. Run these checks after setup.
 
 ```sh
@@ -72,6 +76,7 @@ cargo test --locked --release -p feo-install --test mac_export --test mac_driver
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test module_load --test module_unwind --test guest_registers --test guest_order --test changed_runs --test rewrite_plan --test rewrite_pipeline -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test shader_alpha --test shader_atomic --test shader_geometry --test shader_logic --test shader_vin --test shader_wide --test shader_batch --test shader_chain -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
 cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_identity --test pso_keys --test pso_archive -- --ignored --nocapture

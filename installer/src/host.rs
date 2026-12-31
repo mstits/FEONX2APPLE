@@ -406,6 +406,7 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("build_scheduler", build_scheduler::adapt),
     ("profile_programs", profile_programs::adapt),
     ("build_reuse", build_reuse::adapt),
+    ("shader_chain", shader::adapt_driver),
     ("build_inputs", build_inputs::adapt),
 ];
 
@@ -771,11 +772,24 @@ def pack(ks, img, say=print, step=lambda s: None):
     rewrite::apply(tree)?;
     profile_guess::apply(tree)?;
     fs::write(entry, driver)?;
-    for name in ["feo-runner", "feo-pack"] {
-        run(Command::new("cargo")
-            .env("MACOSX_DEPLOYMENT_TARGET", "26.6")
-            .args(["rustc", "--release", "--locked", "-p", name, "--", "-C"])
-            .arg(format!("target-cpu={cpu}")))?;
+    for (package, target, name) in [
+        ("feo-runner", &["--bin", "feo-runner"][..], "feo-runner"),
+        ("feo-pack", &["--bin", "feo-pack"][..], "feo-pack"),
+        ("feo-pack", &["--lib"][..], "libfeo_module.dylib"),
+        ("feo-shader", &["--lib"][..], "libfeo_shader.dylib"),
+    ] {
+        let mut cmd = Command::new("cargo");
+        cmd.env("MACOSX_DEPLOYMENT_TARGET", "26.6")
+            .args(["rustc", "--release", "--locked", "-p", package])
+            .args(target)
+            .arg("--")
+            .arg(format!("-Ctarget-cpu={cpu}"));
+        // Xcode 27 can misalign the LINKEDIT string table in stripped
+        // dynamic libraries, which makes dyld reject the module loader.
+        if name.ends_with(".dylib") {
+            cmd.arg("-Cstrip=none");
+        }
+        run(&mut cmd)?;
         fs::copy(Path::new("target/release").join(name), folder.join(name))?;
     }
     Ok(())
@@ -810,6 +824,7 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     )?;
     fs::write(arm32, source)?;
     patch_packer(tree, cpu)?;
+    shader::apply(tree)?;
     redirect(
         &host.join("front_mac_present.h"),
         &[
@@ -879,7 +894,7 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         table.symlink_metadata()?.is_file(),
         "Missing Metal library table"
     );
-    // Bind the same pinned translation-chain tag used by the offline tools.
+    // Bind the same adapted translation-chain tag used by the offline tools.
     let header = fs::read_to_string(tree.join("dm/gfx/nvn/dmsh_chain.h"))?;
     let chain = Regex::new(r#"(?m)^#define DMSH_CHAIN "([0-9a-f]{12})"$"#)?
         .captures(&header)

@@ -8,7 +8,6 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::{BufReader, Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
     sync::LazyLock,
@@ -24,19 +23,7 @@ pub struct Info<'a> {
     pub runner: &'a Path,
 }
 
-pub(crate) fn regular(path: &Path) -> Result<File> {
-    let file = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .with_context(|| format!("Cannot read {}", path.display()))?;
-    ensure!(
-        file.metadata()?.is_file(),
-        "Not a regular file: {}",
-        path.display()
-    );
-    Ok(file)
-}
+pub(crate) use crate::regular::regular;
 
 // The control-data ordering is independent of the SDK language enum.
 pub(crate) const LANGS: [&str; 18] = [

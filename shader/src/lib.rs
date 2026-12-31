@@ -1,0 +1,96 @@
+//! In-process Mac shader transformations. Each Python worker loads this
+//! library once. Calls can run concurrently and never borrow a prior result.
+mod alpha;
+mod atomic;
+mod batch;
+mod geometry;
+mod logic;
+mod vin;
+mod wide;
+
+use anyhow::{Result, bail};
+use serde_json::Value;
+use std::{
+    ffi::{CString, c_char},
+    panic::catch_unwind,
+    ptr,
+};
+
+fn translate(bytes: &[u8]) -> Result<Value> {
+    let (stage, action, fields): (String, String, Value) = serde_json::from_slice(bytes)?;
+    let pass = match stage.as_str() {
+        "alpha" => alpha::run,
+        "atomic" => atomic::run,
+        "geometry" => geometry::run,
+        "logic" => logic::run,
+        "vin" => vin::run,
+        "wide" => wide::run,
+        "batch" => batch::run,
+        _ => bail!("Unknown shader stage {stage}"),
+    };
+    pass(&action, &fields)
+}
+
+/// Run one transformation and return a JSON array containing success and
+/// either the result or the error. Null signals an internal failure.
+///
+/// # Safety
+/// The caller keeps the input readable and immutable for this call. Release
+/// each non-null result exactly once with feo_shader_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn feo_shader_transform(data: *const u8, len: usize) -> *mut c_char {
+    if data.is_null() || len > isize::MAX as usize {
+        return ptr::null_mut();
+    }
+    // SAFETY: the caller owns the immutable byte string throughout the call.
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    catch_unwind(|| {
+        let response = match translate(bytes) {
+            Ok(value) => (true, value),
+            Err(error) => (false, Value::String(format!("{error:#}"))),
+        };
+        serde_json::to_vec(&response)
+            .ok()
+            .and_then(|v| CString::new(v).ok())
+    })
+    .ok()
+    .flatten()
+    .map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// The pointer must be null or the unmodified, live result of exactly one
+/// call to feo_shader_transform from this library.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn feo_shader_free(result: *mut c_char) {
+    if !result.is_null() {
+        // SAFETY: ownership of the original CString is handed back exactly once.
+        drop(unsafe { CString::from_raw(result) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    #[test]
+    fn independent_results_and_errors() {
+        // SAFETY: all inputs stay alive until return. Each allocation is
+        // examined before its single release on the calling thread.
+        unsafe {
+            assert!(feo_shader_transform(ptr::null(), 0).is_null());
+            feo_shader_free(ptr::null_mut());
+            let wire = br#"["missing","test",{}]"#;
+            let bad = feo_shader_transform(wire.as_ptr(), wire.len());
+            assert!(!bad.is_null());
+            let more = feo_shader_transform(b"[".as_ptr(), 1);
+            assert!(!more.is_null());
+            let reply: (bool, String) =
+                serde_json::from_slice(CStr::from_ptr(bad).to_bytes()).unwrap();
+            assert!(!reply.0 && reply.1.contains("missing"));
+            feo_shader_free(more);
+            feo_shader_free(bad);
+        }
+    }
+}
