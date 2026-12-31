@@ -9,34 +9,6 @@ const BINARY: &str = "a6e4a4021ffec38a764de386b9e13233c07fc62489bda97c6abcdf198a
 const SOURCE: &str = "c3ef3714b4418bee";
 const PACKAGES: &[u8] = include_bytes!("../../translator/packages.lock.json");
 
-pub(crate) fn revision() -> String {
-    hash(
-        concat!(
-            include_str!("../../translator/Cargo.toml"),
-            include_str!("../../translator/packages.lock.json"),
-            include_str!("../../translator/src/lib.rs"),
-            include_str!("../../translator/src/header.rs"),
-            include_str!("../../translator/src/spirv_types.rs"),
-            include_str!("../../translator/src/decoder.rs"),
-            include_str!("../../translator/src/ssa.rs"),
-            include_str!("../../translator/src/registers.rs"),
-            include_str!("../../translator/src/folding.rs"),
-            include_str!("../../translator/src/optimizer.rs"),
-            include_str!("../../translator/src/job.rs"),
-            include_str!("../../translator/src/program.rs"),
-            include_str!("../../translator/src/spirv.rs"),
-            include_str!("../../translator/src/amp_decode.rs"),
-            include_str!("../../translator/src/attributes.rs"),
-            include_str!("../../translator/src/branches.rs"),
-            include_str!("../../translator/src/lop3.rs"),
-            include_str!("../../translator/src/simplify.rs"),
-            include_str!("../../translator/src/spv_dispatch.rs"),
-            include_str!("../../translator/src/structured.rs"),
-        )
-        .as_bytes(),
-    )
-}
-
 // Mirror dmsh_chain.xlate_source_sha. Relative POSIX names are sorted as
 // strings, not path components. Neither timestamps nor build paths enter it.
 fn source_id(dm: &Path) -> Result<String> {
@@ -192,6 +164,17 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     crate::ryu_ampere::apply(tree)?;
     crate::ryu_amp_decode::apply(tree)?;
     crate::ryu_lop3::apply(tree)?;
+    crate::ryu_bindless::apply(tree)?;
+    crate::ryu_cohort::apply(tree)?;
+    crate::ryu_decode_cfg::apply(tree)?;
+    crate::ryu_direct_cbe::apply(tree)?;
+    crate::ryu_fence::apply(tree)?;
+    crate::ryu_gmem::apply(tree)?;
+    crate::ryu_hoist::apply(tree)?;
+    crate::ryu_matchers::apply(tree)?;
+    crate::ryu_spv_declarations::apply(tree)?;
+    crate::ryu_spv_modes::apply(tree)?;
+    crate::ryu_xmad::apply(tree)?;
     let additions = format!(
         r#"  <!-- FEONX Rust input digest {} -->
   <ItemGroup>
@@ -200,7 +183,7 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     <NativeLibrary Include="libfeo_ryu.a" />
   </ItemGroup>
 </Project>"#,
-        revision()
+        env!("FEO_RYU_INPUTS")
     );
     fs::write(proj, project.replace("</Project>", &additions))?;
     let source = source_id(&dm)?;

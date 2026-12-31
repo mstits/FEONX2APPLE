@@ -3,7 +3,10 @@
 mod alpha;
 mod atomic;
 mod batch;
+mod build;
 mod cache;
+mod entry;
+mod extent;
 mod feedback;
 mod fetch;
 mod finish;
@@ -11,11 +14,19 @@ mod geometry;
 mod groups;
 mod job_plan;
 mod logic;
+mod meshstage;
+mod metal_cut;
+mod metalwa;
+mod pools;
+mod pull;
 mod reflect;
+mod rewrite;
 mod ryu_decode;
 mod ryu_geometry;
 mod ryu_header;
 mod ryu_resources;
+mod side;
+mod storage;
 mod vin;
 mod wide;
 
@@ -33,6 +44,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "alpha" => alpha::run,
         "atomic" => atomic::run,
         "fetch" => fetch::run,
+        "extent" => extent::run,
         "finish" => finish::run,
         "geometry" => geometry::run,
         "logic" => logic::run,
@@ -43,6 +55,15 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "cache" => cache::run,
         "groups" => groups::run,
         "ryu_resources" => ryu_resources::run,
+        "build" => build::run,
+        "entry" => entry::run,
+        "meshstage" => meshstage::run,
+        "metalwa" => metalwa::run,
+        "pools" => pools::run,
+        "pull" => pull::run,
+        "rewrite" => rewrite::run,
+        "side" => side::run,
+        "storage" => storage::run,
         _ => bail!("Unknown shader stage {stage}"),
     };
     pass(&action, &fields)

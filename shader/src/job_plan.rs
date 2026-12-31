@@ -172,7 +172,7 @@ fn ampere_feedback(ctl: &[u8]) -> Result<Value> {
     Ok(streams.into())
 }
 
-fn components(header: &[u8], vertex: bool) -> Result<Vec<Value>> {
+pub(super) fn components(header: &[u8], vertex: bool) -> Result<Vec<Value>> {
     ensure!(header.len() >= 0x46, "Truncated mesh output map");
     let mut out = Vec::new();
     if vertex {
@@ -193,24 +193,22 @@ fn components(header: &[u8], vertex: bool) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-fn mesh_job(
-    job: &mut Value,
+pub(super) fn mesh_system(header: &[u8]) -> Result<Vec<usize>> {
+    ensure!(header.len() >= 0x36, "Truncated mesh system map");
+    let system = half(header, 0x34);
+    Ok((0..12).filter(|bit| system & (1 << bit) != 0).collect())
+}
+
+pub(super) fn mesh_info<'a>(
     ctl: &[u8],
-    area: &[u8],
-    code: &[u8],
-    payload_limit: usize,
-) -> Result<()> {
-    const INPUT: usize = 16;
-    const BLOCK: usize = 32;
+    vertex: &[u8],
+    header: impl FnOnce(usize) -> Option<&'a [u8]>,
+) -> Result<Value> {
     ensure!(ctl.len() >= 0x5e, "Truncated task or mesh control");
     let threads = half(ctl, 0x58);
     let payload = half(ctl, 0x5a);
-    let mut mesh = json!({"threads":threads, "payload":payload});
-    let (outputs, indices, size) = match ctl[0x56] {
-        6 => {
-            mesh["kind"] = "ts".into();
-            (INPUT, INPUT + payload, INPUT + payload.next_multiple_of(4))
-        }
+    match ctl[0x56] {
+        6 => Ok(json!({"kind":"ts", "threads":threads, "payload":payload})),
         7 => {
             ensure!(ctl.len() >= 0x69, "Truncated mesh control");
             let task = ctl[0x5e] != 0;
@@ -219,47 +217,53 @@ fn mesh_job(
                 v => usize::from(v),
             };
             let (max_v, max_p, shared) = (half(ctl, 0x60), half(ctl, 0x62), half(ctl, 0x5c));
-            let vertex = components(area, true)?;
+            let vertex = components(vertex, true)?;
             let mut primitive = Vec::new();
-            let mut builtins: Vec<usize> = Vec::new();
+            let mut builtins = Vec::new();
             let at = word(ctl, 0x64);
             if ctl[0x68] & 0x80 != 0 && at != 0 {
-                let other = area.get(at..).context("Missing primitive header")?;
+                let other = header(at).context("Missing primitive header")?;
                 primitive = components(other, false)?;
-                let system = half(other, 0x34);
-                builtins.extend((0..12).filter(|bit| system & (1 << bit) != 0));
+                builtins = mesh_system(other)?;
             }
-            // A spilled task payload has a separate input array. Attribute
-            // blocks and scratch precede the primitive count and indices.
-            let out = if task && payload > payload_limit {
-                job["stage_input_words"] = (payload.next_multiple_of(16) / 4).into();
-                INPUT
-            } else {
-                INPUT + payload.next_multiple_of(16)
-            };
-            let v_blocks = max_v.max(1).div_ceil(BLOCK);
-            let p_blocks = max_p.max(1).div_ceil(BLOCK);
-            let rows = v_blocks * vertex.len() + p_blocks * (primitive.len() + builtins.len());
-            let prim = out + rows.max(1) * BLOCK * 4 + shared.next_multiple_of(4);
-            mesh = json!({"kind":"ms","threads":threads,"payload":payload,"shared":shared,
+            Ok(
+                json!({"kind":"ms","threads":threads,"payload":payload,"shared":shared,
                 "task":task,"verts":verts,"max_v":max_v,"max_p":max_p,"vertex":vertex,
-                "primitive":primitive,"primitive_system":builtins.len(),"primitive_builtins":builtins});
-            (out, prim, prim + 4 + verts * p_blocks * BLOCK)
+                "primitive":primitive,"primitive_system":builtins.len(),"primitive_builtins":builtins}),
+            )
         }
-        _ => bail!("Invalid task or mesh stage"),
-    };
+        _ => Ok(json!({"kind":null,"threads":threads,"payload":payload})),
+    }
+}
+
+pub(super) fn shared_opcode(instruction: &[u8]) -> bool {
+    matches!(
+        half(instruction, 0) & 0xfff,
+        0x984 | 0x388 | 0x988 | 0x38c | 0x98c | 0xf8c
+    )
+}
+
+fn mesh_job(
+    job: &mut Value,
+    ctl: &[u8],
+    area: &[u8],
+    code: &[u8],
+    payload_limit: usize,
+) -> Result<()> {
+    let mut mesh = mesh_info(ctl, area, |at| area.get(at..))?;
+    let (layout, size) = crate::meshstage::layout(&mesh, payload_limit)?;
+    let threads = half(ctl, 0x58);
+    let payload = half(ctl, 0x5a);
+    if mesh["task"] == true && payload > payload_limit {
+        job["stage_input_words"] = (payload.next_multiple_of(16) / 4).into();
+    }
     let own_shared = code
         .get(SPH..)
         .unwrap_or_default()
         .as_chunks::<16>()
         .0
         .iter()
-        .any(|ins| {
-            matches!(
-                half(ins, 0) & 0xfff,
-                0x984 | 0x388 | 0x988 | 0x38c | 0x98c | 0xf8c
-            )
-        });
+        .any(|ins| shared_opcode(ins));
     if size > 0x8000 || own_shared {
         mesh["refused"] = "shared memory of its own, or stage memory past Metal's limit".into();
     }
@@ -269,7 +273,7 @@ fn mesh_job(
         job["lmem"] = local.into();
     }
     job["mesh_stage"] = mesh;
-    job["stage_memory"] = json!([0, INPUT, outputs, indices]);
+    job["stage_memory"] = json!(layout);
     job["local"] = json!([threads, 1, 1]);
     job["shared"] = size.into();
     job["stage"] = "cs".into();

@@ -1,14 +1,13 @@
-//! Mac shader stage planning and compiler reports. Each stage owns one
-//! line-oriented session. The driver keeps its live seed hooks, process group
-//! and progress display. Shader payloads and build logs stay on disk.
-use crate::{regular::regular, shaders::Image};
+//! Shared Mac shader planning and compiler reports. Only the offline
+//! progress counters persist across requests, scoped to one stage.
+use crate::{image_index::Image, regular::regular};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -491,8 +490,9 @@ fn prebuild(line: &str) -> Value {
     json!({"step":step,"done":done,"total":total,"unit":unit})
 }
 
-#[derive(Default)]
-struct Session {
+#[derive(Default, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(crate) struct Session {
     ready: HashMap<String, u64>,
 }
 
@@ -526,7 +526,7 @@ impl Session {
                 return Value::Null;
             };
             let done = self.ready.entry(step.clone()).or_default();
-            *done += u64::from(ready);
+            *done = done.saturating_add(u64::from(ready));
             return json!({"step":step,"done":done,"total":total,"unit":"batches"});
         }
         if let Some(m) = MERGE.captures(line)
@@ -540,9 +540,13 @@ impl Session {
         Value::Null
     }
 
-    fn request(&mut self, row: &str) -> Result<Value> {
-        match serde_json::from_str(row)? {
-            Request::Split { action } => action.plan(),
+    pub(crate) fn request<A>(
+        &mut self,
+        job: Job<A>,
+        split: impl FnOnce(A) -> Result<Value>,
+    ) -> Result<Value> {
+        match job.0 {
+            Request::Split { action } => split(action),
             Request::Nvn(input) => input.plan(),
             Request::NvnResult { lib, log } => Summary::finish(&lib, &log),
             Request::CacheNote { log } => {
@@ -578,11 +582,16 @@ impl Session {
     }
 }
 
+// Keep split staging and its dependencies in the CLI. The in-process
+// caller uses an uninhabited action type and accepts only library work.
+#[derive(Deserialize)]
+pub(crate) struct Job<A>(Request<A>);
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-enum Request {
+enum Request<A> {
     Split {
-        action: crate::driver_split::Request,
+        action: A,
     },
     Nvn(Nvn),
     NvnResult {
@@ -618,20 +627,4 @@ enum Request {
     PrebuildLine {
         line: String,
     },
-}
-
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
-    ensure!(args.is_empty(), "Unexpected shader driver argument");
-    let mut session = Session::default();
-    let mut out = io::stdout().lock();
-    for row in io::stdin().lock().lines() {
-        let response = match session.request(&row?) {
-            Ok(value) => json!({"value":value}),
-            Err(err) => json!({"error":format!("{err:#}")}),
-        };
-        serde_json::to_writer(&mut out, &response)?;
-        out.write_all(b"\n")?;
-        out.flush()?;
-    }
-    Ok(())
 }

@@ -7,12 +7,17 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod nup;
+mod progress;
+use progress::{BuildLog, Phase, elapsed};
 const ENGINE: &str = include_str!("../native/engine-id");
 pub fn root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
@@ -227,11 +232,24 @@ fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Resul
         .arg(out)
         .arg("--build-root")
         .arg(root.join("Cache"))
+        .args(["--progress", "lines"])
         .arg(if prebake { "--prebake" } else { "--no-prebake" });
     Ok(cmd)
 }
-fn build(source: &Path, prebake: bool, cancel: Receiver<()>) -> Result<String> {
+fn cancelled() -> Error {
+    Error::new(
+        io::ErrorKind::Interrupted,
+        "Build cancelled. Any partial files remain in Games.",
+    )
+}
+fn build(
+    source: &Path,
+    prebake: bool,
+    cancel: Receiver<()>,
+    progress: &Progress,
+) -> Result<String> {
     let source = input(source)?;
+    progress.advance(Phase::Tools)?;
     let root = root()?;
     check_dir(&root)?;
     let games = root.join("Games");
@@ -261,25 +279,33 @@ fn build(source: &Path, prebake: bool, cancel: Receiver<()>) -> Result<String> {
     let out = run.join(format!("{name}.app"));
     let log = OpenOptions::new()
         .create_new(true)
+        .read(true)
         .write(true)
         .mode(0o600)
         .open(run.join("build.log"))?;
     let mut cmd = build_command(&root, &source, &out, prebake)?;
     cmd.stdout(log.try_clone()?)
-        .stderr(log)
+        .stderr(log.try_clone()?)
         .stdin(Stdio::null());
-    if let Err(error) = run_build(cmd, cancel) {
+    progress.advance(Phase::Building(None))?;
+    let mut monitor = BuildLog::default();
+    if let Err(error) = run_build(cmd, cancel, || {
+        // Cancellation goes through run_build so the process group is
+        // stopped and reaped before we release the build lock.
+        let _ = progress.advance(Phase::Building(monitor.sample(&log, Instant::now())));
+    }) {
         if error.kind() != io::ErrorKind::Interrupted
-            && let Ok(reason) = failure_reason(&run.join("build.log"))
+            && let Ok(reason) = failure_reason(&log)
         {
             return Err(Error::other(format!("{reason}. See build.log in Games.")));
         }
         return Err(error);
     }
+    progress.advance(Phase::Verifying)?;
     verify(&out)?;
-    Ok("Build complete. Choose Play and select the app in the newest Games folder.".into())
+    Ok("Build complete. Choose Play and select the app in Games.".into())
 }
-fn run_build(mut cmd: Command, cancel: Receiver<()>) -> Result<()> {
+fn run_build(mut cmd: Command, cancel: Receiver<()>, mut sample: impl FnMut()) -> Result<()> {
     let mut child = cmd.process_group(0).spawn()?;
     loop {
         if let Some(status) = child.try_wait()? {
@@ -292,7 +318,7 @@ fn run_build(mut cmd: Command, cancel: Receiver<()>) -> Result<()> {
             };
         }
         if !matches!(
-            cancel.recv_timeout(Duration::from_millis(200)),
+            cancel.recv_timeout(Duration::from_millis(500)),
             Err(mpsc::RecvTimeoutError::Timeout)
         ) {
             // The child leads a new process group. Keep it unreaped until signaling is done so the PID cannot be reused.
@@ -305,11 +331,9 @@ fn run_build(mut cmd: Command, cancel: Receiver<()>) -> Result<()> {
                 libc::kill(group, libc::SIGKILL);
             }
             child.wait()?;
-            return Err(Error::new(
-                io::ErrorKind::Interrupted,
-                "Build cancelled. Partial files retained in Games.",
-            ));
+            return Err(cancelled());
         }
+        sample();
     }
 }
 fn verify(app: &Path) -> Result<()> {
@@ -348,8 +372,10 @@ fn verify(app: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn play(app: &Path, hud: bool, mute: bool) -> Result<String> {
+const LAUNCH_ACCEPTED: &str = "Launch request accepted by macOS.";
+fn play(app: &Path, hud: bool, mute: bool, progress: &Progress) -> Result<String> {
     verify(app)?;
+    progress.advance(Phase::Opening)?;
     let mut cmd = Command::new("/usr/bin/open");
     for setting in [
         "DM_LAUNCHER=0",
@@ -375,40 +401,112 @@ fn play(app: &Path, hud: bool, mute: bool) -> Result<String> {
     if !cmd.arg(app).status()?.success() {
         return Err(Error::other("macOS declined the launch"));
     }
-    Ok("Launch request accepted by macOS.".into())
+    Ok(LAUNCH_ACCEPTED.into())
 }
 
 pub enum Job {
     Build(PathBuf, bool),
     Play(PathBuf, bool, bool),
 }
+// One replaceable snapshot per job. No queue of log updates can accumulate
+// while the UI is paused, and the mutex never covers I/O or an AppKit call.
+#[derive(Clone)]
+struct Progress(Arc<Mutex<Phase>>);
+impl Progress {
+    fn advance(&self, phase: Phase) -> Result<()> {
+        let mut current = self.0.lock().unwrap();
+        if *current == Phase::Stopping {
+            return Err(cancelled());
+        }
+        *current = phase;
+        Ok(())
+    }
+}
+pub enum Update {
+    Active { text: String, cancellable: bool },
+    Finished(String),
+}
 pub struct Running {
-    pub cancel: Sender<()>,
-    pub result: Receiver<Result<String>>,
+    cancel: Sender<()>,
+    result: Receiver<(Result<String>, Duration)>,
+    progress: Progress,
+    started: Instant,
+    displayed: Option<(Phase, u64)>,
+}
+impl Running {
+    pub fn cancel(&self) -> bool {
+        let mut phase = self.progress.0.lock().unwrap();
+        if !phase.cancellable() || self.cancel.send(()).is_err() {
+            return false;
+        }
+        *phase = Phase::Stopping;
+        true
+    }
+
+    pub fn poll(&mut self) -> Option<Update> {
+        self.poll_at(Instant::now())
+    }
+    fn poll_at(&mut self, now: Instant) -> Option<Update> {
+        match self.result.try_recv() {
+            Ok((result, duration)) => {
+                let text = result.unwrap_or_else(|error| error.to_string());
+                return Some(Update::Finished(format!(
+                    "{text}  ·  {} elapsed",
+                    elapsed(duration.as_secs())
+                )));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                return Some(Update::Finished("Worker stopped unexpectedly.".into()));
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        let phase = *self.progress.0.lock().unwrap();
+        let seconds = now.saturating_duration_since(self.started).as_secs();
+        if self.displayed == Some((phase, seconds)) {
+            return None;
+        }
+        self.displayed = Some((phase, seconds));
+        Some(Update::Active {
+            text: phase.message(seconds),
+            cancellable: phase.cancellable(),
+        })
+    }
 }
 impl Job {
     pub fn start(self) -> Result<Running> {
         let (cancel, rx) = mpsc::channel();
         let (tx, result) = mpsc::channel();
+        let progress = Progress(Arc::new(Mutex::new(match self {
+            Self::Build(..) => Phase::Input,
+            Self::Play(..) => Phase::Verifying,
+        })));
+        let worker = progress.clone();
+        let started = Instant::now();
         thread::Builder::new()
             .name("nx-worker".into())
             .spawn(move || {
-                let _ = tx.send(match self {
-                    Self::Build(path, bake) => build(&path, bake, rx),
-                    Self::Play(path, hud, mute) => play(&path, hud, mute),
-                });
+                let outcome = match self {
+                    Self::Build(path, bake) => build(&path, bake, rx, &worker),
+                    Self::Play(path, hud, mute) => play(&path, hud, mute, &worker),
+                };
+                let _ = tx.send((outcome, started.elapsed()));
             })?;
-        Ok(Running { cancel, result })
+        Ok(Running {
+            cancel,
+            result,
+            progress,
+            started,
+            displayed: None,
+        })
     }
 }
 
-fn failure_reason(log: &Path) -> Result<&'static str> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = fs::File::open(log)?;
-    let offset = file.metadata()?.len().saturating_sub(16384);
-    file.seek(SeekFrom::Start(offset))?;
-    let mut bytes = Vec::new();
-    file.take(16384).read_to_end(&mut bytes)?;
+fn failure_reason(log: &fs::File) -> Result<&'static str> {
+    use std::os::unix::fs::FileExt;
+    let size = log.metadata()?.len();
+    let offset = size.saturating_sub(16384);
+    let mut bytes = vec![0; (size - offset) as usize];
+    log.read_exact_at(&mut bytes, offset)?;
     let text = String::from_utf8_lossy(&bytes);
     include_str!("failures.txt")
         .lines()

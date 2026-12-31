@@ -52,7 +52,7 @@ struct Request<'a> {
 // Python sends sorted, compact, ensure_ascii JSON. Borrow descriptor values
 // verbatim so float spelling, large integer constants and nested maps survive.
 // Only newly synthesized labels and object names need escaping.
-fn canonical(value: &impl Serialize) -> Result<String> {
+pub(super) fn canonical(value: &impl Serialize) -> Result<String> {
     let json = serde_json::to_string(value)?;
     if json.is_ascii() && !json.as_bytes().contains(&127) {
         return Ok(json);

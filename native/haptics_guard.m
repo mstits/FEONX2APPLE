@@ -1,37 +1,49 @@
 // SPDX-License-Identifier: MIT
 // Core Haptics can raise NSException when a player outlives a stopped engine.
 // Catch it on the Objective-C side of every call, including property setters.
-// Results, NSError and NSException are +0 in the rumble queue's current pool.
+// Results, NSError and exception text are +0 in the rumble queue's current pool.
 #import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 
-#define GUARD(fail, ...) @try { __VA_ARGS__ } @catch (NSException *x) { *exception = x; return fail; }
+// Even a thrown object's accessors can raise. Pass Rust only a Foundation
+// string, never the thrown object. Also contain non-NSException throws.
+static NSString *exceptionText(NSException *x) {
+    @try {
+        return [NSString stringWithFormat:@"%@: %@", x.name ?: @"exception", x.reason ?: @"no reason"];
+    } @catch (...) {
+        return @"exception: no reason";
+    }
+}
+#define GUARD(fail, ...) \
+    @try { __VA_ARGS__ } \
+    @catch (NSException *x) { *exception = exceptionText(x); return fail; } \
+    @catch (...) { *exception = @"exception: no reason"; return fail; }
 typedef id<CHHapticPatternPlayer> Player;
 typedef id<CHHapticAdvancedPatternPlayer> Advanced;
 typedef CHHapticEngine Engine;
 
-Engine *feo_ch_create(GCDeviceHaptics *h, GCHapticsLocality locality, NSException **exception) {
+Engine *feo_ch_create(GCDeviceHaptics *h, GCHapticsLocality locality, NSString **exception) {
     GUARD(nil, return [h createEngineWithLocality:locality];)
 }
-void feo_ch_config(Engine *engine, NSException **exception) {
+void feo_ch_config(Engine *engine, NSString **exception) {
     GUARD(, engine.playsHapticsOnly = YES; engine.autoShutdownEnabled = NO;)
 }
-void feo_ch_handlers(Engine *engine, void (^reset)(void), NSException **exception) {
+void feo_ch_handlers(Engine *engine, void (^reset)(void), NSString **exception) {
     GUARD(,
         engine.stoppedHandler = ^(CHHapticEngineStoppedReason reason) { (void)reason; if (reset) reset(); };
         engine.resetHandler = reset ?: ^{};
     )
 }
-BOOL feo_ch_start(Engine *engine, NSError **error, NSException **exception) {
+BOOL feo_ch_start(Engine *engine, NSError **error, NSString **exception) {
     GUARD(NO, return [engine startAndReturnError:error];)
 }
-void feo_ch_stop(Engine *engine, NSException **exception) {
+void feo_ch_stop(Engine *engine, NSString **exception) {
     GUARD(, [engine stopWithCompletionHandler:nil];)
 }
-double feo_ch_time(Engine *engine, NSException **exception) {
+double feo_ch_time(Engine *engine, NSString **exception) {
     GUARD(0, return engine.currentTime;)
 }
-NSArray *feo_ch_controls(float intensity, const float *sharpness, NSException **exception) {
+NSArray *feo_ch_controls(float intensity, const float *sharpness, NSString **exception) {
     GUARD(nil,
         id i = [[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl
                                                              value:intensity relativeTime:0];
@@ -41,33 +53,35 @@ NSArray *feo_ch_controls(float intensity, const float *sharpness, NSException **
         return @[i, s];
     )
 }
-CHHapticPattern *feo_ch_pattern(double duration, NSArray *controls, NSError **error, NSException **exception) {
+CHHapticEvent *feo_ch_event(double duration, float intensity, float sharpness, NSString **exception) {
     GUARD(nil,
-        id event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:@[
-            [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1],
-            [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:0.5]
+        return [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:@[
+            [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:intensity],
+            [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:sharpness]
         ] relativeTime:0 duration:duration];
-        return [[CHHapticPattern alloc] initWithEvents:@[event] parameters:controls ?: @[] error:error];
     )
 }
-Advanced feo_ch_advanced(Engine *engine, CHHapticPattern *pattern, NSError **error, NSException **exception) {
+CHHapticPattern *feo_ch_pattern(CHHapticEvent *event, NSArray *controls, NSError **error, NSString **exception) {
+    GUARD(nil, return [[CHHapticPattern alloc] initWithEvents:@[event] parameters:controls ?: @[] error:error];)
+}
+Advanced feo_ch_advanced(Engine *engine, CHHapticPattern *pattern, NSError **error, NSString **exception) {
     GUARD(nil, return [engine createAdvancedPlayerWithPattern:pattern error:error];)
 }
-Player feo_ch_plain(Engine *engine, CHHapticPattern *pattern, NSError **error, NSException **exception) {
+Player feo_ch_plain(Engine *engine, CHHapticPattern *pattern, NSError **error, NSString **exception) {
     GUARD(nil, return [engine createPlayerWithPattern:pattern error:error];)
 }
-void feo_ch_loop(Advanced player, NSException **exception) {
+void feo_ch_loop(Advanced player, NSString **exception) {
     GUARD(, player.loopEnabled = YES; player.isMuted = YES;)
 }
-void feo_ch_unmute(Advanced player, NSException **exception) {
+void feo_ch_unmute(Advanced player, NSString **exception) {
     GUARD(, player.isMuted = NO;)
 }
-BOOL feo_ch_play(Player player, double time, NSError **error, NSException **exception) {
+BOOL feo_ch_play(Player player, double time, NSError **error, NSString **exception) {
     GUARD(NO, return [player startAtTime:time error:error];)
 }
-void feo_ch_cut(Player player, NSException **exception) {
+void feo_ch_cut(Player player, NSString **exception) {
     GUARD(, [player stopAtTime:CHHapticTimeImmediate error:NULL];)
 }
-BOOL feo_ch_send(Player player, NSArray *controls, NSError **error, NSException **exception) {
+BOOL feo_ch_send(Player player, NSArray *controls, NSError **error, NSString **exception) {
     GUARD(NO, return [player sendParameters:controls atTime:CHHapticTimeImmediate error:error];)
 }

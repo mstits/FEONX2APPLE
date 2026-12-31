@@ -1,0 +1,46 @@
+//! CPU-side Metal replay adapters. The input already contains the packed
+//! row, virtual-pool and texture lifetime changes from formats and metal_ops.
+use crate::pinned;
+use anyhow::{Context, Result};
+use std::{fs, path::Path};
+
+#[path = "metal_driver_reports.rs"]
+mod reports;
+
+#[path = "metal_driver_dirty.rs"]
+mod dirty;
+#[path = "metal_driver_mdx.rs"]
+mod mdx;
+#[path = "metal_driver_pending.rs"]
+mod pending;
+#[path = "metal_driver_pool.rs"]
+mod pool;
+#[path = "metal_driver_write.rs"]
+mod write;
+
+fn splice(src: &mut String, from: &str, until: &str, body: &str) -> Result<()> {
+    let start = src
+        .find(from)
+        .with_context(|| format!("Missing Metal source anchor {from:?}"))?;
+    let end = src[start..]
+        .find(until)
+        .with_context(|| format!("Missing Metal source anchor {until:?}"))?;
+    src.replace_range(start..start + end, body);
+    Ok(())
+}
+
+pub fn apply(tree: &Path) -> Result<()> {
+    let path = tree.join("dm/gfx/nvn/nvn_mtl.m");
+    let mut src = pinned(
+        &path,
+        "f4553edcd2c5682828d2700dd4ee0db1697f3c419d135fe14f3c78c21c416b88",
+    )?;
+    reports::apply(&mut src)?;
+    pool::apply(&mut src)?;
+    dirty::apply(&mut src)?;
+    pending::apply(&mut src)?;
+    write::apply(&mut src)?;
+    mdx::apply(&mut src)?;
+
+    Ok(fs::write(path, src)?)
+}

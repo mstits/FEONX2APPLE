@@ -43,7 +43,7 @@ impl<'a> Record<'a> {
         Ok(image(&signature))
     }
 
-    fn write(mut self, out: &mut File) -> Result<()> {
+    fn write(mut self, out: &mut impl Write) -> Result<()> {
         let mut buf = vec![0; self.len.min(256 << 10)];
         while self.len > 0 {
             let n = self.len.min(buf.len());
@@ -115,10 +115,21 @@ struct Metadata<'a> {
     display: Option<Record<'a>>,
     localized: Option<Record<'a>>,
     warnings: Vec<String>,
+    shifted: bool,
 }
 
 impl<'a> Metadata<'a> {
     fn read(t: &Table<'a>, p: &[u8; 64], path: &Path, index: usize) -> Result<Self> {
+        Self::visit(t, p, path, index, |_, _| {})
+    }
+
+    fn visit(
+        t: &Table<'a>,
+        p: &[u8; 64],
+        path: &Path,
+        index: usize,
+        mut visit: impl FnMut(usize, Record<'a>),
+    ) -> Result<Self> {
         let mut block = Record {
             file: &t.source.file,
             offset: wide(p, 32),
@@ -135,6 +146,7 @@ impl<'a> Metadata<'a> {
                     path.display()
                 )
             })?;
+            visit(tag, payload);
             if let Some(slot) = records.get_mut(tag) {
                 slot.get_or_insert(payload);
             }
@@ -191,6 +203,7 @@ impl<'a> Metadata<'a> {
             display: records[4 - shift],
             localized: records[10 - shift],
             warnings,
+            shifted,
         })
     }
 
@@ -200,6 +213,48 @@ impl<'a> Metadata<'a> {
         }
         Ok(self.localized.map(Record::localized).transpose()?.flatten())
     }
+}
+
+// For explicit Package.meta() inspection preserve unknown tags and their
+// insertion order. Frame the reply with one JSON line of (tag,length) pairs
+// and diagnostics, then stream each payload from this same descriptor.
+pub(super) fn inspect(
+    t: &Table<'_>,
+    path: &Path,
+    index: usize,
+    out: &mut impl Write,
+) -> Result<()> {
+    let p = t.packages.get(index).context("Invalid package number")?;
+    let mut seen = std::collections::HashSet::new();
+    let mut records = Vec::new();
+    let mut meta = Metadata::visit(t, p, path, index, |tag, r| {
+        if seen.insert(tag) {
+            records.push((tag, r));
+        }
+    })?;
+    records.retain_mut(|(tag, record)| {
+        *tag += usize::from(meta.shifted);
+        if *tag == 2 {
+            if record.len != NACP_SIZE {
+                return false;
+            }
+            meta.nacp = None;
+        }
+        true
+    });
+    let mut sizes: Vec<_> = records.iter().map(|(tag, r)| (*tag, r.len)).collect();
+    if let Some(loose) = &meta.nacp {
+        sizes.push((2, loose.len()));
+    }
+    serde_json::to_writer(&mut *out, &(sizes, meta.warnings))?;
+    writeln!(out)?;
+    for (_, record) in records {
+        record.write(out)?;
+    }
+    if let Some(loose) = meta.nacp {
+        out.write_all(&loose)?;
+    }
+    Ok(())
 }
 
 pub(super) fn version_data(

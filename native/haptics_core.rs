@@ -7,6 +7,11 @@ use std::sync::Weak;
 
 const PULSE: f64 = 0.5;
 const LEAD: f64 = 0.15;
+const LOOP: f64 = 30.0;
+const BASE: Level = Level {
+    intensity: 1.0,
+    sharpness: 0.5,
+};
 
 unsafe extern "C" {
     static GCHapticsLocalityDefault: Id;
@@ -23,7 +28,8 @@ unsafe extern "C" {
     fn feo_ch_stop(engine: Id, ex: *mut Id);
     fn feo_ch_time(engine: Id, ex: *mut Id) -> f64;
     fn feo_ch_controls(intensity: f32, sharpness: *const f32, ex: *mut Id) -> Id;
-    fn feo_ch_pattern(duration: f64, controls: Id, error: *mut Id, ex: *mut Id) -> Id;
+    fn feo_ch_event(duration: f64, intensity: f32, sharpness: f32, ex: *mut Id) -> Id;
+    fn feo_ch_pattern(event: Id, controls: Id, error: *mut Id, ex: *mut Id) -> Id;
     fn feo_ch_advanced(engine: Id, pattern: Id, error: *mut Id, ex: *mut Id) -> Id;
     fn feo_ch_plain(engine: Id, pattern: Id, error: *mut Id, ex: *mut Id) -> Id;
     fn feo_ch_loop(player: Id, ex: *mut Id);
@@ -34,7 +40,8 @@ unsafe extern "C" {
 }
 
 // A stopped engine may raise on any player call. The typed bridge catches
-// exceptions before they cross Rust frames and returns +0 Objective-C objects.
+// exceptions before they cross Rust frames. Results and diagnostic NSStrings
+// are +0 in the rumble queue's current autorelease pool.
 macro_rules! guarded {
     ($function:ident($($arg:expr),*)) => {{
         let mut exception = NIL;
@@ -348,8 +355,17 @@ impl Channel {
         }
     }
     fn controls(&self) -> Outcome<Id> {
-        let offset = self.level.sharpness - 0.5;
+        let offset = self.level.sharpness - BASE.sharpness;
         guarded!(feo_ch_controls(self.level.intensity, &offset))
+    }
+
+    fn make_pattern(&self, error: &mut Id) -> Outcome<Id> {
+        let duration = if self.simple { PULSE } else { LOOP };
+        let event = guarded!(feo_ch_event(duration, BASE.intensity, BASE.sharpness))?;
+        // Plain players cannot mute a full-strength first sample. Looping
+        // players get controls separately so they don't replay on each lap.
+        let initial = if self.simple { self.controls()? } else { NIL };
+        guarded!(feo_ch_pattern(event, initial, error))
     }
 
     fn invalidate(&mut self) -> Outcome {
@@ -418,15 +434,10 @@ impl Channel {
         };
         if let Err(Failure::Exception(x)) = result {
             if ctx.report() {
-                let (name, reason) = unsafe {
-                    (
-                        label(send!(x, c"name"; Id), "exception"),
-                        label(send!(x, c"reason"; Id), "no reason"),
-                    )
-                };
                 eprintln!(
-                    "[RED] haptics: {} {stage} on a stopped engine ({name}: {reason})",
-                    self.target
+                    "[RED] haptics: {} {stage} on a stopped engine ({})",
+                    self.target,
+                    text(x)
                 );
             }
             let _ = self.invalidate();
@@ -482,8 +493,7 @@ impl Channel {
 
     fn pulse(&mut self, ctx: &Arc<Session>, p: usize, stage: &'static str) -> Outcome {
         let mut error = NIL;
-        let controls = self.controls()?;
-        let pattern = guarded!(feo_ch_pattern(PULSE, controls, &mut error))?;
+        let pattern = self.make_pattern(&mut error)?;
         let next = guarded!(feo_ch_plain(self.engine.0, pattern, &mut error))?;
         let at = guarded!(feo_ch_time(self.engine.0))?.max(self.pulse_end);
         if next.is_null() || !guarded!(feo_ch_play(next, at, &mut error))? {
@@ -528,7 +538,7 @@ impl Channel {
             }
             self.start(ctx, p, haptics)?;
             if !self.simple {
-                let pattern = guarded!(feo_ch_pattern(30.0, NIL, &mut error))?;
+                let pattern = self.make_pattern(&mut error)?;
                 if pattern.is_null() {
                     return Err(Failure::Player(error, "create player"));
                 }

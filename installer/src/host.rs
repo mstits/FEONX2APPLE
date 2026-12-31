@@ -4,6 +4,54 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/user_select_mac.h",
+        "4c0d9bb29556804809c94336471147d5aa10a76a512a49b8941df40da672d59c",
+    ),
+    (
+        "host/modal_alert_mac.h",
+        "08301e6f1861812f953a39683b0713e0b56c52fbde97546360a5031298e0f133",
+    ),
+    (
+        "host/home_quit_mac.h",
+        "a43a62f5d3569ca389ea0c52777140cd6b76859bb33bdbbd9f839e91474f6804",
+    ),
+    (
+        "host/front_text_apple.h",
+        "5f97910d7af63accec563330f183c085c2e3bbbd1b187f61f12392bb26579445",
+    ),
+    (
+        "host/front_role.h",
+        "0892980e570ae97aba9d50c028fc1c223f873bd794ae80bf04c6dd8d9ba7d799",
+    ),
+    (
+        "host/front_mac_settings.h",
+        "19c74b18f836f3ae0e7cb214519bd07128a5f56e01fd5f9ca528b688d8c611d6",
+    ),
+    (
+        "host/front_mac_prefs.h",
+        "b80836970f565497d408d9fc0cc1d9757affe7c3c173bd25d021de0e45affc74",
+    ),
+    (
+        "host/front_mac_live_settings_mac.inc",
+        "a12e6d59ef27868772dd5f5e01c1c8ef9756b688828d74603c060aeb2003c721",
+    ),
+    (
+        "host/front_mac.m",
+        "bbc4b89ca06157854a6a40b1ca9deb46c78f76c4d47c731d9d1aab475a43f2c7",
+    ),
+    (
+        "host/front_hdr_apple.h",
+        "8242f228a4e5b97817f410e3bd19e4d50aee3c7665b26b500fd36d7fd82bdf7f",
+    ),
+    (
+        "host/err_dialog_mac.h",
+        "ec96f0b282a3f27c200ded3b4f09087dcf20f3e160bd37519f7a89f28c513334",
+    ),
+    (
+        "gfx/vk/hle_vk.m",
+        "090eb43be743482734ef0964c9203447a977b367dd227098ac72a960b2026dbd",
+    ),
+    (
         "gfx/nvn/nvn_fstep.h",
         "7daf684fe4ea0e34b3fac1ae753915bcbf514f49c8cd4874503de897e50d4a94",
     ),
@@ -802,6 +850,7 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("build_space", build_space::adapt),
     ("build_scheduler", build_scheduler::adapt),
     ("profile_programs", profile_programs::adapt),
+    ("dump_versions", dump_adapter::adapt),
     ("build_reuse", build_reuse::adapt),
     ("shader_chain", shader::adapt_driver),
     ("build_inputs", build_inputs::adapt),
@@ -822,6 +871,13 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("driver_main", driver_main::adapt),
     ("driver_romfs", driver_romfs::adapt),
     ("driver_split", driver_split::adapt),
+    ("driver_chain", driver_chain::adapt),
+    ("driver_external", driver_external::adapt),
+    ("driver_fingerprint", driver_fingerprint::adapt),
+    ("driver_layers", driver_layers::adapt),
+    ("driver_regions", driver_regions::adapt),
+    ("driver_reports", driver_reports::adapt),
+    ("driver_survey", driver_survey::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
@@ -1177,6 +1233,7 @@ def pack(ks, img, say=print, step=lambda s: None):
             .context("Missing RomFS publication")?;
     package.replace_range(from..to, "    exefs(k, out / 'ExeFS', expected=app)\n");
     nup_label::adapt(&mut package)?;
+    nup::adapt(&mut package)?;
     fs::write(path, package)?;
     let entry = tree.join("scripts/build_ipa_from_nsp.py");
     let driver = prepare_driver(&entry)?;

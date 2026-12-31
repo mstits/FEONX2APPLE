@@ -6,6 +6,8 @@ mod control;
 mod dlc;
 #[path = "../../src/jobs/nup.rs"]
 mod index;
+#[path = "nup.rs"]
+mod nup;
 #[path = "nup_labels.rs"]
 mod nup_labels;
 pub(crate) use nup_labels::numeric_prefix;
@@ -44,6 +46,7 @@ struct Source {
     file: File,
     toc: Vec<u8>,
     sha: [u8; 32],
+    header: [u8; 128],
 }
 struct Table<'a> {
     source: &'a Source,
@@ -55,8 +58,14 @@ struct Table<'a> {
 }
 impl Source {
     fn open(path: &Path) -> Result<Self> {
-        let (file, toc, sha) = index::open(path)?;
-        Ok(Self { file, toc, sha })
+        let (file, toc, header) = index::open(path)?;
+        let sha = header[24..56].try_into().unwrap();
+        Ok(Self {
+            file,
+            toc,
+            sha,
+            header,
+        })
     }
     fn table(&self) -> Result<Table<'_>> {
         // The snapshot has passed record, offset, tree and extent checks.
@@ -94,6 +103,14 @@ impl<'a> Table<'a> {
         }
     }
     fn children(&self, id: u32) -> Result<impl Iterator<Item = (&'a [u8], Child<'a>)> + '_> {
+        Ok(self
+            .indexed_children(id)?
+            .map(|(name, child, _)| (name, child)))
+    }
+    fn indexed_children(
+        &self,
+        id: u32,
+    ) -> Result<impl Iterator<Item = (&'a [u8], Child<'a>, usize)> + '_> {
         let row = self
             .dirs
             .get(id as usize)
@@ -103,14 +120,22 @@ impl<'a> Table<'a> {
         Ok(self.slots[first..first + n].iter().filter_map(|slot| {
             let pos = u32::from_le_bytes(*slot);
             if let Some(d) = self.dirs.get(pos as usize) {
-                return Some((index::name(d, self.pool).unwrap(), Child::Dir(pos)));
+                return Some((
+                    index::name(d, self.pool).unwrap(),
+                    Child::Dir(pos),
+                    pos as usize,
+                ));
             }
             let f = &self.files[pos as usize - self.dirs.len()];
             let name = index::name(f, self.pool).unwrap();
             if name == b".listing" {
                 return None;
             }
-            Some((name, Child::File(self.extent(f))))
+            Some((
+                name,
+                Child::File(self.extent(f)),
+                pos as usize - self.dirs.len(),
+            ))
         }))
     }
     fn file(&self, id: u32, label: &[u8]) -> Result<Option<Extent<'a>>> {
@@ -493,6 +518,9 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     let [mode, dest, layers @ ..] = args.as_slice() else {
         anyhow::bail!("Missing NUP output")
     };
+    if mode == "nup-index" {
+        return nup::run(Path::new(dest), layers);
+    }
     if mode == "nup-verify" {
         return verify::run(Path::new(dest), layers);
     }

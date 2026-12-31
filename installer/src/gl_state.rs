@@ -131,6 +131,11 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
     ] {
         text = text.replace(old, new);
     }
+    crate::gl_shader::apply(&mut text)?;
+    crate::gl_draw::apply(&mut text)?;
+    crate::gl_fixed::apply(&mut text)?;
+    crate::gl_uniform::apply(&mut text)?;
+    crate::gl_raster::apply(&mut text)?;
     fs::write(path, text)?;
     Ok(())
 }

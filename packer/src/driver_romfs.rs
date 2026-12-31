@@ -1,8 +1,7 @@
 //! Installed driver's native RomFS defaults. Only the index and changed
 //! payloads are resident. Preserve the old payload offsets and append all
 //! changes before writing one new index into the driver's private clone.
-#[path = "../../native/romfs.rs"]
-mod romfs;
+use crate::image_index::romfs;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;

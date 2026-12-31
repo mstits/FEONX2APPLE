@@ -26,4 +26,12 @@ pub(crate) const COMPONENTS: &[(&str, &str)] = &[
     (".feo-shader-vin", "dm/gfx/tools/dmsh_vin.py"),
     (".feo-shader-wide", "dm/gfx/tools/dmsh_wide.py"),
     (".feo-shader-batch", "dm/gfx/tools/dmsh_build.py"),
+    (".feo-shader-entry", "dm/gfx/tools/dmsh_entry.py"),
+    (".feo-shader-meshstage", "dm/gfx/tools/dmsh_meshstage.py"),
+    (".feo-shader-metalwa", "dm/gfx/tools/dmsh_metalwa.py"),
+    (".feo-shader-pull", "dm/gfx/tools/dmsh_pull.py"),
+    (".feo-shader-rewrite", "dm/gfx/tools/dmsh_rewrite.py"),
+    (".feo-shader-side", "dm/gfx/tools/dmsh_side.py"),
+    (".feo-shader-extent", "dm/gfx/tools/cb_extent.py"),
+    (".feo-shader-guard", "dm/gfx/tools/c1_guard.py"),
 ];

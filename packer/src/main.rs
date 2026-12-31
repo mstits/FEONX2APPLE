@@ -20,6 +20,7 @@ mod dump;
 mod dump_files;
 mod dump_image;
 mod dump_index;
+mod dump_pack;
 mod dump_prune;
 mod dump_stage;
 mod dump_tree;
@@ -30,6 +31,7 @@ mod fingerprints;
 mod guest_order;
 mod guest_registers;
 mod host;
+mod image_index;
 mod image_reuse;
 mod languages;
 mod mac_manifest;
@@ -48,11 +50,16 @@ mod pso_archive;
 mod pso_batch;
 mod pso_build;
 mod pso_compiler;
+mod pso_export;
 mod pso_identity;
 mod pso_keys;
+mod pso_libs;
 mod pso_pairs;
 mod pso_planner;
 mod pso_records;
+mod pso_schedule;
+mod pso_warm;
+mod pso_worker;
 mod regular;
 mod rewrite_plan;
 mod seen_shaders;
@@ -425,7 +432,7 @@ fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some(
             "nup-exefs" | "nup-romfs" | "nup-survey" | "nup-size" | "nup-dlc" | "nup-verify"
-            | "nup-scan" | "nup-control" | "nup-label",
+            | "nup-scan" | "nup-control" | "nup-label" | "nup-index",
         ) => extraction::run(env::args_os().skip(1).collect()),
         Some("shader-key") => shader_keys::run(&paths()),
         Some("check-formats") => check_formats::run(&paths()),
@@ -454,7 +461,11 @@ fn main() -> Result<()> {
         Some("pso-compiler") => pso_compiler::run(&paths()),
         Some("pso-records") => pso_records::run(&paths()),
         Some("pso-build") => pso_build::run(&paths()),
-        Some("driver-lib") => driver_lib::run(&paths()),
+        Some("pso-export") => pso_export::run(&paths()),
+        Some("pso-libs") => pso_libs::run(&paths()),
+        Some("pso-warm") => pso_warm::run(&paths()),
+        Some("pso-worker") => pso_worker::run(&paths()),
+        Some("driver-lib") => driver_split::run(&paths()),
         Some("driver-modules") => driver_modules::run(&paths()),
         Some("metal-jobs") => metal_jobs::run(&paths()),
         Some("build-reuse") => build_reuse::run(&paths()),
@@ -472,6 +483,7 @@ fn main() -> Result<()> {
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),
         Some("dump-survey") => dump::run(&paths()),
+        Some("dump-pack") => dump_pack::run(&paths()),
         Some("dump-image") => {
             let args = paths();
             let [own, out, rest @ ..] = args.as_slice() else {

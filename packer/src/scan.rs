@@ -98,7 +98,7 @@ fn nonempty(table: &Table<'_>, root: u32) -> Result<bool> {
     Ok(false)
 }
 
-fn kind_and_changes(table: &Table<'_>, row: &[u8; 64]) -> Result<(u8, bool)> {
+pub(super) fn kind_and_changes(table: &Table<'_>, row: &[u8; 64]) -> Result<(u8, bool)> {
     let changes = table.children(word(row, 8))?.any(|(name, child)| {
         matches!(child, Child::File(_))
             && matches!(name, b"CHANGED-FILES.txt" | b"REMOVED-FILES.txt")
@@ -128,7 +128,7 @@ fn package(table: &Table<'_>, row: &[u8; 64]) -> Result<Package> {
     })
 }
 
-fn package_name(path: &Path, row: &[u8; 64], kind: u8) -> String {
+pub(super) fn package_name(path: &Path, row: &[u8; 64], kind: u8) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let label = match kind {
         BASE => "base".to_owned(),

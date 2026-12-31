@@ -91,7 +91,7 @@ fn fingerprint(repr: &str, paths: impl IntoIterator<Item = PathBuf>, buf: &mut [
     hex(&hash.finalize())
 }
 
-fn package(root: &Path, buf: &mut [u8]) -> Result<String> {
+pub(crate) fn package(root: &Path, buf: &mut [u8]) -> Result<String> {
     let mut names = Vec::new();
     let mut todo = vec![root.to_owned()];
     while let Some(dir) = todo.pop() {
@@ -126,18 +126,24 @@ fn package(root: &Path, buf: &mut [u8]) -> Result<String> {
     Ok(fingerprint(&repr, names.iter().map(|n| root.join(n)), buf))
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+pub(crate) fn output(
+    key: &str,
+    tables: impl IntoIterator<Item = PathBuf>,
+    buf: &mut [u8],
+) -> String {
+    let mut repr = String::new();
+    quoted(&mut repr, key);
+    fingerprint(&repr, tables, buf)
+}
+
+pub fn run(args: &[PathBuf]) -> Result<()> {
     // Reuse a single buffer for the whole package, including large translators.
     let mut buf = vec![0; 1 << 20];
     match args {
         [mode, root] if mode == "package" => println!("{}", package(root, &mut buf)?),
         [mode, key, tables @ ..] if mode == "output" => {
-            let mut repr = String::new();
-            quoted(
-                &mut repr,
-                key.to_str().context("Invalid shader package key")?,
-            );
-            println!("{}", fingerprint(&repr, tables.iter().cloned(), &mut buf));
+            let key = key.to_str().context("Invalid shader package key")?;
+            println!("{}", output(key, tables.iter().cloned(), &mut buf));
         }
         [mode, paths @ ..] if mode == "files" && !paths.is_empty() => {
             for path in paths {

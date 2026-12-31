@@ -23,7 +23,7 @@ sessions = []
 def audit(event, args):
     if event == 'subprocess.Popen':
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack', args[0]
-        assert args[1][1] in ('pso-compiler','pso-planner','pso-build','pso-archive','pso-identity')
+        assert args[1][1] in ('pso-compiler','pso-planner','pso-build','pso-archive','pso-identity','pso-worker','pso-libs')
         sessions.append(args[1][1])
 sys.addaudithook(audit)
 

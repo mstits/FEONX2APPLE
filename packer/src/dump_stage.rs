@@ -81,10 +81,13 @@ struct Change {
     replace: bool,
 }
 
-fn publish(stage: tempfile::TempDir, out: &Path) -> Result<bool> {
+pub(crate) fn publish(stage: tempfile::TempDir, out: &Path, with_code: bool) -> Result<bool> {
     let mut changes = Vec::new();
     let mut buffer = vec![0; 256 << 10];
     for name in ["ExeFS", "control.nacp", "icon.jpg"] {
+        if !with_code && name == "ExeFS" {
+            continue;
+        }
         let next = stage.path().join(name);
         let old = out.join(name);
         let code = name == "ExeFS";
@@ -121,7 +124,7 @@ fn publish(stage: tempfile::TempDir, out: &Path) -> Result<bool> {
     // A subsequent image build can be interrupted, even on a warm ExeFS hit.
     // Invalidate the previous NSP marker under the output lock first.
     let key = out.join("extract.key");
-    if existing(&key, false)? {
+    if with_code && existing(&key, false)? {
         fs::remove_file(key)?;
     }
     for (i, change) in changes.iter().enumerate() {
@@ -150,6 +153,12 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         .filter(|n| n.bytes().all(|c| c.is_ascii_digit()))
         .and_then(|n| n.parse::<u64>().ok())
         .context("Invalid expected program ID")?;
+    let changed = stage(src, out, expected, extra)?;
+    println!("{}", if changed { "packed" } else { "kept" });
+    Ok(())
+}
+
+pub(crate) fn stage(src: &Path, out: &Path, expected: u64, extra: &[PathBuf]) -> Result<bool> {
     let missing = || {
         format!(
             "{}: no exefs/main, exefs/main.npdm and romfs",
@@ -198,7 +207,5 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         staged.id()? == expected && existing(&stage.path().join("ExeFS/main"), false)?,
         "Dump changed while staging"
     );
-    let changed = publish(stage, &dest)?;
-    println!("{}", if changed { "packed" } else { "kept" });
-    Ok(())
+    publish(stage, &dest, true)
 }

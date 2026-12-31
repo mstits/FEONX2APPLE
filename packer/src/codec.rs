@@ -133,7 +133,7 @@ impl Worker {
                     );
                 }
             }
-            2 => self.lz4(x, false, |plain| out.put(plain))?,
+            2 => self.lz4(x, None, |plain| out.put(plain))?,
             _ => bail!("Unknown package codec"),
         }
         ensure!(
@@ -144,54 +144,57 @@ impl Worker {
     }
     // Classification only. Full-file authentication is deferred to copy().
     pub fn prefix(&mut self, x: &Extent<'_>, buf: &mut [u8; 32]) -> Result<usize> {
-        let n = x.size.min(32) as usize;
+        let n = x.size.min(32);
+        self.write_prefix(x, n, &mut &mut buf[..])?;
+        Ok(n as usize)
+    }
+    // Write at most the requested number of bytes, without allocating
+    // according to the declared size or reading later LZ4B payloads.
+    pub fn write_prefix(&mut self, x: &Extent<'_>, n: u64, writer: &mut impl Write) -> Result<()> {
+        let n = n.min(x.size);
         if n == 0 {
-            return Ok(0);
+            return Ok(());
         }
-        match x.codec {
-            0 => x.view()?.read_exact(&mut buf[..n])?,
-            1 => x
-                .zstd(
+        let copied = match x.codec {
+            0 => io::copy(&mut x.view()?.take(n), writer)?,
+            1 => {
+                let decoder = x.zstd(
                     BufReader::with_capacity(64 << 10, x.view()?),
                     &mut self.zstd,
-                )?
-                .read_exact(&mut buf[..n])?,
-            2 => self.lz4(x, true, |plain| {
-                buf[..n].copy_from_slice(&plain[..n]);
-                Ok(())
-            })?,
+                )?;
+                io::copy(&mut decoder.take(n), writer)?
+            }
+            2 => return self.lz4(x, Some(n), |bytes| Ok(writer.write_all(bytes)?)),
             _ => bail!("Unknown package codec"),
-        }
-        Ok(n)
+        };
+        ensure!(copied == n, "Truncated NUP member");
+        Ok(())
     }
     fn lz4(
         &mut self,
         x: &Extent<'_>,
-        prefix: bool,
+        prefix: Option<u64>,
         mut consume: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
         let mut table = BufReader::with_capacity(8192, x.view()?);
         let mut h = [0; 16];
-        table.read_exact(&mut h)?;
+        table.read_exact(&mut h).context("truncated LZ4B header")?;
         let shift = u32::from_le_bytes(h[4..8].try_into()?);
         let count = u32::from_le_bytes(h[8..12].try_into()?) as u64;
         ensure!(
             &h[..4] == b"LZ4B" && (12..=16).contains(&shift) && h[12..] == [0; 4],
-            "Invalid LZ4B header"
+            "invalid LZ4B header"
         );
         let block = 1_u64 << shift;
         let start = 16 + 8 * (count + 1);
-        ensure!(
-            count == x.size.div_ceil(block) && start <= x.stored,
-            "Invalid LZ4B table"
-        );
+        ensure!(count == x.size.div_ceil(block), "invalid LZ4B block count");
+        ensure!(start <= x.stored, "truncated LZ4B offset table");
         let mut bytes = [0; 8];
         table.read_exact(&mut bytes)?;
         let mut pos = u64::from_le_bytes(bytes);
-        ensure!(pos == start, "Invalid first LZ4B offset");
-        if prefix {
-            // A survey stops after one block. Still require the complete
-            // offset table to describe precisely the declared extent.
+        ensure!(pos == start, "invalid LZ4B extent bounds");
+        // Even a short prefix requires the table to span the declared extent.
+        if prefix.is_some() {
             x.file.read_exact_at(&mut bytes, x.at + start - 8)?;
             ensure!(
                 u64::from_le_bytes(bytes) == x.stored,
@@ -200,31 +203,44 @@ impl Worker {
         }
         let mut payload = x.view()?;
         payload.pos += start;
-        let mut payload = BufReader::with_capacity(if prefix { 0 } else { 128 << 10 }, payload);
+        let mut payload =
+            BufReader::with_capacity(if prefix.is_some() { 0 } else { 128 << 10 }, payload);
+        let mut wanted = prefix.unwrap_or(x.size);
         for i in 0..count {
             table.read_exact(&mut bytes)?;
             let end = u64::from_le_bytes(bytes);
-            let n = end.checked_sub(pos).context("Reversed LZ4B offsets")?;
+            ensure!(
+                i + 1 != count || end == x.stored,
+                "invalid LZ4B extent bounds"
+            );
+            let n = end.saturating_sub(pos);
             let size = block.min(x.size - i * block);
-            ensure!(n > 0 && n <= size && end <= x.stored, "Invalid LZ4B block");
+            ensure!(
+                n > 0 && n <= size && end <= x.stored,
+                "invalid LZ4B block {i} bounds"
+            );
             let input = &mut self.compressed[..n as usize];
             payload.read_exact(input)?;
+            let take = size.min(wanted);
             if n == size {
-                consume(input)?
+                consume(&input[..take as usize])?
             } else {
                 let plain = &mut self.raw[..size as usize];
                 ensure!(
-                    lz4_flex::block::decompress_into(input, plain)? == plain.len(),
-                    "Short LZ4B block"
+                    lz4_flex::block::decompress_into(input, plain)
+                        .with_context(|| format!("Invalid LZ4 block {i}"))?
+                        == plain.len(),
+                    "Short LZ4 block {i}"
                 );
-                consume(plain)?;
+                consume(&plain[..take as usize])?;
             }
-            if prefix {
+            wanted -= take;
+            if prefix.is_some() && wanted == 0 {
                 return Ok(());
             }
             pos = end;
         }
-        ensure!(pos == x.stored, "Trailing LZ4B bytes");
+        ensure!(wanted == 0, "Incomplete LZ4B data");
         Ok(())
     }
 }
@@ -328,6 +344,11 @@ mod tests {
                 let mut buf = [0; 32];
                 assert_eq!(worker.prefix(&x, &mut buf)?, 32);
                 assert_eq!(buf, data[..32]);
+                for limit in [0, 4095, 4096, 4097, i * 73, data.len() + 1] {
+                    let mut head = vec![];
+                    worker.write_prefix(&x, limit as u64, &mut head)?;
+                    assert_eq!(head, data[..limit.min(data.len())]);
+                }
                 worker.copy(&x, &mut output)?;
                 assert_eq!(output, data);
                 x.stored -= 1;

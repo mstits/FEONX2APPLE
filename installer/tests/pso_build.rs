@@ -19,7 +19,7 @@ calls = []
 def audit(event, args):
     if event == 'subprocess.Popen':
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
-        assert args[1][1] in ('pso-build', 'pso-archive', 'pso-pairs', 'pso-compiler')
+        assert args[1][1] in ('pso-build', 'pso-archive', 'pso-pairs', 'pso-compiler', 'pso-worker')
         calls.append(tuple(args[1][1:]))
 sys.addaudithook(audit)
 

@@ -164,7 +164,7 @@ The offline WebKit test queues a new session, then delivers messages and complet
 
 The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
 
-On M4 Max, 200 alternating pairs of 12-shader batches took 4.050 seconds total with the pinned translator and 4.088 seconds with the installed hybrid translator. Median times per batch were 20.276 ms and 20.885 ms respectively. The new passes showed no overall latency improvement in this run. Each trial included process startup. Every SPIR-V and resource file matched. These timings exclude Metal compilation.
+On M4 Max, 200 alternating pairs of 12-shader batches took 4.157 seconds total with the pinned translator and 4.260 seconds with the installed hybrid translator. Median times per batch were 19.386 ms and 20.450 ms respectively. The new passes showed no overall latency improvement in this run. Each trial included process startup and ran alongside other checks. Every SPIR-V and resource file matched. These timings exclude Metal compilation.
 
 After setup, repeat the translator comparison with other builds idle.
 
@@ -207,3 +207,14 @@ Run `FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_ops.sh` to compare Rust wi
 | Shuffled | 49.98 µs | 36.27 µs | 8.71 µs | 0.042 µs |
 
 These are medians from one M4 Max run during other compilation work. Insertion order changes how quickly a complete span can be found. The shuffled case cut coverage time by about 27%. The fixture measures CPU bookkeeping only. It cannot predict GPU time, shader compilation speed or game frame rate.
+
+## Indirect draw planning
+
+The Rust renderer tracks the spans used for indirect draws. The comparison first checks the original and adapted renderer over 256 synthetic lifetimes, including invalidation and lookup. Run the paired CPU measurement on M4 Max after building the installer.
+
+```sh
+cargo build --release --locked -p feo-install --bin feo-install
+FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_mdx.sh
+```
+
+Each trial builds 1,024 tables with 512 shuffled ranges and performs 512 probes per table. The benchmark alternates execution order and checks hit counts. Over 200 pairs on M4 Max, median process CPU time was 30.786 ms for the pinned code and 11.839 ms for Rust. Rust was faster in all 200 pairs. This measures CPU bookkeeping under shared build load. The fixture submits no GPU work.

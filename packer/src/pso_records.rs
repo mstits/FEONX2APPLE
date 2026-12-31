@@ -15,13 +15,16 @@ use std::{
 };
 
 const TAG: &str = "# sparse-fallback-v1";
-type Omitted = Vec<(usize, String, String)>;
-type Sparse = BTreeSet<(usize, String)>;
-type Row = (String, Option<String>, Option<String>);
+pub(super) type Omitted = Vec<(usize, String, String)>;
+pub(super) type Sparse = BTreeSet<(usize, String)>;
+pub(super) type Row = (String, Option<String>, Option<String>);
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-enum Request {
+pub(super) enum Request {
+    Schedule {
+        plan: Box<crate::pso_schedule::Plan>,
+    },
     Positions {
         kinds: Vec<String>,
     },
@@ -61,7 +64,7 @@ enum Request {
 
 // Count within each descriptor kind, even when a host export interleaves
 // kinds differently from the export which produced the cached archive.
-fn positions<'a>(kinds: impl Iterator<Item = &'a str>) -> impl Iterator<Item = usize> {
+pub(super) fn positions<'a>(kinds: impl Iterator<Item = &'a str>) -> impl Iterator<Item = usize> {
     let mut counts = HashMap::new();
     kinds.map(move |kind| {
         let next = counts.entry(kind).or_insert(0);
@@ -118,7 +121,7 @@ fn read_sparse(path: &Path) -> Result<Sparse> {
     Ok(record(path)?.as_deref().map(fallbacks).unwrap_or_default())
 }
 
-fn reuse(cache: &Path, key: &str) -> Result<Option<(Omitted, Sparse)>> {
+pub(super) fn reuse(cache: &Path, key: &str) -> Result<Option<(Omitted, Sparse)>> {
     if !cache.is_file()
         || regular(cache)?.metadata()?.len() == 0
         || record(&cache.with_extension("key"))?.is_none_or(|s| s.trim() != key)
@@ -185,7 +188,7 @@ fn update(path: &Path, data: Option<&[u8]>) -> Result<()> {
     Ok(())
 }
 
-fn save(cache: &Path, key: &str, omitted: &Omitted, sparse: &Sparse) -> Result<()> {
+pub(super) fn save(cache: &Path, key: &str, omitted: &Omitted, sparse: &Sparse) -> Result<()> {
     let mut text = String::new();
     if !omitted.is_empty() {
         writeln!(text, "{TAG}")?;
@@ -256,13 +259,13 @@ fn unhex(s: &str) -> Result<Vec<u8>> {
         .collect()
 }
 
-fn publish(
+pub(super) fn publish(
     folder: &Path,
     n: usize,
     rows: &[Row],
     omitted: &Omitted,
     sparse: &Sparse,
-    members: Option<String>,
+    members: Option<&str>,
 ) -> Result<String> {
     let full = format!("batch-{n:02}.keys");
     let path = folder.join(&full);
@@ -272,7 +275,7 @@ fn publish(
         // The planner uses an empty string for a verified existing record.
         match members {
             None => update(&record, None)?,
-            Some(hex) if !hex.is_empty() => update(&record, Some(&unhex(&hex)?))?,
+            Some(hex) if !hex.is_empty() => update(&record, Some(&unhex(hex)?))?,
             _ => {}
         }
         return Ok(full);
@@ -298,8 +301,12 @@ fn publish(
     Ok(name)
 }
 
-fn process(request: Request) -> Result<Value> {
+pub(super) fn process(
+    request: Request,
+    pipe: Option<&mut crate::pso_compiler::Pipe<'_>>,
+) -> Result<Value> {
     match request {
+        Request::Schedule { plan } => Ok(plan.schedule(pipe.context("Nested prewarm schedule")?)),
         Request::Positions { kinds } => Ok(json!(
             positions(kinds.iter().map(String::as_str)).collect::<Vec<_>>()
         )),
@@ -332,7 +339,12 @@ fn process(request: Request) -> Result<Value> {
             }
             let folder = cache.parent().context("Missing prewarm cache folder")?;
             Ok(json!(publish(
-                folder, n, &rows, &omitted, &sparse, members
+                folder,
+                n,
+                &rows,
+                &omitted,
+                &sparse,
+                members.as_deref()
             )?))
         }
     }
@@ -343,8 +355,13 @@ fn process(request: Request) -> Result<Value> {
 pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     ensure!(args.is_empty(), "pso-records reads JSON requests on stdin");
     let mut output = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let result = process(serde_json::from_str(&line?)?)?;
+    let mut input = io::stdin().lock();
+    let mut line = String::new();
+    while input.read_line(&mut line)? != 0 {
+        let request = serde_json::from_str(&line)?;
+        line.clear();
+        let mut pipe = crate::pso_compiler::Pipe::new(&mut input, &mut output);
+        let result = process(request, Some(&mut pipe))?;
         serde_json::to_writer(&mut output, &result)?;
         output.write_all(b"\n")?;
         output.flush()?;

@@ -13,13 +13,19 @@ static void compare(uint32_t i, const char *key = "0123456789abcdef") {
     vk_spirv_result a{}, b{};
     fixture.calls.clear();
     int x = ref_translate(code, sizeof(code), key, &a);
+    assert(!fixture.live);
     auto calls = fixture.calls;
     fixture.calls.clear();
     int y = vk_spirv_translate(code, sizeof(code), key, &b);
+    assert(!fixture.live);
     if (x != y || a.count != b.count || std::strcmp(a.error, b.error) || calls != fixture.calls) {
         std::fprintf(stderr, "Vulkan fixture %u failed: %d/%d '%s' vs %d/%d '%s'\n",
                      i, x, a.count, a.error, y, b.count, b.error);
         std::abort();
+    }
+    if (fixture.fail_at) {
+        assert(!x && !a.entries && !b.entries && !a.count && !b.count);
+        assert(a.error == "synthetic phase " + std::to_string(fixture.fail_at));
     }
     for (int k = 0; k < a.count; ++k) {
         const auto &p = a.entries[k], &q = b.entries[k];
@@ -119,6 +125,31 @@ int main() {
         fixture.entries = {{"compute", spv::ExecutionModelGLCompute}};
         fixture.workgroup[2] = i;
         compare(i);
+
+        // All eight sets require argument buffers. Exercise all 32 dynamic
+        // offsets, optional push constants and the multi-entry cleanup path.
+        fixture = {};
+        fixture.seed = i;
+        fixture.entries = {{"first", spv::ExecutionModelVertex}, {"second", spv::ExecutionModelGLCompute}};
+        fixture.source = "spvDynamicOffsets";
+        fixture.workgroup[0] = i + 1;
+        r.push_constant_buffers.resize(i % 2);
+        for (uint32_t set = 0; set < 8; ++set) {
+            add(r.separate_images, set, 127, 32 + (i + set) % 128);
+            for (uint32_t b = 0; b < 4; ++b)
+                add((set + b + i) % 2 ? r.uniform_buffers : r.storage_buffers, set, b, 1);
+        }
+        compare(i);
+        for (fixture.fail_at = 1; fixture.fail_at <= 6; ++fixture.fail_at) compare(i);
+
+        // The pinned reference only catches standard exceptions. Check the
+        // catch-all guard independently, including the previous entry's data.
+        const uint32_t code[] = {0x07230203, 0x10000, 0, 1, 0, 1u << 16};
+        vk_spirv_result out{};
+        assert(!vk_spirv_translate(code, sizeof(code), "0123456789abcdef", &out));
+        assert(!std::strcmp(out.error, "unknown SPIRV-Cross exception"));
+        assert(!out.entries && !out.count && !fixture.live);
+        vk_spirv_free(&out);
     }
-    std::puts("Vulkan MSL matched 2,304 synthetic compiler cases, resource records, errors and cleanup");
+    std::puts("Vulkan MSL matched 4,096 synthetic compiler cases and caught 256 nonstandard exceptions");
 }

@@ -130,7 +130,7 @@ fn declarations(data: &[u8]) -> Result<Declarations> {
     Ok(entries)
 }
 
-fn regular(path: &Path) -> Result<File> {
+pub(super) fn regular(path: &Path) -> Result<File> {
     // real_libraries stages links to the original objects when no copy is
     // necessary. Allow those links but never wait on a non-regular file.
     let file = OpenOptions::new()
@@ -143,7 +143,7 @@ fn regular(path: &Path) -> Result<File> {
 
 pub(super) struct Library<'a> {
     root: &'a Path,
-    image: Option<Image>,
+    pub(super) image: Option<Image>,
     declared: HashMap<String, Option<Declarations>>,
 }
 impl<'a> Library<'a> {
@@ -160,7 +160,7 @@ impl<'a> Library<'a> {
         })
     }
 
-    fn bytes(&self, name: &str, limit: u64) -> Result<Vec<u8>> {
+    pub(super) fn bytes(&self, name: &str, limit: u64) -> Result<Vec<u8>> {
         ensure!(
             !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', '\0']),
             "Invalid shader file name"
@@ -413,7 +413,7 @@ fn compute(req: &Request, lib: &mut Library<'_>) -> (Vec<Compute>, ComputeSkips)
     (pipes, left)
 }
 
-fn cuts<'a>(req: &'a Request, lib: &mut Library<'_>) -> Vec<(&'a str, &'a str)> {
+pub(super) fn cuts<'a>(req: &'a Request, lib: &mut Library<'_>) -> Vec<(&'a str, &'a str)> {
     let graphics = req
         .bases
         .iter()
@@ -719,7 +719,7 @@ fn unchanged(path: &Path, new: &File) -> Result<bool> {
     }
     Ok(true)
 }
-fn publish(path: &Path, data: &[u8]) -> Result<()> {
+pub(super) fn publish(path: &Path, data: &[u8]) -> Result<()> {
     publish_with(path, |out| write_indented(data, out))
 }
 
