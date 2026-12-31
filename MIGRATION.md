@@ -4,7 +4,7 @@ The target is a Rust application and game host on Apple silicon macOS. The AppKi
 
 ## Measure what remains
 
-The latest M4 Max inventory contains 36 C, 12 Objective-C, one C++ and four assembly objects. The 49 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
+The latest M4 Max inventory contains 32 C, 11 Objective-C, one C++ and four assembly objects. The 44 C-family units include partially ported files. Metal shaders and third-party codecs remain separate dependencies.
 
 Run `./setup.sh` from this branch, then inspect the actual host with the package test.
 
@@ -39,7 +39,7 @@ Run the installed input-routing test with the extractor absent, then run the dri
 
 ### Where to continue
 
-Rust now resolves imports, dispatches guest calls, tracks guest objects and clocks, handles display layers and coordinates Mac shutdown. The link check inspects the two clock thread-local descriptors separately from the 254 functions and 22 registration tables. The guest clock tests exercise the saved register pair through the actual arm64 return path. The iOS shell callbacks have no Mac callers and are omitted.
+Rust now resolves imports, dispatches guest calls, tracks guest objects and clocks, handles display layers and coordinates Mac shutdown. The link check inspects the two clock thread-local descriptors separately from the 293 functions and 23 registration tables. The guest clock tests exercise the saved register pair through the actual arm64 return path. The iOS shell callbacks have no Mac callers and are omitted.
 
 Rust handles guest thread initialization, the SDK worker lifecycle, gate stacks and SDK stack allocation. Guarded callbacks use a per-thread host stack. The Rust module retains the arm64 assembly needed to switch stacks while preserving argument registers. If a thread exits on its host stack, the mapping stays live until the kernel reports the thread has exited. The time service covers 40 guest registrations. The staged 32-bit teardown resets the worker stack pool before another session. Rust also owns the account registry and guest account services, friends and offline service handlers, module diagnostics and the libc import table. The keyboard, profile database, local album and offline web session handlers are Rust. They use the existing Mac front end. The descriptor sampler starts at host entry only when `DM_FD_LOG` requests it. Haptics routing is Rust. The physical haptics backend, front end and much of the thread scheduler remain in the upstream host.
 

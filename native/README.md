@@ -124,3 +124,17 @@ The installed M4 Max packer and the pinned Python driver surveyed the same synth
 | 1,024 | 30.67 ms | 9.23 ms |
 
 All 200 paired surveys took 2.96 seconds in Python and 2.04 seconds through the Rust helper. Small directories still pay more for launching the helper than they save by streaming the index. A separate 200-pair test of the directory inventory helper on 128 synthetic headers took 9.75 ms median in Rust versus 2.89 ms in Python. The launcher does not use this diagnostic as a build path.
+
+### Host services and graphics checks
+
+Rust handles the operating environment service table, diagnostic counters, EXL patch lookup, frame limiting and NVN reflection. The installed linker check excludes all five former objects. Rust also scans dirty page generations and records snapshots. The C host still owns memory protection and fault handling.
+
+These isolated M4 Max measurements used 200 alternating pairs per operation. They exclude rendering and game startup.
+
+| Synthetic operation | Pinned host | Rust |
+| --- | ---: | ---: |
+| Scan 4,096 clean page entries | 5.49 µs | 1.10 µs |
+| Process a populated reflection record, excluding construction | 57.21 µs | 40.41 µs |
+| Run 128 mixed frame limiter callbacks | 14.98 µs | 12.58 µs |
+
+The tests compare 5,120 synthetic frames and 65,536 dirty queries. They also exercise concurrent publication, malformed reflection data, service dispatch and process handoff planning. These checks do not measure frames per second.

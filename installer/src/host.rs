@@ -4,6 +4,42 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/hle_fpslock.c",
+        "7dfc120d4dd81ef16121dee6f2c7709033e20ea312a98943d52b6a7ee9740661",
+    ),
+    (
+        "host/hle_oe.c",
+        "b68649881255ef56427571bc2326deaf581afbef87e7568b2be3212218ca60eb",
+    ),
+    (
+        "host/hle_exl.c",
+        "6e154778b3c04fbe9e7f89bcbea7114224d1c3c4f39789ab65a62a5279cc548a",
+    ),
+    (
+        "host/hle_count.c",
+        "1f262f075d651eb420e4daf9c27a2fdffe2b819576e10080a7e57302d8aac5a4",
+    ),
+    (
+        "host/hle_cheats.c",
+        "617afd2ddf74769f693b9130acde6d4c9b11fa2cb22b45fa2d569b78c28c655d",
+    ),
+    (
+        "host/code_write.h",
+        "7fe0e19547ca18bca200a272eaa7a2f4bc8f64ef0587e6c256624d074f52a274",
+    ),
+    (
+        "gfx/nvn/nvn_refl.m",
+        "c3d804d6bc9a5fae85529d741900f0c9867178dd553480b032bdcb6a61fc485f",
+    ),
+    (
+        "gfx/nvn/nvn_refl.h",
+        "da8e7f77aba7fa0f42f309239fd0b03a46915438eaab2cf1b1b216fb20328235",
+    ),
+    (
+        "gfx/nvn/dmsh_abi.h",
+        "6c5f6c080ad692d18095d082efc2e6ec8a8428b59cbca7107f5b92bb81afb5a4",
+    ),
+    (
         "host/hle.c",
         "d11b1c7aa295d2b04dcc0db7c5384c52c5edd74dd01c79571b90ce9ba8bef838",
     ),
