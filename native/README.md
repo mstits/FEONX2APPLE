@@ -39,6 +39,8 @@ The test alternates which packer goes first across ten workloads, with 100 flat 
 
 ## Mac build operations
 
+Matching a folder to a registered build now reads candidate IDs directly. In 200 alternating synthetic pairs on M4 Max under concurrent build load, the median lookup fell from 64.90 ms with the pinned driver to 7.11 ms with the adapted driver and release packer. Each trial tried an update and then matched the base. Each candidate held a 512 KiB main executable, a 256 KiB SDK and control metadata. The comparison covers discovery only.
+
 The following M4 Max medians compare the pinned Python implementation with individual Rust commands on synthetic data. Each measurement includes Rust process startup. These are separate operations, so their timings do not predict how long a whole build takes.
 
 | Operation | Python | Rust |

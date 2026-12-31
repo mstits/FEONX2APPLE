@@ -1,6 +1,10 @@
 //! Assemble signed Mac apps from a prepared arm64 host and local game assets.
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("The game packer only supports Apple silicon macOS");
+mod build_inputs;
+mod build_reuse;
+mod build_scheduler;
+mod build_space;
 mod capabilities;
 mod check_formats;
 mod codec;
@@ -26,6 +30,7 @@ mod obsolete;
 mod plan;
 mod prewarm;
 mod profile_guess;
+mod profile_programs;
 mod profile_writer;
 mod pso_archive;
 mod pso_identity;
@@ -424,6 +429,11 @@ fn main() -> Result<()> {
         Some("profile-guess") => profile_guess::run(&paths()),
         Some("write-profile") => profile_writer::run(&paths()),
         Some("versions") => versions::run(&paths()),
+        Some("build-inputs") => build_inputs::run(&paths()),
+        Some("build-reuse") => build_reuse::run(&paths()),
+        Some("profile-programs") => profile_programs::run(&paths()),
+        Some("build-scheduler") => build_scheduler::run(&paths()),
+        Some("build-space") => build_space::run(&paths()),
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),
         Some("dump-survey") => dump::run(&paths()),

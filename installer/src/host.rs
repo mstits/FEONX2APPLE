@@ -401,6 +401,11 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("seen_shaders", seen_shaders::adapt),
     ("shader_cache", shader_cache::adapt),
     ("gpu_architecture", pso::adapt_driver),
+    ("build_space", build_space::adapt),
+    ("build_scheduler", build_scheduler::adapt),
+    ("profile_programs", profile_programs::adapt),
+    ("build_reuse", build_reuse::adapt),
+    ("build_inputs", build_inputs::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
