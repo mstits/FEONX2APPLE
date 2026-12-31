@@ -8,11 +8,11 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct Job {
-    folder: PathBuf,
-    names: Vec<String>,
-    arm32: bool,
-    manifest: bool,
+pub(crate) struct Job {
+    pub(crate) folder: PathBuf,
+    pub(crate) names: Vec<String>,
+    pub(crate) arm32: bool,
+    pub(crate) manifest: bool,
     cores: usize,
     workers: Option<usize>,
 }
@@ -57,12 +57,7 @@ fn files(job: &Job) -> Result<Vec<String>> {
     Ok(missing)
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
-    ensure!(
-        args.is_empty(),
-        "rewrite-plan takes a JSON request on stdin"
-    );
-    let job: Job = serde_json::from_reader(io::stdin().lock())?;
+pub(crate) fn plan(job: &Job) -> Result<(usize, usize, Vec<String>)> {
     ensure!(
         job.workers != Some(0),
         "DM_REWRITE_J must be a positive integer"
@@ -74,6 +69,15 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     let workers = job
         .workers
         .unwrap_or_else(|| (cores.saturating_mul(2) / job.names.len().max(1)).clamp(1, cores));
-    serde_json::to_writer(io::stdout().lock(), &(concurrency, workers, files(&job)?))?;
+    Ok((concurrency, workers, files(job)?))
+}
+
+pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+    ensure!(
+        args.is_empty(),
+        "rewrite-plan takes a JSON request on stdin"
+    );
+    let job: Job = serde_json::from_reader(io::stdin().lock())?;
+    serde_json::to_writer(io::stdout().lock(), &plan(&job)?)?;
     Ok(())
 }

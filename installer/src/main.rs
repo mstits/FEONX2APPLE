@@ -17,17 +17,23 @@ mod container_inventory;
 mod controls;
 mod derive;
 mod dirty;
+mod driver_build;
+mod driver_lib;
+mod driver_modules;
+mod driver_progress;
 mod dump_adapter;
 mod existing_build;
 mod exl;
 mod export;
 mod feedback;
 mod fingerprints;
+mod frame_plan;
 mod graphics;
 mod guest_order;
 mod guest_registers;
 mod host;
 mod image_reuse;
+mod job_plan;
 mod languages;
 mod mac_driver;
 mod mac_inputs;
@@ -49,22 +55,29 @@ mod profile_writer;
 mod pso;
 mod pso_archive;
 mod pso_batch;
+mod pso_build;
 mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
 mod pso_planner;
+mod pso_records;
 mod rewrite;
 mod rewrite_plan;
 mod ryu_ampere;
 mod ryu_decode;
+mod ryu_decoder;
+mod ryu_folding;
 mod ryu_geometry;
 mod ryu_header;
 mod ryu_job;
 mod ryu_opcode;
 mod ryu_optimizer;
 mod ryu_program;
+mod ryu_registers;
 mod ryu_resources;
 mod ryu_spirv;
+mod ryu_spirv_types;
+mod ryu_ssa;
 mod seen_shaders;
 mod services;
 mod shader;
@@ -73,6 +86,7 @@ mod shader_atomic;
 mod shader_batch;
 mod shader_cache;
 mod shader_geometry;
+mod shader_groups;
 mod shader_header;
 mod shader_keys;
 mod shader_logic;
@@ -151,14 +165,11 @@ fn marker(dir: &Path, name: &str) -> Result<String> {
 const ID: &str = include_str!("../../native/engine-id");
 const PARTS: &[&str] = &[
     "vk_prepare",
-    "dirty",
     "exl",
-    "audio",
     "pacing",
     "mapping",
     "primitive",
     "formats",
-    "video",
     "renderer",
     "metal_state",
     "metal_helpers",

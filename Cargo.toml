@@ -23,6 +23,16 @@ strip = true
 [profile.release.package.serde_derive]
 strip = "none"
 
+# Keep the host tools separate from the launcher's deployment target and
+# the generic release test binaries. Xcode 27 can misalign LINKEDIT on
+# stripped cdylibs, so only the standalone runner is stripped here.
+[profile.runtime]
+inherits = "release"
+strip = "none"
+
+[profile.runtime.package.feo-runner]
+strip = true
+
 [workspace]
 members = ["native","installer","runner","tools","packer","shader","translator"]
 resolver = "3"

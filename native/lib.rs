@@ -10,6 +10,8 @@ mod album;
 mod archive;
 mod audio;
 #[cfg(feo_host_msl)]
+mod audren;
+#[cfg(feo_host_msl)]
 mod audren_sv;
 #[cfg(feo_host_msl)]
 mod bigstack;
@@ -19,10 +21,14 @@ mod capture;
 #[cfg(feo_host_msl)]
 mod codec;
 #[cfg(feo_host_msl)]
+mod codec_video;
+#[cfg(feo_host_msl)]
 mod control_path;
 mod controls;
 #[cfg(feo_host_msl)]
 mod count;
+#[cfg(feo_host_msl)]
+mod crash;
 mod dirty;
 #[cfg(feo_host_msl)]
 mod dispatch;
@@ -51,12 +57,16 @@ mod gpu_keep;
 #[cfg(feo_host_msl)]
 mod guest_thread;
 mod haptics;
+#[cfg(feo_host_msl)]
+mod haptics_apple;
 mod hid_service;
 #[cfg(feo_host_msl)]
 mod host_entry;
 mod input;
 mod input_stream;
 mod irs_service;
+#[cfg(feo_host_msl)]
+mod jit;
 #[cfg(feo_host_msl)]
 mod keyboard;
 mod layout;
@@ -80,13 +90,23 @@ mod mixer;
 #[cfg(feo_host_msl)]
 mod mod_overlays;
 #[cfg(feo_host_msl)]
+mod movie;
+#[cfg(feo_host_msl)]
+mod movie_audio;
+#[cfg(feo_host_msl)]
 mod movie_av1;
 #[cfg(feo_host_msl)]
 mod movie_avc;
+#[cfg(feo_host_msl)]
+mod movie_parts;
 mod msl_mount;
+#[cfg(feo_host_msl)]
+mod net;
 #[cfg(feo_host_msl)]
 mod nv_bridge;
 mod nvn_capture;
+#[cfg(feo_host_msl)]
+mod nvn_dirty;
 #[cfg(feo_host_msl)]
 mod oe;
 #[cfg(feo_host_msl)]
@@ -96,9 +116,13 @@ mod oodle;
 #[cfg(feo_host_msl)]
 mod os_host;
 mod pacing;
+#[cfg(feo_host_msl)]
+mod pad_switch2_apple;
 mod pipeline;
 mod present;
 mod primitive;
+#[cfg(feo_host_msl)]
+mod probe;
 mod profile;
 #[cfg(feo_host_msl)]
 mod profile_db;
@@ -126,7 +150,11 @@ mod shader_chain;
 #[cfg(feo_host_msl)]
 mod ssl;
 #[cfg(feo_host_msl)]
+mod ssl_apple;
+#[cfg(feo_host_msl)]
 mod stack_alloc;
+#[cfg(feo_host_msl)]
+mod switch2_proto;
 #[cfg(feo_host_msl)]
 mod sysprof;
 mod texture;

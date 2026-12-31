@@ -590,7 +590,7 @@ extern "C" fn begin_sleep_lock() {
     NO_SLEEP.fetch_add(1, SeqCst);
 }
 extern "C" fn end_sleep_lock() {
-    let _ = NO_SLEEP.fetch_update(SeqCst, SeqCst, |v| (v > 0).then_some(v.saturating_sub(1)));
+    let _ = NO_SLEEP.try_update(SeqCst, SeqCst, |v| (v > 0).then_some(v.saturating_sub(1)));
 }
 extern "C" fn no_sleep() -> u32 {
     u32::from(NO_SLEEP.load(SeqCst) > 0)
@@ -767,7 +767,7 @@ fn profile_launch(spec: &CStr) -> Vec<u8> {
             let v = unsafe { strtoul(value.as_ptr(), ptr::null_mut(), 0) } as u32;
             bytes.extend_from_slice(&v.to_le_bytes());
         } else if let Some(value) = token.strip_prefix(b"hex:") {
-            for pair in value.chunks_exact(2).take(256 - bytes.len()) {
+            for pair in value.as_chunks::<2>().0.iter().take(256 - bytes.len()) {
                 let raw = [pair[0], pair[1], 0];
                 let mut out = 0_u32;
                 unsafe {

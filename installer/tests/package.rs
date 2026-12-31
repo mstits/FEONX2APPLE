@@ -161,6 +161,7 @@ fn package() -> Result<()> {
         "dm/host/gen/obj",
         "dm/host/gen/dav1d",
         "dm/host/gen/vpx",
+        "dm/host/gen/vorbis",
         "dm/host/gen/opus",
         "dm/host/gen/spirv_cross",
     ] {

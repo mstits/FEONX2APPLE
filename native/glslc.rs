@@ -34,10 +34,10 @@ unsafe extern "C" {
     fn close(fd: i32) -> i32;
     fn dup(fd: i32) -> i32;
     fn dup2(fd: i32, to: i32) -> i32;
-    fn read(fd: i32, buf: *mut u8, len: usize) -> isize;
-    fn malloc(size: usize) -> *mut u8;
+    fn read(fd: i32, buf: Ptr, len: usize) -> isize;
+    fn malloc(size: usize) -> Ptr;
     fn posix_memalign(p: *mut Ptr, alignment: usize, size: usize) -> i32;
-    fn realloc(p: *mut u8, n: usize) -> *mut u8;
+    fn realloc(p: Ptr, n: usize) -> Ptr;
     fn free(p: Ptr);
     static __stderrp: Ptr;
     fn fflush(file: Ptr) -> i32;
@@ -211,7 +211,7 @@ static feo_glslc_services: [Entry; 1] = [service!(
 unsafe extern "C" fn allocate(size: usize, align: usize, _: Ptr) -> Ptr {
     let size = if size == 0 { align.max(1) } else { size };
     if align <= 16 {
-        return unsafe { malloc(size).cast() };
+        return unsafe { malloc(size) };
     }
     let mut p = null_mut();
     let align = if align.is_power_of_two() {
@@ -231,12 +231,12 @@ unsafe extern "C" fn release(ptr: Ptr, _: Ptr) {
 }
 
 unsafe extern "C" fn resize(ptr: Ptr, size: usize, _: Ptr) -> Ptr {
-    unsafe { realloc(ptr.cast(), size.max(1)).cast() }
+    unsafe { realloc(ptr, size.max(1)) }
 }
 
 fn receive(mut dst: &mut [u8]) -> bool {
     while !dst.is_empty() {
-        let n = unsafe { read(0, dst.as_mut_ptr(), dst.len()) };
+        let n = unsafe { read(0, dst.as_mut_ptr().cast(), dst.len()) };
         if n <= 0 {
             return false;
         }

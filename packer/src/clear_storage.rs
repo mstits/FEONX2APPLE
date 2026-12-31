@@ -107,7 +107,7 @@ fn manifest(out: &Path, images: &[PathBuf]) -> Result<usize> {
             write!(rows, "/{name}\t{}\t", entry.size)?;
             const HEX: &[u8; 16] = b"0123456789abcdef";
             let mut digits = [0; 64];
-            for (&b, pair) in head.iter().zip(digits.chunks_exact_mut(2)) {
+            for (&b, pair) in head.iter().zip(digits.as_chunks_mut::<2>().0.iter_mut()) {
                 pair[0] = HEX[(b >> 4) as usize];
                 pair[1] = HEX[(b & 15) as usize];
             }

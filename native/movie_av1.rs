@@ -379,12 +379,12 @@ unsafe fn nv12(frame: &Frame, luma: &mut Vec<u8>, uv: &mut Vec<u8>) -> Option<Pi
                 let u = frame.planes[1].offset(offset);
                 let v = frame.planes[2].offset(offset);
                 if shift == 0 {
-                    for (x, pair) in out.chunks_exact_mut(2).enumerate() {
+                    for (x, pair) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                         pair[0] = *u.add(x * step);
                         pair[1] = *v.add(x * step);
                     }
                 } else {
-                    for (x, pair) in out.chunks_exact_mut(2).enumerate() {
+                    for (x, pair) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                         pair[0] = (*u.cast::<u16>().add(x * step) >> shift) as u8;
                         pair[1] = (*v.cast::<u16>().add(x * step) >> shift) as u8;
                     }

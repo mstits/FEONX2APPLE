@@ -4,12 +4,12 @@ use core::{arch::aarch64::*, ptr};
 
 #[repr(C)]
 pub struct Picture {
-    planes: [*const u8; 3],
-    stride: [i32; 3],
-    width: u32,
-    height: u32,
-    full: i32,
-    bt709: i32,
+    pub(crate) planes: [*const u8; 3],
+    pub(crate) stride: [i32; 3],
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) full: i32,
+    pub(crate) bt709: i32,
 }
 const _: () = assert!(size_of::<Picture>() == 56);
 

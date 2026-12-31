@@ -331,8 +331,8 @@ mod fb {
                 if !read_into(self.base + pos, &mut block[..count]) {
                     return None;
                 }
-                for (index, bytes) in block[..count].chunks_exact(8).enumerate() {
-                    if bytes != name.to_le_bytes() {
+                for (index, bytes) in block[..count].as_chunks::<8>().0.iter().enumerate() {
+                    if *bytes != name.to_le_bytes() {
                         continue;
                     }
                     let off = pos + index * 8;

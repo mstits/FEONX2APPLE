@@ -204,7 +204,7 @@ pub(super) fn run(program: &Path, layers: &[OsString]) -> Result<()> {
     let mut packages = Vec::new();
     let mut total = 0;
     let mut paths = Vec::new();
-    for pair in layers.chunks_exact(2) {
+    for pair in layers.as_chunks::<2>().0 {
         let path = Path::new(&pair[0]);
         let source = Source::open(path)?;
         total += source.toc.len();

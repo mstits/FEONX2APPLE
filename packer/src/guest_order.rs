@@ -89,7 +89,7 @@ fn scan(img: &[u8], ranges: &[Range<usize>], order: bool, spills: bool) -> Resul
         let Some(aligned) = code.get(skip..) else {
             continue;
         };
-        for (i, bytes) in aligned.chunks_exact(4).enumerate() {
+        for (i, bytes) in aligned.as_chunks::<4>().0.iter().enumerate() {
             // The six fixed high bits reject most words before decoding.
             if bytes[3] & 0x3f != 8 {
                 continue;
@@ -152,7 +152,9 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     ensure!(data.len() == total, "Invalid guest text length");
     let (bounds, img) = data.split_at(count * 8);
     let ranges: Vec<_> = bounds
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|b| word(b) as usize..word(&b[4..]) as usize)
         .collect();
     let edits = scan(img, &ranges, order, spills)?;

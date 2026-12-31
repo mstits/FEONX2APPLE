@@ -33,7 +33,7 @@ unsafe extern "C" {
     fn funlockfile(stream: Ptr);
     fn vfprintf(stream: Ptr, fmt: *const c_char, args: Ptr) -> i32;
     fn fputc(byte: i32, stream: Ptr) -> i32;
-    fn write(fd: i32, buf: *const u8, len: usize) -> isize;
+    fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
 }
 
 // The shell can reset guest state in-process. Pthread keys and pending
@@ -99,7 +99,7 @@ unsafe extern "C" fn release(top: Ptr) {
 // entered with only a few hundred bytes left on the caller's stack.
 #[cold]
 fn diagnostic(message: &[u8]) {
-    unsafe { write(2, message.as_ptr(), message.len()) };
+    unsafe { write(2, message.as_ptr().cast(), message.len()) };
 }
 
 fn new_key() -> Key {

@@ -922,7 +922,7 @@ impl Reflection {
         self.has_c1 = 1;
         self.c1_len = n as u16;
         // Convert pairs directly, avoiding an autoreleased NSString per byte.
-        for (out, pair) in dst.iter_mut().zip(s.as_bytes().chunks_exact(2)) {
+        for (out, pair) in dst.iter_mut().zip(s.as_bytes().as_chunks::<2>().0.iter()) {
             let digit = |x: u8| (x as char).to_digit(16).map(|d| d as u8);
             *out = match (digit(pair[0]), digit(pair[1])) {
                 (Some(hi), Some(lo)) => hi * 16 + lo,

@@ -87,7 +87,7 @@ pub(super) fn run(out: &Path, args: &[OsString]) -> Result<&'static str> {
     let mut images = BTreeMap::new();
     let mut sources = vec![];
     let mut total = 0;
-    for group in groups.chunks_exact(3) {
+    for group in groups.as_chunks::<3>().0 {
         let source = Source::open(Path::new(&group[0]))?;
         total += source.toc.len();
         ensure!(total <= 768 << 20, "Combined NUP indexes too large");

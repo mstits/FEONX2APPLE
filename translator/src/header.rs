@@ -105,7 +105,9 @@ impl ShaderHeader<'_> {
         ];
         fields[..SCALARS].copy_from_slice(&scalars.map(|x| x as i32));
         for (at, components) in fields[SCALARS..OUTPUTS]
-            .chunks_exact_mut(2)
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
             .zip(self.interpolation())
         {
             at.copy_from_slice(components);
@@ -198,8 +200,10 @@ mod tests {
         );
         assert!(
             out[SCALARS..OUTPUTS]
-                .chunks_exact(2)
-                .all(|row| row == [0x03030303, 3])
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|row| *row == [0x03030303, 3])
         );
         for (i, &word) in out[OUTPUTS..].iter().enumerate() {
             assert_eq!(word as usize, i * 4);
@@ -232,7 +236,7 @@ mod tests {
             assert_eq!(out[20] as u32, 0x8000_014f);
             assert_eq!(out[21..23], [0, 1]);
             assert_eq!(out[OUTPUTS], -1);
-            for (i, row) in out[SCALARS..OUTPUTS].chunks_exact(2).enumerate() {
+            for (i, row) in out[SCALARS..OUTPUTS].as_chunks::<2>().0.iter().enumerate() {
                 let mask = seed.wrapping_add(i as u8);
                 let mut first = 0;
                 for c in (0..4).rev() {

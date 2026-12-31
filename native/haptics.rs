@@ -6,12 +6,12 @@ use std::sync::{Mutex, MutexGuard};
 const PLAYERS: usize = 8;
 
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Default)]
 pub struct Vibration {
-    low: f32,
-    low_hz: f32,
-    high: f32,
-    high_hz: f32,
+    pub(crate) low: f32,
+    pub(crate) low_hz: f32,
+    pub(crate) high: f32,
+    pub(crate) high_hz: f32,
 }
 
 #[repr(C)]
@@ -22,17 +22,18 @@ pub struct Update {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Snapshot {
-    player: i32,
-    epoch: u64,
-    motors: [Vibration; 2],
+    pub(crate) player: i32,
+    pub(crate) epoch: u64,
+    pub(crate) motors: [Vibration; 2],
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Level {
-    intensity: f32,
-    sharpness: f32,
+    pub(crate) intensity: f32,
+    pub(crate) sharpness: f32,
 }
 
 const _: () = {

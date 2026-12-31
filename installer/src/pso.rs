@@ -49,6 +49,8 @@ fn compose(path: &Path) -> Result<String> {
     pso_identity::adapt(&mut script).context("Computing Metal archive identities")?;
     pso_batch::adapt(&mut script).context("Planning Metal compiler retries")?;
     crate::metal_jobs::adapt(&mut script).context("Planning Metal prewarm jobs")?;
+    crate::pso_build::adapt(&mut script).context("Scheduling Metal builds")?;
+    crate::pso_records::adapt(&mut script).context("Publishing Metal prewarm records")?;
     let anchor = "def _say(msg):";
     ensure!(
         script.matches(anchor).count() == 1,
@@ -63,6 +65,9 @@ fn compose(path: &Path) -> Result<String> {
         include_bytes!("../../packer/src/pso_identity.rs").as_slice(),
         include_bytes!("../../packer/src/pso_batch.rs").as_slice(),
         include_bytes!("../../packer/src/metal_jobs.rs").as_slice(),
+        include_bytes!("../../packer/src/pso_build.rs").as_slice(),
+        include_bytes!("../../packer/src/pso_records.rs").as_slice(),
+        include_bytes!("../../packer/src/shader_keys.rs").as_slice(),
         include_bytes!("../../native/archive.rs").as_slice(),
     ] {
         helper.push_str(&format!("# Rust pipeline input {}\n", hash(source)));

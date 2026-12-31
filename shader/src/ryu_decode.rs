@@ -42,7 +42,7 @@ fn has_exit(code: &[u8], c1: usize) -> bool {
 }
 
 #[repr(i32)]
-enum Failure {
+pub(crate) enum Failure {
     Layout = -1,
     Constants = -2,
     Internal = -3,
@@ -69,7 +69,7 @@ fn vertex_part(flags: u32, stage: u32) -> bool {
 // Return [merged length, constant start, constant end] in the original
 // address space. The caller reads constants from its original input, which
 // is distinct from the scratch buffer compacted here.
-fn merge(code: &mut [u8], ctl: &[u8]) -> Result<Option<[usize; 3]>, Failure> {
+pub(crate) fn merge(code: &mut [u8], ctl: &[u8]) -> Result<Option<[usize; 3]>, Failure> {
     if code.len() < A_HEADER + SPH
         || ctl.len() < 0x760
         || word(code, 0) != 0x12345678

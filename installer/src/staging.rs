@@ -4,7 +4,7 @@ use super::read;
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 
-const INTERMEDIATES: &[&str] = &["obj", "vpx", "dav1d", "opus", "spirv_cross"];
+const INTERMEDIATES: &[&str] = &["obj", "vpx", "vorbis", "dav1d", "opus", "spirv_cross"];
 
 fn matching_uuids(report: &str) -> Result<()> {
     let mut uuids = report.lines().map(|line| {

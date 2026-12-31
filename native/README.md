@@ -82,6 +82,19 @@ The service checks cover all 41 account handlers, 51 friends handlers, 98 offlin
 
 The keyboard checks cover 1,024 simulated input scenarios and 8,448 encoding cases. The offline web checks exercise simultaneous starts, session teardown and callback ordering with a simulated viewer. The profile fixtures use temporary databases. Album checks encode synthetic pixel arrays and compare the decoded output across image sizes and orientations. No screen capture, network session or personal file is required.
 
+The audio renderer checks compare 4,096 work budgets and 1,680 sessions across seven SDK layouts. Movie tests cover 256 ARM64 and 32 ARM32 lifecycles plus 256 AVC flushes that preserve the previous frame until new output arrives. The codec tests check 101 SDK entries and 256 trials per codec. Separate fixtures exercise Vorbis interleaving, packet timing and frame conversion.
+
+The network and Apple TLS checks each run 256 offline scenarios. The JIT tests exercise the service with a mock plugin. Controller and haptics tests simulate 256 Bluetooth sessions and 256 output sessions, including late callbacks. Core Haptics has another 288 mock sequences. Crash tests simulate 256 sessions and six fatal signals. The NVN write tracker checks ring wraparound, alias handling, pool reuse and stalled writers.
+
+To repeat the focused AddressSanitizer checks, install nightly Rust and LLVM 22. The movie and haptics fixtures link instrumented C and Rust code in the same process. Use LLVM Clang for those tests because Apple's Clang and the Rust nightly toolchain on this Mac require different sanitizer runtimes.
+
+```sh
+FEO_SANITIZER=address native/checks/probe.sh
+FEO_SANITIZER=address native/checks/nvn_dirty.sh
+CC="$(brew --prefix llvm@22)/bin/clang" SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" FEO_SANITIZER=address native/checks/movie.sh
+CC="$(brew --prefix llvm@22)/bin/clang" SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" FEO_SANITIZER=address native/checks/haptics_apple.sh
+```
+
 The guarded stack tests exercise 512 calls across eight workers and check that a thread exiting on its own stack survives concurrent cleanup. The time tests compare 1,536 requests across UTC, New York and a fixed clock. The texture pool tests use 256 synthetic launches with 32 updates each, including a value split across protected pages.
 
 The Metal replay map checks exercise 114,688 paired operations. The texture hash checks compare 2,120 ranges. On M4 Max the Metal comparisons matched 1,042 fragment depths through both clear paths and passed 1,298 pipeline checks across two encoder modes and both compiler paths. The border fixture checks the corrections in a synthetic shader. The memory map test covers 512 randomized inputs plus boundaries. The clock policy test compares 196,608 steps in 256 synthetic histories. These timing inputs do not measure GPU power.
@@ -93,6 +106,8 @@ Keep the existing patch queue and run `./tools/feo check` for queue or pin chang
 The service mixer comparison uses 200 alternating timed pairs of 16 frames each. The differential tests cover 200 randomized mix graphs at each of 32 and 48 kHz and 200 cases each for PCM8, PCM16 and ADPCM. Each case runs for three successive frames and compares mix buffers, output and state. As in the pinned engine, delay, reverb and biquad effects on this path pass through the dry signal.
 
 ## Guest rewrite measurements
+
+The ARM64 stack frame planner ran three sets of 256 alternating pairs after 16 warmup pairs per set. Each set used the synthetic images in `installer/tests/frame_plan.rs`. The ordered results matched for all 10,589 frames. The median total for scanning the same 308,508 bytes was 338.87 ms in Python and 77.44 ms with Rust, a 4.38× speedup. Timing includes the Python call into the Rust library and excludes generating inputs and comparing outputs. The rest of the rewriter runs separately.
 
 On an M4 Max, 200 paired synthetic runs of the changed-word writer took 27.70 seconds in the pinned Python implementation and 7.05 seconds in the release Rust helper. These runs mixed sparse and dense changes across 32 KiB to 16 MiB inputs. The memory-order pass took 5.20 and 2.85 seconds for 200 inputs from 64 KiB to 2 MiB. For a single scan worker, 200 register scans from 4 to 256 KiB took 6.49 and 4.77 seconds. The scans still use the pinned Capstone library.
 
@@ -127,7 +142,7 @@ All 200 paired surveys took 2.96 seconds in Python and 2.04 seconds through the 
 
 ### Host services and graphics checks
 
-Rust handles the operating environment service table, diagnostic counters, EXL patch lookup, frame limiting and NVN reflection. The installed linker check excludes all five former objects. Rust also scans dirty page generations and records snapshots. The C host still owns memory protection and fault handling.
+Rust handles the operating environment service table, diagnostic counters, EXL patch lookup, frame limiting and NVN reflection. The installed linker check excludes all five former objects. Rust also scans dirty page generations and records snapshots. Rust controls NVN page protections and dispatches write faults. A traced read of a protected graphics page preserves the write trap for the next CPU store.
 
 These isolated M4 Max measurements used 200 alternating pairs per operation. They exclude rendering and game startup.
 
@@ -149,7 +164,7 @@ The offline WebKit test queues a new session, then delivers messages and complet
 
 The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
 
-On M4 Max, 200 alternating pairs of 12-shader batches took 2.278 seconds total with the pinned translator and 2.277 seconds with the installed hybrid translator. Median times per batch were 11.283 ms and 11.249 ms respectively. Each trial included process startup. Every SPIR-V and resource file matched. These timings exclude Metal compilation.
+On M4 Max, 200 alternating pairs of 12-shader batches took 4.050 seconds total with the pinned translator and 4.088 seconds with the installed hybrid translator. Median times per batch were 20.276 ms and 20.885 ms respectively. The new passes showed no overall latency improvement in this run. Each trial included process startup. Every SPIR-V and resource file matched. These timings exclude Metal compilation.
 
 After setup, repeat the translator comparison with other builds idle.
 

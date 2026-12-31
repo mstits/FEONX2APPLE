@@ -36,7 +36,7 @@ struct Timespec {
 }
 unsafe extern "C" {
     fn clock_gettime(clock: u32, ts: *mut Timespec) -> i32;
-    fn write(fd: i32, buf: *const u8, len: usize) -> isize;
+    fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
     fn __error() -> *mut i32;
     fn atexit(handler: extern "C" fn()) -> i32;
 }
@@ -242,7 +242,7 @@ impl Line {
         let mut pos = 0;
         while pos < self.len {
             // SAFETY: the slice is live on this stack through the write.
-            let n = unsafe { write(fd, self.bytes.as_ptr().add(pos), self.len - pos) };
+            let n = unsafe { write(fd, self.bytes.as_ptr().add(pos).cast(), self.len - pos) };
             if n > 0 {
                 pos += n as usize;
             } else if n == 0 || unsafe { *__error() } != 4 {

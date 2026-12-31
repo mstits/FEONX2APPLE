@@ -119,8 +119,10 @@ fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
         "Bad SPIR-V length"
     );
     let words = spv
-        .chunks_exact(4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
         .collect::<Vec<_>>();
     ensure!(
         words[0] == 0x0723_0203 && words[3] > 0 && words[4] == 0,
