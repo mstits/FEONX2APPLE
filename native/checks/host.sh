@@ -23,7 +23,7 @@ web_shim=$(sed -n '/^static NSString \*const SHIM = @R"JS(/,/^)JS";/{
     p
 }' "$host/web_apple.m")
 export FEO_WEB_SHIM="${web_shim%@}"
-FEO_MSL_TABLE="$host/gen/msl-macosx/host_msl_gen.rs" rustc --edition=2024 \
+FEO_MSL_TABLE="$host/gen/msl-macosx/host_msl_gen.rs" FEO_ARM32_BRIDGES="$host/gen/arm32_bridges_gen.rs" rustc --edition=2024 \
     --crate-type=staticlib --emit=metadata --cfg feo_host_msl -Dwarnings \
     -Cpanic=abort -Ctarget-cpu="$cpu" native/lib.rs -o "$work/production.rmeta"
 rustc --edition=2024 --crate-type=staticlib -Copt-level=3 -Cpanic=abort \

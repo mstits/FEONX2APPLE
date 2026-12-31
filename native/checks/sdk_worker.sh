@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/feo-workers.XXXXXX")
 trap 'rm -r "$work"' EXIT
 cpu=${FEO_CPU:-native}
 cc=${CC:-clang}
@@ -53,13 +53,25 @@ run "$work/svc"
 cargo build -q --locked --release -p feo-install --bin feo-compile
 compiler=$PWD/target/release/feo-compile
 (cd "$host" && "$compiler" arm32 "$work/arm32_bridges_gen.h")
-sed '/^    atomic_store(\&g_aux32_next, ARM32_AUX_START);/i\
-    extern void feo_sdk_worker_reset(void);\
-    feo_sdk_worker_reset();' "$host/hle_arm32.c" > "$work/arm32.c"
+FEO_ARM32_BRIDGES="$work/arm32_bridges_gen.rs" rustc --edition=2024 -O -Dwarnings \
+    -Cpanic=abort -Ctarget-cpu="$cpu" --crate-type=staticlib --crate-name arm_workers \
+    - -o "$work/arm-workers.a" <<'RS'
+#[path = "native/guest_thread.rs"] mod guest_thread;
+#[path = "native/sdk_worker.rs"] mod sdk_worker;
+#[path = "native/arm32.rs"] mod arm32;
+RS
 cat > "$work/restart.c" <<'C'
 #define main memory_tests
+#define svc_dispatch fixture_svc
 #include "tests/t_arm32_memory.c"
+#undef svc_dispatch
 #undef main
+// The fixture models only the first two arguments. The host dispatch ABI
+// also carries an AArch64 gate address, which is absent for ARM32.
+uint64_t svc_dispatch(int n, uint64_t *r, uint64_t site) {
+    assert(!site);
+    return fixture_svc(n, r);
+}
 static void report_top(void *out) { *(uint32_t *)out = arm32_thread_ctx()->r[13]; }
 int main(void) {
     if (memory_tests()) return 1;
@@ -79,6 +91,6 @@ int main(void) {
 }
 C
 "$cc" "$@" -DDM_TEST_REAL_THREAD -DDM_TEST_GUEST_CLOCK -I"$host" -I"$work" \
-    "$work/restart.c" "$host/tests/t_condvar_stub.c" "$work/arm32.c" \
-    "$host/arm32_entry.S" "$host/hle_thread.c" "$host/hle_os.c" "$work/workers.a" -o "$work/arm32"
+    "$work/restart.c" "$host/tests/t_condvar_stub.c" \
+    "$host/arm32_entry.S" "$host/hle_thread.c" "$host/hle_os.c" "$work/arm-workers.a" -o "$work/arm32"
 run "$work/arm32"

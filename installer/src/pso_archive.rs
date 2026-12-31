@@ -127,24 +127,6 @@ def published_parts(out, work, arch, most=0, legacy_pipelines=None, trim=''):
 
 "#,
     )?;
-    // Validate all newly merged parts together before any are published.
-    change(
-        script,
-        "                if not macho_offsets_ok(out_path):",
-        "                if staged is not None:",
-        "",
-    )?;
-    change(
-        script,
-        "    except BaseException:\n        for p in outs:",
-        " p.unlink",
-        r#"        if not macho_offsets_ok(*outs):
-            path = next((p for p in outs if not macho_offsets_ok(p)), outs[0])
-            sz = path.stat().st_size
-            sys.exit(f'[RED] pso_offline: metal-pack output for {arch} exceeded 32-bit archive offset limits ({sz / 2**30:.2f} GiB)')
-    except BaseException:
-        for p in outs:"#,
-    )?;
     // Keep whole compiler groups in their cache. Only trim the files about
     // to be published, once per target architecture, including prewarm.
     change(

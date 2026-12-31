@@ -1,5 +1,7 @@
 //! Synthetic Vulkan fallback inputs only. Structurally valid streams may
 //! contain arbitrary operands, so only complete shaders reach SPIRV-Cross.
+#[path = "../vk_msl.rs"]
+mod vk_msl;
 #[path = "../vk_prepare.rs"]
 mod vk_prepare;
 
@@ -10,7 +12,62 @@ unsafe extern "C" {
     fn reference(raw: *const u32, n: usize, out: *mut u32, limit: usize, repeat: usize) -> isize;
     fn adapted(raw: *const u32, n: usize, out: *mut u32, limit: usize, repeat: usize) -> isize;
     fn check_shader(raw: *const u32, n: usize, expected: i32) -> bool;
+    fn check_fragment(raw: *const u32, n: usize, buffers: u32) -> bool;
     fn reject_resize(raw: *const u32, n: usize) -> i32;
+}
+
+// Two fragment outputs of identical type and a sum of active uniform
+// buffers. Above 31 buffers this exercises real argument-buffer lowering.
+fn fragment(i: u32, buffers: u32) -> Vec<u32> {
+    let mut code = vec![0x0723_0203, 0x10000, 0, 20 + buffers * 4, 0];
+    emit(&mut code, 17, &[1]);
+    emit(&mut code, 14, &[0, 1]);
+    emit(
+        &mut code,
+        15,
+        &[4, 3, u32::from_le_bytes(*b"main"), 0, 8, 9],
+    );
+    emit(&mut code, 16, &[3, 7]); // OriginUpperLeft
+    emit(&mut code, 71, &[8, 30, 0]); // Location
+    emit(&mut code, 71, &[9, 30, 1]);
+    emit(&mut code, 71, &[10, 2]); // Block
+    emit(&mut code, 72, &[10, 0, 35, 0]); // Offset
+    for j in 0..buffers {
+        emit(&mut code, 71, &[20 + 4 * j, 34, (i + j) % 8]); // DescriptorSet
+        emit(&mut code, 71, &[20 + 4 * j, 33, (j + i) % 128]); // Binding
+    }
+    emit(&mut code, 19, &[1]);
+    emit(&mut code, 33, &[2, 1]);
+    emit(&mut code, 22, &[5, 32]); // float
+    emit(&mut code, 23, &[6, 5, 4]); // float4
+    emit(&mut code, 32, &[7, 3, 6]);
+    emit(&mut code, 59, &[7, 8, 3]);
+    emit(&mut code, 59, &[7, 9, 3]);
+    emit(&mut code, 30, &[10, 6]);
+    emit(&mut code, 32, &[11, 2, 10]);
+    emit(&mut code, 21, &[13, 32, 0]);
+    emit(&mut code, 43, &[13, 14, 0]);
+    emit(&mut code, 32, &[15, 2, 6]);
+    for j in 0..buffers {
+        emit(&mut code, 59, &[11, 20 + 4 * j, 2]); // Uniform
+    }
+    emit(&mut code, 54, &[1, 3, 0, 2]);
+    emit(&mut code, 248, &[4]);
+    let mut sum = 22;
+    for j in 0..buffers {
+        let v = 20 + 4 * j;
+        emit(&mut code, 65, &[15, v + 1, v, 14]); // AccessChain
+        emit(&mut code, 61, &[6, v + 2, v + 1]); // Load
+        if j != 0 {
+            emit(&mut code, 129, &[6, v + 3, sum, v + 2]); // FAdd
+            sum = v + 3;
+        }
+    }
+    emit(&mut code, 62, &[8, sum]);
+    emit(&mut code, 62, &[9, 22]);
+    emit(&mut code, 253, &[]);
+    emit(&mut code, 56, &[]);
+    code
 }
 
 fn emit(code: &mut Vec<u32>, opcode: u32, operands: &[u32]) {
@@ -152,6 +209,9 @@ fn main() {
         }
         let module = shader(i);
         assert!(unsafe { check_shader(module.as_ptr(), module.len(), 1) });
+        let buffers = 1 + i % 42;
+        let frag = fragment(i, buffers);
+        assert!(unsafe { check_fragment(frag.as_ptr(), frag.len(), buffers) });
     }
     let mut longest = vec![0x0723_0203, 0x10000, 0, 0, 0];
     emit(&mut longest, 30, &vec![u32::MAX; 65534]);
@@ -159,7 +219,7 @@ fn main() {
     longest.pop();
     compare(&longest, false, 3);
     println!(
-        "Vulkan fallback matched 256 word streams, 2,560 malformed cases, length boundaries and 256 SPIRV-Cross translations"
+        "Vulkan fallback matched 256 word streams, 2,560 malformed cases, length boundaries and 256 compute and 256 dual-source fragment translations"
     );
     benchmark();
 }

@@ -65,7 +65,30 @@ python="$base/python/bin/python3"
 "$python" -B -I "$work/test_nsp_alias.py" -k test_by_build -k test_derived_profile \
     -k test_the_titles -k test_a_title -k test_both_titles -k test_a_repeat_build \
     -k test_a_damaged_prewarm -k test_app_version
-"$python" -B -I "$work/test_nsp_dump.py"
+# The selected dump now goes to the Rust scheduler for measurement. Trace
+# its real result as well as the original Python counter, which still catches
+# a second walk in extract_dump. Probe one byte short and exactly enough.
+sed -e '/^        real_tree_size, walked, stages = /a\
+        selected = d / f"updates/{VER}/romfs"\
+        size = real_tree_size(selected)[1]\
+        real_plan = nsp._driver_plan\
+        def count_plan(stage, **facts):\
+            result = real_plan(stage, **facts)\
+            if stage == "main" and facts.get("op") == "schedule":\
+                self.assertEqual(facts["images"], [(f"v{VER}", str(selected))])\
+                self.assertEqual(result, ["dump", {f"v{VER}": size}])\
+                walked.extend(Path(path) for _, path in facts["images"])\
+            elif stage == "extraction":\
+                self.assertEqual(facts["sizes"], [size])\
+            return result\
+        patch = mock.patch.object(nsp, "_driver_plan", count_plan)\
+        patch.start()\
+        self.addCleanup(patch.stop)
+' \
+    -e "/'free_gb'/s|return_value=1\\.0)|return_value=6 + (size - 1) / 2**30)|" \
+    -e "/'free_gb'/s|return_value=100\\.0)|return_value=6 + size / 2**30)|" \
+    "$work/test_nsp_dump.py" >"$work/dump_mac.py"
+"$python" -B -I "$work/dump_mac.py"
 # The Rust packer owns the image cache and decoder. Their tests live in
 # packer/tests/ and installer/tests/selection.rs, including Python without zstd.
 # Run all six update label cases on mac-app. With no version in an

@@ -122,7 +122,7 @@ d.ask.assert_not_called()
 #[test]
 #[ignore = "requires the installed Mac build driver"]
 fn unencrypted_inputs_use_only_the_rust_packer() -> Result<()> {
-    let h = support::Harness::load(&[])?;
+    let h = support::Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let scratch = tempfile::tempdir()?;
     let status = h.command(scratch.path(), PROBE, "installed")?.status()?;
     ensure!(status.success(), "Mac input routing failed");

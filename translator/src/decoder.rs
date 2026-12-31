@@ -56,7 +56,7 @@ pub struct Usage {
     patch_inputs: PatchSet,
     patch_outputs: PatchSet,
     clip: u8,
-    indexed: u8,
+    pub(super) indexed: u8,
 }
 
 impl Usage {
@@ -154,7 +154,7 @@ impl Usage {
         }
     }
 
-    fn ampere(&mut self, stage: u32, [lo, hi]: [u64; 2]) {
+    pub(super) fn ampere(&mut self, stage: u32, [lo, hi]: [u64; 2]) {
         let opcode = lo & 0xfff;
         match opcode {
             0x326 => self.attribute(stage, (hi as u8 as u32) << 2, false, false),

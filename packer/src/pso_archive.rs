@@ -149,15 +149,15 @@ fn named(b: &[u8], name: &[u8]) -> bool {
     b.starts_with(name) && b[name.len()..].iter().all(|c| *c == 0)
 }
 
-struct Shape {
+pub(super) struct Shape {
     bytes: u64,
     objects: u64,
-    valid: bool,
+    pub(super) valid: bool,
 }
 
 // A 64-bit Mach-O archive can be readable while its 32-bit Metal offsets
 // wrap. Check each __TEXT section against its untruncated virtual address.
-fn inspect(path: &Path, maximum: u64) -> Result<Shape> {
+pub(super) fn inspect(path: &Path, maximum: u64) -> Result<Shape> {
     let (f, meta) = open(path)?;
     let size = meta.len();
     let mut shape = Shape {
@@ -235,7 +235,7 @@ fn groups(pieces: &[(PathBuf, u64)], limits: &Limits, pipelines: u64) -> Result<
     Ok(result)
 }
 
-fn validate_arch(arch: &str) -> Result<()> {
+pub(super) fn validate_arch(arch: &str) -> Result<()> {
     ensure!(
         !arch.is_empty()
             && arch

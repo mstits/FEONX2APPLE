@@ -32,6 +32,7 @@ void dm_log(const char *fmt, ...) {
 }
 
 void feo_nvn_dirty_init(void) {}
+void feo_regions_init(void) {}
 void feo_fdstat_init(void) {
     trial = atoi(getenv("ROUND"));
     g_is_arm32 = trial & 1;

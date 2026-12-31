@@ -25,6 +25,13 @@ pub(crate) fn revision() -> String {
             include_str!("../../translator/src/job.rs"),
             include_str!("../../translator/src/program.rs"),
             include_str!("../../translator/src/spirv.rs"),
+            include_str!("../../translator/src/amp_decode.rs"),
+            include_str!("../../translator/src/attributes.rs"),
+            include_str!("../../translator/src/branches.rs"),
+            include_str!("../../translator/src/lop3.rs"),
+            include_str!("../../translator/src/simplify.rs"),
+            include_str!("../../translator/src/spv_dispatch.rs"),
+            include_str!("../../translator/src/structured.rs"),
         )
         .as_bytes(),
     )
@@ -174,11 +181,17 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     crate::ryu_opcode::apply(tree)?;
     crate::ryu_optimizer::apply(tree)?;
     crate::ryu_folding::apply(tree)?;
+    crate::ryu_branches::apply(tree)?;
+    crate::ryu_simplify::apply(tree)?;
     crate::ryu_registers::apply(tree)?;
     crate::ryu_ssa::apply(tree)?;
     crate::ryu_decoder::apply(tree)?;
     crate::ryu_spirv_types::apply(tree)?;
+    crate::ryu_structured::apply(tree)?;
+    crate::ryu_attributes::apply(tree)?;
     crate::ryu_ampere::apply(tree)?;
+    crate::ryu_amp_decode::apply(tree)?;
+    crate::ryu_lop3::apply(tree)?;
     let additions = format!(
         r#"  <!-- FEONX Rust input digest {} -->
   <ItemGroup>

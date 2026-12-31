@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 pub fn apply(tree: &Path, unit: &str) -> Result<()> {
     let host = tree.join("dm/host");
     match unit {
-        "audio" => audio(&host, true),
+        "audio" => audio(&host),
         "video" => video(&host),
         _ => bail!("Unknown media unit {unit}"),
     }
@@ -81,11 +81,8 @@ void md_rgba(const vpx_image_t *im, uint8_t *dst, int w, int h) {
 }
 "#;
 
-pub(crate) fn device(tree: &Path) -> Result<()> {
-    audio(&tree.join("dm/host"), false)
-}
-
-fn audio(host: &Path, compare_renderer: bool) -> Result<()> {
+// Only used to compare the former device and renderer against the Rust kernels.
+fn audio(host: &Path) -> Result<()> {
     let device_path = host.join("hle_audio.c");
     let mut device = pinned(
         &device_path,
@@ -129,11 +126,6 @@ fn audio(host: &Path, compare_renderer: bool) -> Result<()> {
         "    } else memcpy(k->pcm",
         "        feo_audio_pcm(data, k->pcm, n);\n",
     )?;
-    // The old renderer is adapted only for the reference comparison.
-    if !compare_renderer {
-        fs::write(device_path, device)?;
-        return Ok(());
-    }
     let renderer_path = host.join("hle_audren.c");
     let mut renderer = pinned(
         &renderer_path,

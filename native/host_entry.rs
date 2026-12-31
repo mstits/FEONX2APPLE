@@ -19,6 +19,7 @@ type CFRef = *const c_void;
 unsafe extern "C" {
     fn feo_fdstat_init();
     fn feo_nvn_dirty_init();
+    fn feo_regions_init();
     fn dm_check_tables() -> i32;
     fn dm_game_init(dir: Text) -> i32;
     fn dm_game_cur() -> *const Game;
@@ -338,6 +339,7 @@ fn preload(args: &[CString]) {
         log_build(game);
         dm_term_install();
         crash_set_dump_hook(svc_thread_dump);
+        feo_regions_init();
         load(game, dir, &args[2..]);
         dm_exl_fake_rtld();
         dm_cheats_init();

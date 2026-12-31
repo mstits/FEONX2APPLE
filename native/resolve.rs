@@ -16,7 +16,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 
 type Ptr = *mut c_void;
 type Text = *const c_char;
-type Reply = unsafe extern "C" fn(Ptr, u32, u32, i32, Text, *const Address, u32, Ptr);
+type Reply = unsafe extern "C" fn(Ptr, u32, u32, i32, Text, *const c_void, u32, Ptr);
 const MAX_HOST: usize = 1025;
 const LIMIT: usize = 64;
 const ONLINE: i32 = 2;
@@ -277,10 +277,11 @@ unsafe extern "C" fn reply(
     _: u32,
     error: i32,
     _: Text,
-    address: *const Address,
+    address: *const c_void,
     _: u32,
     context: Ptr,
 ) {
+    let address = address.cast::<Address>();
     let job =
         unsafe { JobRef::clone(&core::mem::ManuallyDrop::new(JobRef::from_context(context))) };
     let status = if error != 0 {

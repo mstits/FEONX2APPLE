@@ -11,21 +11,37 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct Batch {
-    functions: Vec<Vec<usize>>,
-    known: HashSet<usize>,
-    clean: HashSet<usize>,
-    first: Option<String>,
-    limits: [i64; 2],
-    recover: bool,
-    save: bool,
-    merge: bool,
+pub(super) struct Batch {
+    pub(super) functions: Vec<Vec<usize>>,
+    pub(super) known: HashSet<usize>,
+    pub(super) clean: HashSet<usize>,
+    pub(super) first: Option<String>,
+    pub(super) limits: [i64; 2],
+    pub(super) recover: bool,
+    pub(super) save: bool,
+    pub(super) merge: bool,
+}
+
+// Both the external prewarm callbacks and the in-process pipeline compiler
+// use exactly the same ordering, failure limits and recovery decisions.
+pub(super) trait Driver {
+    fn trial(&mut self, indices: &[usize]) -> Result<Option<String>>;
+    fn recover(&mut self, index: usize, why: &str) -> Result<bool>;
+    fn clean(&mut self, changes: &[usize]) -> Result<()>;
+    fn bad(&mut self, index: usize, why: &str, changes: &[usize]) -> Result<()>;
+    fn start(&mut self, count: usize) -> Result<()>;
+    fn save(&mut self) -> Result<()>;
+    fn merge(&mut self) -> Result<()>;
+}
+
+struct Pipe<'a> {
+    input: &'a mut dyn BufRead,
+    output: &'a mut dyn Write,
 }
 
 struct Session<'a> {
     batch: Batch,
-    input: &'a mut dyn BufRead,
-    output: &'a mut dyn Write,
+    driver: &'a mut dyn Driver,
     omitted: HashSet<usize>,
     bisected: i64,
     first_bad: Option<String>,
@@ -44,19 +60,43 @@ fn read<T: DeserializeOwned>(input: &mut dyn BufRead) -> Result<T> {
     Ok(serde_json::from_slice(&line)?)
 }
 
-impl Session<'_> {
+impl Pipe<'_> {
     fn send(&mut self, event: impl Serialize) -> Result<()> {
         serde_json::to_writer(&mut self.output, &event)?;
         self.output.write_all(b"\n")?;
         self.output.flush()?;
         Ok(())
     }
+}
 
+impl Driver for Pipe<'_> {
     fn trial(&mut self, indices: &[usize]) -> Result<Option<String>> {
         self.send(("run", indices))?;
         read(self.input)
     }
 
+    fn recover(&mut self, i: usize, why: &str) -> Result<bool> {
+        self.send(("recover", i, why))?;
+        read(self.input)
+    }
+    fn clean(&mut self, changes: &[usize]) -> Result<()> {
+        self.send(("clean", changes))
+    }
+    fn bad(&mut self, i: usize, why: &str, changes: &[usize]) -> Result<()> {
+        self.send(("bad", i, why, changes))
+    }
+    fn start(&mut self, n: usize) -> Result<()> {
+        self.send(("start", n))
+    }
+    fn save(&mut self) -> Result<()> {
+        self.send(("save",))
+    }
+    fn merge(&mut self) -> Result<()> {
+        self.send(("merge",))
+    }
+}
+
+impl Session<'_> {
     fn suspect(&self, i: usize) -> bool {
         self.batch.functions[i]
             .iter()
@@ -74,7 +114,7 @@ impl Session<'_> {
             }
         }
         if !changes.is_empty() {
-            self.send(("clean", changes))?;
+            self.driver.clean(&changes)?;
         }
         Ok(())
     }
@@ -82,7 +122,7 @@ impl Session<'_> {
     fn save(&mut self) -> Result<()> {
         self.compiled = true;
         if self.batch.save {
-            self.send(("save",))?;
+            self.driver.save()?;
         }
         Ok(())
     }
@@ -93,14 +133,11 @@ impl Session<'_> {
     }
 
     fn recover(&mut self, i: usize, why: &str) -> Result<bool> {
-        if self.batch.recover {
-            self.send(("recover", i, why))?;
-            if read::<bool>(self.input)? {
-                // A sparse fallback succeeded. It says nothing about the
-                // original specialization, so don't mark its functions clean.
-                self.save()?;
-                return Ok(true);
-            }
+        if self.batch.recover && self.driver.recover(i, why)? {
+            // A sparse fallback succeeded. It says nothing about the
+            // original specialization, so don't mark its functions clean.
+            self.save()?;
+            return Ok(true);
         }
         Ok(false)
     }
@@ -119,7 +156,7 @@ impl Session<'_> {
                 changes.push(f);
             }
         }
-        self.send(("bad", i, why, changes))?;
+        self.driver.bad(i, why, &changes)?;
         // A repeated shader failure doesn't consume the bisection budget.
         // Both kinds of failure still count against the whole-group cap.
         let [new, total] = self.batch.limits;
@@ -141,7 +178,7 @@ impl Session<'_> {
         let mut kept = Vec::with_capacity(indices.len());
         for &i in indices {
             if self.suspect(i) {
-                if let Some(why) = self.trial(&[i])? {
+                if let Some(why) = self.driver.trial(&[i])? {
                     self.single(i, &why, true, lead)?;
                     continue;
                 }
@@ -160,7 +197,7 @@ impl Session<'_> {
             return match tested {
                 Some(why) => self.single(*i, why, false, first),
                 None => {
-                    let why = self.trial(indices)?.with_context(|| format!(
+                    let why = self.driver.trial(indices)?.with_context(|| format!(
                         "{first}\n[RED] pso_offline: the failure does not repeat on one pipeline alone"
                     ))?;
                     self.single(*i, &why, false, first)
@@ -168,14 +205,14 @@ impl Session<'_> {
             };
         }
         let (left, right) = indices.split_at(indices.len() / 2);
-        let Some(why) = self.trial(left)? else {
+        let Some(why) = self.driver.trial(left)? else {
             self.keep(left)?;
             return self.search(right, None, first);
         };
         self.search(left, Some(&why), first)?;
         if let [i] = right {
             let known = self.suspect(*i);
-            return match self.trial(right)? {
+            return match self.driver.trial(right)? {
                 Some(why) => self.single(*i, &why, known, first),
                 None => self.keep(right),
             };
@@ -184,7 +221,7 @@ impl Session<'_> {
         if rest.is_empty() {
             return Ok(());
         }
-        match self.trial(&rest)? {
+        match self.driver.trial(&rest)? {
             Some(why) => self.search(&rest, Some(&why), first),
             None => self.keep(&rest),
         }
@@ -192,12 +229,12 @@ impl Session<'_> {
 
     fn finish(&mut self) -> Result<()> {
         if self.batch.merge {
-            self.send(("merge",))
+            self.driver.merge()
         } else {
             let keep: Vec<_> = (0..self.batch.functions.len())
                 .filter(|i| !self.omitted.contains(i))
                 .collect();
-            if let Some(why) = self.trial(&keep)? {
+            if let Some(why) = self.driver.trial(&keep)? {
                 bail!(why);
             }
             Ok(())
@@ -222,7 +259,7 @@ impl Session<'_> {
         // group before launching us. Do not repeat that attempt.
         let error = match self.batch.first.take() {
             Some(why) => Some(why),
-            None => self.trial(&remaining)?,
+            None => self.driver.trial(&remaining)?,
         };
         let Some(first) = error else {
             self.mark_clean(&remaining)?;
@@ -230,7 +267,7 @@ impl Session<'_> {
                 if self.batch.save {
                     self.save()?;
                     if self.batch.merge {
-                        self.send(("merge",))?;
+                        self.driver.merge()?;
                     }
                 } else if !self.batch.merge {
                     self.finish()?;
@@ -243,11 +280,11 @@ impl Session<'_> {
                 bail!(first);
             }
             if self.batch.merge {
-                self.send(("merge",))?;
+                self.driver.merge()?;
             }
             return Ok(());
         }
-        self.send(("start", remaining.len()))?;
+        self.driver.start(remaining.len())?;
         self.search(&remaining, Some(&first), &first)?;
         if !self.compiled {
             bail!(first);
@@ -256,18 +293,22 @@ impl Session<'_> {
     }
 }
 
-fn session(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
-    let batch: Batch = read(input)?;
-    let mut worker = Session {
+pub(super) fn isolate(batch: Batch, driver: &mut dyn Driver) -> Result<()> {
+    Session {
         batch,
-        input,
-        output,
+        driver,
         omitted: HashSet::new(),
         first_bad: None,
         bisected: 0,
         compiled: false,
-    };
-    match worker.isolate() {
+    }
+    .isolate()
+}
+
+fn session(input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
+    let batch: Batch = read(input)?;
+    let mut worker = Pipe { input, output };
+    match isolate(batch, &mut worker) {
         Ok(()) => worker.send(("done",)),
         Err(e) => worker.send(("failed", e.to_string())),
     }

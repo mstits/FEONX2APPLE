@@ -6,33 +6,33 @@ type Matrix = [V; 3];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct MotionMap {
-    src: [i32; 3],
-    sign: V,
-    acc_sign: f32,
-    det: f32,
+pub(crate) struct MotionMap {
+    pub(crate) src: [i32; 3],
+    pub(crate) sign: V,
+    pub(crate) acc_sign: f32,
+    pub(crate) det: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Motion {
-    r: Matrix,
-    angle: V,
-    acc: V,
-    gyro: V,
-    primed: i32,
+pub(crate) struct Motion {
+    pub(crate) r: Matrix,
+    pub(crate) angle: V,
+    pub(crate) acc: V,
+    pub(crate) gyro: V,
+    pub(crate) primed: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Rest {
-    have: i32,
-    pending: i32,
+pub(crate) struct Rest {
+    pub(crate) have: i32,
+    pub(crate) pending: i32,
     t0: f64,
     sum: [f64; 3],
-    t_set: f64,
-    n: u32,
-    bias: V,
+    pub(crate) t_set: f64,
+    pub(crate) n: u32,
+    pub(crate) bias: V,
     cand: V,
-    from: V,
+    pub(crate) from: V,
     gmin: V,
     gmax: V,
     amin: V,
@@ -40,11 +40,11 @@ struct Rest {
 }
 #[repr(C)]
 #[derive(Default)]
-struct Lag {
+pub(crate) struct Lag {
     us: [u32; 32],
     n: u32,
     next: u32,
-    delay: u64,
+    pub(crate) delay: u64,
 }
 
 const _: () = {
@@ -54,10 +54,10 @@ const _: () = {
     assert!(size_of::<Lag>() == 144);
 };
 #[inline]
-fn dot(a: V, b: V) -> f32 {
+pub(crate) fn dot(a: V, b: V) -> f32 {
     a[2].mul_add(b[2], a[1].mul_add(b[1], a[0] * b[0]))
 }
-fn norm(a: V) -> f32 {
+pub(crate) fn norm(a: V) -> f32 {
     dot(a, a).sqrt()
 }
 fn cross(a: V, b: V) -> V {
@@ -67,7 +67,7 @@ fn cross(a: V, b: V) -> V {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn transpose(m: Matrix) -> Matrix {
+pub(crate) fn transpose(m: Matrix) -> Matrix {
     from_fn(|i| from_fn(|j| m[j][i]))
 }
 fn subtract(a: V, b: V) -> V {
@@ -92,6 +92,9 @@ fn advance(r: Matrix, w: V, dt: f32) -> Matrix {
         let tangent = cross(row, axis);
         from_fn(|i| row[i].mul_add(cos, axis[i].mul_add(projection, tangent[i] * sin)))
     });
+    orthonormalize(m)
+}
+pub(crate) fn orthonormalize(m: Matrix) -> Matrix {
     let [a, b, c] = transpose(m);
     let x = unit(a);
     let y = unit(subtract(b, x));
@@ -99,7 +102,7 @@ fn advance(r: Matrix, w: V, dt: f32) -> Matrix {
     transpose([x, y, z])
 }
 impl Motion {
-    fn update(&mut self, map: MotionMap, acc: V, rot: V, dt: f32, k: f32) {
+    pub(crate) fn update(&mut self, map: MotionMap, acc: V, rot: V, dt: f32, k: f32) {
         if acc.iter().chain(&rot).any(|v| !v.is_finite())
             || map.src.iter().any(|&i| !(0..3).contains(&i))
         {
@@ -145,10 +148,20 @@ impl Motion {
 }
 
 impl Rest {
-    fn update(&mut self, a: V, g: V, t: f64) {
+    pub(crate) fn break_window(&mut self) {
+        self.n = 0;
+        self.pending = 0;
+    }
+    pub(crate) fn offset(&self, t: f64) -> V {
+        if self.have == 0 {
+            return [0.; 3];
+        }
+        let blend = ((t - self.t_set) / 0.75).clamp(0., 1.);
+        from_fn(|i| (self.from[i] as f64 + (self.bias[i] - self.from[i]) as f64 * blend) as f32)
+    }
+    pub(crate) fn update(&mut self, a: V, g: V, t: f64) {
         if !t.is_finite() || a.iter().chain(&g).any(|v| !v.is_finite()) {
-            self.n = 0;
-            self.pending = 0;
+            self.break_window();
             return;
         }
         if self.n == 0 {
@@ -166,8 +179,7 @@ impl Rest {
             self.amin[i] = self.amin[i].min(a[i]);
             self.amax[i] = self.amax[i].max(a[i]);
             if self.gmax[i] - self.gmin[i] > 0.03 || self.amax[i] - self.amin[i] > 0.02 {
-                self.n = 0;
-                self.pending = 0;
+                self.break_window();
                 return;
             }
         }
@@ -182,10 +194,7 @@ impl Rest {
             if !agrees(self.bias) {
                 return;
             }
-            let blend = ((t - self.t_set) / 0.75).clamp(0., 1.);
-            self.from = from_fn(|i| {
-                (self.from[i] as f64 + (self.bias[i] - self.from[i]) as f64 * blend) as f32
-            });
+            self.from = self.offset(t);
             self.bias = from_fn(|i| (self.bias[i] + mean[i]) * 0.5);
         } else {
             if mean.iter().any(|v| v.abs() > 0.0349) {
@@ -206,7 +215,7 @@ impl Rest {
     }
 }
 impl Lag {
-    fn add(&mut self, ns: u64) {
+    pub(crate) fn add(&mut self, ns: u64) {
         let index = (self.next & 31) as usize;
         self.us[index] = (ns.min(1_000_000_000) / 1000) as u32;
         self.next = (self.next + 1) & 31;

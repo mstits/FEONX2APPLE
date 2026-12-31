@@ -195,3 +195,15 @@ The AV1 comparison decoded the same synthetic stream through the pinned and Rust
 On M4 Max, 224 alternating pairs per depth compared the conversion of synthetic 1920×1080 I420 frames to the required interleaved output. Median time fell from 186.88 to 23.21 µs for 8-bit input, 308.33 to 94.75 µs for 10-bit and 301.88 to 91.96 µs for 12-bit. These measurements exclude decoding and display.
 
 The guest heap test checks 240 paired allocation trials, 240 rejected or absent fixups and 1,440 worker exits. For 2,304 allocation and free pairs, the pinned median was 57.71 µs and Rust took 59.54 µs.
+
+## Metal memory range queries
+
+Run `FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_ops.sh` to compare Rust with the pinned Metal renderer on the CPU. The fixture first checks 256 lifecycles against the reference. It then measures 256 tables in each insertion order. Each table contains 192 to 447 adjacent 128-byte ranges. The unmap operation drops all but nine touches. A coverage query checks a span across the chain of ranges.
+
+| Insertion order | Pinned coverage | Rust coverage | Pinned bulk unmap | Rust bulk unmap |
+| --- | ---: | ---: | ---: | ---: |
+| Ascending | 35.31 µs | 0.19 µs | 8.96 µs | 0.042 µs |
+| Descending | 38.79 µs | 0.33 µs | 9.21 µs | 0.042 µs |
+| Shuffled | 49.98 µs | 36.27 µs | 8.71 µs | 0.042 µs |
+
+These are medians from one M4 Max run during other compilation work. Insertion order changes how quickly a complete span can be found. The shuffled case cut coverage time by about 27%. The fixture measures CPU bookkeeping only. It cannot predict GPU time, shader compilation speed or game frame rate.

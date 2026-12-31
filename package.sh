@@ -2,16 +2,16 @@
 set -eu
 cd "$(dirname "$0")"
 test "$(uname -m)" = arm64
-export MACOSX_DEPLOYMENT_TARGET=14.0
+target=aarch64-apple-darwin
 cpu=apple-m1
 if [ "$(sysctl -n machdep.cpu.brand_string)" = "Apple M4 Max" ]; then cpu=apple-m4; fi
-cargo rustc --bin feonx2apple --locked --release -- -Ctarget-cpu="$cpu"
+MACOSX_DEPLOYMENT_TARGET=14.0 cargo rustc --target "$target" --bin feonx2apple --locked --release -- -Ctarget-cpu="$cpu"
 mkdir -p dist
 work=$(mktemp -d dist/stage.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 app="$work/FEONX2APPLE.app"
 mkdir -p "$app/Contents/MacOS"
-install -m755 target/release/feonx2apple "$app/Contents/MacOS/feonx2apple"
+install -m755 "target/$target/release/feonx2apple" "$app/Contents/MacOS/feonx2apple"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

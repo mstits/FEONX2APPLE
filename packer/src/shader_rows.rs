@@ -95,7 +95,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-const TABLES: [&str; 5] = [
+pub(crate) const TABLES: [&str; 5] = [
     "shader_map.tsv",
     "shader_facts.tsv",
     "shader_pairs.tsv",
@@ -367,7 +367,7 @@ impl<'a> Comparison<'a> {
     }
 }
 
-fn reconcile(args: &[PathBuf], log: &str) -> Result<(&'static str, String)> {
+pub(crate) fn reconcile(args: &[PathBuf], log: &str) -> Result<(&'static str, String)> {
     let [dlc, compute, dir, rest @ ..] = args else {
         bail!("Expected shader promotion flags and tables")
     };

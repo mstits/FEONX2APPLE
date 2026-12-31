@@ -9,8 +9,9 @@ vk=$PWD/engine/dm/gfx/vk
 cross=$PWD/engine/dm/third_party/spirv-cross
 dest="$work/dm/gfx/vk"
 mkdir -p "$dest"
-cp "$vk/vk_spirv.cpp" "$dest/"
+cp "$vk/vk_spirv.cpp" "$vk/vk_spirv.h" "$dest/"
 "${FEO_INSTALL:-target/release/feo-install}" adapt vk_prepare "$work"
+"${FEO_INSTALL:-target/release/feo-install}" adapt vk_msl "$work"
 
 set --
 case ${FEO_SANITIZER:-} in
@@ -52,6 +53,28 @@ extern "C" ptrdiff_t RUN(const uint32_t *raw, size_t count, uint32_t *out, size_
 #ifndef REFERENCE
 extern "C" int ref_translate(const void *, size_t, const char *, vk_spirv_result *);
 extern "C" void ref_free(vk_spirv_result *);
+extern "C" bool check_fragment(const uint32_t *raw, size_t count, unsigned buffers) {
+    const char *key = "0123456789abcdef";
+    vk_spirv_result a{}, b{};
+    int x = ref_translate(raw, count * 4, key, &a);
+    int y = vk_spirv_translate(raw, count * 4, key, &b);
+    bool ok = x == 1 && y == 1 && a.count == 1 && b.count == 1;
+    if (ok) {
+        const auto &p = a.entries[0], &q = b.entries[0];
+        ok = p.stage == 1 && q.stage == 1 && p.nres == q.nres && p.nres >= int(buffers) &&
+            !std::strcmp(p.msl, q.msl) && p.msl_dual && q.msl_dual &&
+            !std::strcmp(p.msl_dual, q.msl_dual);
+        for (int j = 0; ok && j < p.nres; ++j) {
+            const auto &u = p.res[j], &v = q.res[j];
+            ok = u.kind == v.kind && u.set == v.set && u.binding == v.binding &&
+                 u.slot == v.slot && u.count == v.count && u.arg_id == v.arg_id;
+        }
+    }
+    if (!ok) std::fprintf(stderr, "fragment %u: %s / %s\n", buffers, a.error, b.error);
+    ref_free(&a);
+    vk_spirv_free(&b);
+    return ok;
+}
 extern "C" int reject_resize(const uint32_t *raw, size_t count) {
     return feo_vk_prepare(raw, count, nullptr, [](void *, size_t) -> uint32_t * { return nullptr; });
 }

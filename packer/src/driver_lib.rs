@@ -32,7 +32,7 @@ fn bytes(n: u64) -> String {
     format!("{:.1} {unit}", n as f64 / f64::from(divisor))
 }
 
-fn reused(stamp: &Path, key: Option<&str>) -> Option<String> {
+pub(crate) fn reused(stamp: &Path, key: Option<&str>) -> Option<String> {
     let key = key.filter(|s| !s.is_empty())?;
     let mut text = String::new();
     regular(stamp).ok()?.read_to_string(&mut text).ok()?;
@@ -542,6 +542,7 @@ impl Session {
 
     fn request(&mut self, row: &str) -> Result<Value> {
         match serde_json::from_str(row)? {
+            Request::Split { action } => action.plan(),
             Request::Nvn(input) => input.plan(),
             Request::NvnResult { lib, log } => Summary::finish(&lib, &log),
             Request::CacheNote { log } => {
@@ -580,6 +581,9 @@ impl Session {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    Split {
+        action: crate::driver_split::Request,
+    },
     Nvn(Nvn),
     NvnResult {
         lib: PathBuf,

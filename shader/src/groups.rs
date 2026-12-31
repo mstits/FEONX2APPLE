@@ -351,6 +351,7 @@ fn with_source(source: &str, request: &[u8]) -> Result<Value> {
         "pixel" => pixel(source, &fields),
         "locations" => Ok(json!(locations(source)?)),
         "pad" => pad(source, &fields),
+        "finish" => crate::finish::reflection(source, &fields),
         _ => bail!("Unknown shader source action {action}"),
     }
 }
