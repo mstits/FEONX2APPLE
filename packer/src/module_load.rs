@@ -1,6 +1,8 @@
 //! Decode the three segments of an unencrypted NSO or NRO for the Mac
 //! rewriter. File and memory offsets have different alignment rules. Check
 //! the entire layout before allocating a segment or forwarding any metadata.
+mod capture_plan;
+mod profile_lookup;
 mod regular;
 use anyhow::{Context, Result, bail, ensure};
 use regular::regular;

@@ -504,16 +504,14 @@ impl Binding {
     }
 }
 
-fn array_type(ty: &str) -> (&str, i32) {
-    if let Some((elem, size)) = ty
-        .strip_prefix("array<")
-        .and_then(|s| s.strip_suffix('>'))
-        .and_then(|s| s.rsplit_once(", "))
-    {
-        (elem, size.trim().parse().unwrap_or_default())
-    } else {
-        (ty, 0)
-    }
+fn array_type(ty: &str) -> Option<(&str, i32)> {
+    // Zero denotes a scalar. Never use it for an invalid or overflowing length.
+    let Some(array) = ty.trim().strip_prefix("array<") else {
+        return Some((ty, 0));
+    };
+    let (elem, size) = array.strip_suffix('>')?.rsplit_once(',')?;
+    let n = size.trim().parse::<i32>().ok()?;
+    (n > 0).then_some((elem.trim(), n))
 }
 fn diagnostic_name(v: Value<'_>) -> Cow<'_, str> {
     if v.string() {
@@ -565,7 +563,8 @@ impl Reflection {
         r.aid = field!(b, "arg_id").int() as u16;
         r.raw_id = field!(b, "raw_id").flag();
         let ty = field!(b, "msl_type").text();
-        let (el, mut n) = array_type(&ty);
+        let (el, mut n) =
+            array_type(&ty).ok_or_else(|| format!("B binding {name}: invalid array length"))?;
         r.kind = match k.as_ref() {
             "cbuf" => CBUF,
             "c1" => C1,

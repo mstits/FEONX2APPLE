@@ -98,8 +98,32 @@ fn low(m: *const Module) -> usize {
     // SAFETY: only immutable loader fields are inspected.
     unsafe { (*m).base.wrapping_add_signed((*m).patch_off.min(0)) }
 }
-fn has_plugin(m: *const Module) -> bool {
+// Screen sixteen possible starts at a time using the two ends of the
+// signature. A zero byte means both ends matched. Subtracting one per
+// lane can flag neighbouring bytes too, so verify every candidate block
+// against the entire signature. Never read beyond the read-only section.
+fn has_signature(mut data: &[u8]) -> bool {
     const SIGNATURE: &[u8] = b"void exl::util::FindModules()";
+    const LEN: usize = SIGNATURE.len();
+    const FIRST: u128 = u128::from_ne_bytes([SIGNATURE[0]; 16]);
+    const LAST: u128 = u128::from_ne_bytes([SIGNATURE[LEN - 1]; 16]);
+    const ONES: u128 = u128::from_ne_bytes([1; 16]);
+    const HIGH: u128 = u128::from_ne_bytes([128; 16]);
+    while data.len() >= LEN + 15 {
+        let first = u128::from_ne_bytes(data[..16].try_into().unwrap());
+        let last = u128::from_ne_bytes(data[LEN - 1..LEN + 15].try_into().unwrap());
+        let mismatch = (first ^ FIRST) | (last ^ LAST);
+        if mismatch.wrapping_sub(ONES) & !mismatch & HIGH != 0
+            && data[..LEN + 15].windows(LEN).any(|w| w == SIGNATURE)
+        {
+            return true;
+        }
+        data = &data[16..];
+    }
+    data.windows(LEN).any(|w| w == SIGNATURE)
+}
+
+fn has_plugin(m: *const Module) -> bool {
     // SAFETY: a loaded module owns the checked read-only span until teardown.
     unsafe {
         if (*m).nro != 0
@@ -114,7 +138,7 @@ fn has_plugin(m: *const Module) -> bool {
             return false;
         }
         let ro = std::slice::from_raw_parts(((*m).base + a) as *const u8, b - a);
-        ro.windows(SIGNATURE.len()).any(|w| w == SIGNATURE)
+        has_signature(ro)
     }
 }
 fn pagesize() -> usize {

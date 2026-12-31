@@ -40,6 +40,7 @@ mod profile_guess;
 mod profile_programs;
 mod profile_writer;
 mod pso_archive;
+mod pso_batch;
 mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
@@ -52,6 +53,7 @@ mod shader_cache;
 mod shader_keys;
 mod shader_rows;
 mod shaders;
+mod tool_probe;
 mod versions;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -434,6 +436,7 @@ fn main() -> Result<()> {
         Some("pso-keys") => pso_keys::run(&paths()),
         Some("pso-archive") => pso_archive::run(&paths()),
         Some("pso-identity") => pso_identity::run(&paths()),
+        Some("pso-batch") => pso_batch::run(&paths()),
         Some("languages") => languages::run(&paths()),
         Some("profile-guess") => profile_guess::run(&paths()),
         Some("write-profile") => profile_writer::run(&paths()),

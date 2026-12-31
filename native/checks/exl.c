@@ -89,6 +89,30 @@ static void windows(int original) {
     for (unsigned i = 0; i < 65; ++i) assert(!remove_view((uintptr_t)&slots[i], src, 4));
 }
 
+// The second synthetic module has writable scratch where its read-only
+// data would be. Vary both alignment and the number of tail bytes.
+static void compare_signatures(void) {
+    static const char signature[] = "void exl::util::FindModules()";
+    module_t *m = &g_mod[1];
+    const size_t page = g_test_rtld_pg, length = sizeof(signature) - 1;
+    uint8_t *ro = m->base + page;
+    memset(ro, 0, page);
+    for (int i = 0; i < 256; ++i) {
+        size_t at = (i * 37u) % (page - length);
+        memcpy(ro + at, signature, length);
+        if (i & 2) ro[at + 4] ^= 1;
+        m->data_off = m->ro_off + at + length + (i % 3) - 1;
+        original_fake_rtld();
+        int expected = original_rtld_base() != 0;
+        original_teardown();
+        dm_exl_fake_rtld();
+        assert((dm_exl_rtld_base() != 0) == expected);
+        dm_exl_teardown();
+        memset(ro + at, 0, length);
+    }
+    m->data_off = 2 * page;
+}
+
 int exl_compare(void) {
     assert(!pinned_svc_checks());
     assert(dm_exl_process_handle == original_process_handle);
@@ -103,6 +127,7 @@ int exl_compare(void) {
         windows(original);
         assert(!dm_exl_rtld_base() && !dm_exl_rtld_size());
     }
-    puts("EXL discovery, query regions, bounds and overlapping views matched 256 trials each. Teardown passed.");
+    compare_signatures();
+    puts("EXL discovery, signatures, query regions, bounds and overlapping views matched 256 trials each. Teardown passed.");
     return 0;
 }

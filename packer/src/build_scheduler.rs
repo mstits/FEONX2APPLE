@@ -211,6 +211,7 @@ fn preflight(
 
 pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     match args {
+        [op, rest @ ..] if op == Path::new("python") => crate::tool_probe::run(rest),
         [op, path, extra @ ..] if op == Path::new("environment") => {
             let mut path = match text(path)? {
                 "" => "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -247,6 +248,6 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
                 version.first(),
             )
         }
-        _ => bail!("Expected environment, check, sdk or translator"),
+        _ => bail!("Expected environment, python, check, sdk or translator"),
     }
 }

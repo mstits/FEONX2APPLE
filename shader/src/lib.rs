@@ -3,9 +3,11 @@
 mod alpha;
 mod atomic;
 mod batch;
+mod feedback;
 mod geometry;
 mod logic;
 mod ryu_decode;
+mod ryu_geometry;
 mod ryu_header;
 mod ryu_resources;
 mod vin;
