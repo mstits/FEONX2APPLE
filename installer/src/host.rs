@@ -448,6 +448,9 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("image_reuse", image_reuse::adapt),
     ("clear_storage", clear_storage::adapt),
     ("mac_inputs", mac_inputs::adapt),
+    ("tool_probe", tool_probe::adapt),
+    ("profile_lookup", profile_lookup::adapt),
+    ("capture_plan", capture_plan::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {

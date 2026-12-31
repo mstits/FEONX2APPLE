@@ -146,3 +146,13 @@ The installed arm64 translator matched the pinned executable on 384 distinct syn
 On M4 Max, 200 alternating pairs of 12-shader batches took 4.281 seconds total with the pinned translator and 4.283 seconds with the installed hybrid translator. Median time per batch rose from 20.685 ms to 21.350 ms. Each trial included process startup. Every output file matched. This test measures the translator in isolation and excludes Metal compilation.
 
 In separate tests of the Mac preparation stages, 200 paired synthetic trials of Maxwell vertex linking took 45.18 ms total in Python and 1.17 ms in Rust. Compute selection took 121.89 ms and 8.01 ms. Small compute inputs could be slower. These operations run outside the native translator.
+
+### Profile lookup and geometry preparation
+
+These comparisons used the pinned Python code and the installed Rust libraries on M4 Max, with other tests running on the same machine. Each group alternated the order of 200 synthetic input pairs and checked the results.
+
+* Looking up a registered profile took 15.40 seconds total in Python and 2.44 seconds through the warm Rust library. Each catalog size had 50 pairs, with 8, 128, 512 or 1,024 synthetic profiles and 48 lines in each profile table. Calling the library in process avoids launching a command for small catalogs.
+* Median geometry classification fell from 23.39 to 11.17 µs, excluding the external compiler. Rewriting a single-lane SPIR-V file with 64 to 4,096 synthetic copy instructions fell from 613.33 to 82.85 µs. Separately, 240 distinct modules passed validation and Metal source translation.
+* Transform feedback used one to three streams. With 64 outputs per stream, median capture shader generation fell from 109.35 to 68.20 µs. With just one output it rose from 8.37 to 11.59 µs. Decoding active layouts alone was slower at every tested size. Disabled streams return early in the adapter.
+
+The retry planner starts a process for batches requiring isolation. In a separate test with mock compiler callbacks, median failed-batch handling took about 10 ms longer. The normal successful first attempt does not launch that process. These measurements exclude real compiler retries and gameplay.

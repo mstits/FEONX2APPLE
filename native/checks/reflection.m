@@ -262,6 +262,18 @@ static void invalid_arguments(void) {
         require(nvn_refl_from_json(j, &out, buffer, sizeof buffer) != 0 && !out.bf, -7, "negative fetch");
         nvn_refl_free(&out);
     }
+    // An invalid array length must never be decoded as a scalar binding.
+    NSArray *invalid = @[@"0", @"-1", @"", @"4x", @"18446744073709551616"];
+    for (int i = 0; i < 256 + (int)invalid.count; i++) {
+        NSString *element = i & 1 ? @"texture2d<float>" : @"sampler";
+        NSString *kind = i & 1 ? @"tex_ubo" : @"samp_ubo";
+        NSString *size = i < 256 ? [NSString stringWithFormat:@"%llu", 2147483648ULL + i] : invalid[i - 256];
+        NSString *type = [NSString stringWithFormat:@"array<%@, %@>", element, size];
+        NSDictionary *j = @{@"route": @"B", @"bindings": @[binding(kind, i, @{@"msl_type": type})]};
+        require(nvn_refl_from_json(j, &out, buffer, sizeof buffer) != 0 && !out.b,
+                i, "invalid array length");
+        nvn_refl_free(&out);
+    }
 }
 
 int main(void) {

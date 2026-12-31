@@ -8,7 +8,9 @@ type Pass = (&'static str, &'static str, fn(&mut String) -> Result<()>);
 fn adapt_build(script: &mut String) -> Result<()> {
     crate::shader_batch::adapt(script)?;
     crate::ryu_decode::adapt(script)?;
-    crate::shader_header::adapt(script)
+    crate::shader_header::adapt(script)?;
+    crate::ryu_geometry::adapt(script)?;
+    crate::feedback::adapt(script)
 }
 
 const PASSES: &[Pass] = &[
@@ -131,6 +133,47 @@ def _feo_load_shader():
     transform.vertex_ab = link_vertex
     transform.compute_exit = compute_exit
 
+    buf = (ctypes.c_char_p, ctypes.c_size_t)
+    lib.feo_feedback.argtypes = buf + buf + (ctypes.c_bool,)
+    lib.feo_feedback.restype = ctypes.c_void_p
+
+    def feedback(data, tf=None, geometry=False):
+        table = None if tf is None else json.dumps(tf).encode()
+        raw = lib.feo_feedback(data, len(data), table, len(table) if table else 0, geometry)
+        if not raw: raise RuntimeError('Rust feedback pass failed')
+        try:
+            result = ctypes.string_at(raw)
+        finally:
+            lib.feo_shader_free(raw)
+        if result.startswith(b'!'): raise ValueError(result[1:].decode())
+        return json.loads(result) if tf is None else result.decode()
+
+    transform.feedback = feedback
+
+    lib.feo_shader_gs_slice.argtypes = (ctypes.c_char_p, ctypes.c_size_t)
+    lib.feo_shader_gs_slice.restype = ctypes.c_uint64
+    lib.feo_shader_lane.argtypes = (ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
+    lib.feo_shader_lane.restype = ctypes.c_void_p
+    lib.feo_shader_lane_free.argtypes = (ctypes.c_void_p, ctypes.c_size_t)
+    lib.feo_shader_lane_free.restype = None
+
+    def gs_slice(glsl):
+        data = glsl.encode()
+        value = lib.feo_shader_gs_slice(data, len(data))
+        return {'loc': value >> 8, 'comp': chr(value & 255)} if value else None
+
+    def single_lane(data):
+        count = ctypes.c_size_t()
+        addr = lib.feo_shader_lane(data, len(data), ctypes.byref(count))
+        if not addr: return None
+        try:
+            return ctypes.string_at(addr, count.value * 4)
+        finally:
+            lib.feo_shader_lane_free(addr, count)
+
+    transform.gs_slice = gs_slice
+    transform.single_lane = single_lane
+
     return transform
 
 
@@ -153,6 +196,8 @@ fn revision() -> String {
         include_str!("../../shader/src/ryu_header.rs"),
         include_str!("../../shader/src/ryu_decode.rs"),
         include_str!("../../shader/src/ryu_resources.rs"),
+        include_str!("../../shader/src/ryu_geometry.rs"),
+        include_str!("../../shader/src/feedback.rs"),
     );
     hash(format!("{passes}{}", crate::translator::revision()).as_bytes())
 }
@@ -197,7 +242,7 @@ from dmsh_abi import _feo_shader
 if _feo_shader('atomic', '_split_args', source='a, f(1,2)') != ['a', 'f(1,2)']:
     raise ValueError('Invalid Metal pass result')
 loader = ctypes.CDLL(sys.argv[2])
-for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close'):
+for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
     getattr(loader, entry)
 "#,
         ])

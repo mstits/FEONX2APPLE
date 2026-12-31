@@ -247,6 +247,13 @@ impl<R: Read> Ranges<R> {
     }
 }
 
+/// Check the same trusted library and decoder before the driver stages files.
+pub(crate) fn probe(wheel: &Path) -> Result<()> {
+    let api = Api::load(wheel)?;
+    Decoder::new(&api)?;
+    Ok(())
+}
+
 pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     let [wheel] = args else {
         anyhow::bail!("Expected installed Capstone path")
