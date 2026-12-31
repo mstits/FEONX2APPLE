@@ -247,6 +247,12 @@ pub(super) fn run(program: &Path, layers: &[OsString]) -> Result<()> {
         labels.push(serde_json::json!([i, versions]));
         Ok(ids)
     })?;
+    // app_package uses the first base in inventory order, even when it
+    // only carries metadata. Avoid rewalking its entire tree for the
+    // edition fallback. A standalone update is not a base.
+    if let Some((i, base)) = packages.iter().enumerate().find(|(_, p)| p.kind == BASE) {
+        result["app_base"] = serde_json::json!([i, !base.real]);
+    }
     result["labels"] = serde_json::Value::Array(labels);
     writeln!(io::stdout().lock(), "{result}")?;
     Ok(())

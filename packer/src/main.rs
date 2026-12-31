@@ -8,7 +8,9 @@ mod build_space;
 mod capabilities;
 mod changed_runs;
 mod check_formats;
+mod clear_storage;
 mod codec;
+mod container_inventory;
 mod derive;
 mod dump;
 mod dump_files;
@@ -24,6 +26,7 @@ mod fingerprints;
 mod guest_order;
 mod guest_registers;
 mod host;
+mod image_reuse;
 mod languages;
 mod mac_manifest;
 mod metadata;
@@ -445,6 +448,9 @@ fn main() -> Result<()> {
         Some("guest-order") => guest_order::run(&paths()),
         Some("changed-runs") => changed_runs::run(&paths()),
         Some("rewrite-plan") => rewrite_plan::run(&paths()),
+        Some("container-inventory") => container_inventory::run(&paths()),
+        Some("image-reuse") => image_reuse::run(&paths()),
+        Some("clear-storage") => clear_storage::run(&paths()),
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),
         Some("dump-survey") => dump::run(&paths()),

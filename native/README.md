@@ -111,3 +111,16 @@ The direct loader removes the subprocess and decodes into the rewriter's buffer.
 The total across these five inputs, 40 trials each, was 529.2 ms for Python, 1,408.2 ms for the subprocess and 289.9 ms for direct Rust. Library startup still costs more on raw files. A second pass using the installed library while the other suites ran took 930.4 ms for Python and 554.2 ms for direct Rust. The decoded bytes and metadata matched across both runs.
 
 The Rust shader batch planner and persistent translator pool took 2.78 seconds in 200 paired synthetic dispatch trials versus 3.49 seconds with the original scheduler. Each trial supplied 64 to 160 keys to a mock translator that read the job files. Fully cached batches were slightly slower. These timings exclude actual shader compilation.
+
+## Existing build surveys
+
+The installed M4 Max packer and the pinned Python driver surveyed the same synthetic indexes, alternating order for 50 pairs per size. Each trial included an ExeFS directory and a flat RomFS image. The count, manifest and staged file contents matched. Timings include launching the Rust helper and exclude fixture construction and output comparison.
+
+| Files in image | Python median | Rust median |
+| ---: | ---: | ---: |
+| 8 | 1.20 ms | 9.33 ms |
+| 128 | 4.48 ms | 9.30 ms |
+| 512 | 15.37 ms | 9.26 ms |
+| 1,024 | 30.67 ms | 9.23 ms |
+
+All 200 paired surveys took 2.96 seconds in Python and 2.04 seconds through the Rust helper. Small directories still pay more for launching the helper than they save by streaming the index. A separate 200-pair test of the directory inventory helper on 128 synthetic headers took 9.75 ms median in Rust versus 2.89 ms in Python. The launcher does not use this diagnostic as a build path.

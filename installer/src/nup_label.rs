@@ -1,4 +1,4 @@
-//! Reuse version fields returned by the Rust selector. Packages skipped by
+//! Reuse base classification and version fields returned by the Rust selector. Packages skipped by
 //! its lazy owner and add-on searches are looked up only when requested.
 use anyhow::{Context, Result};
 
@@ -8,7 +8,11 @@ pub(crate) fn adapt(script: &mut String) -> Result<()> {
     let at = script.find(anchor).context("Missing NUP scan adapter")? + anchor.len();
     script.insert_str(
         at,
-        "    for i, versions in result['labels']: n.packages[i]._feo_versions = versions\n",
+        r#"    for i, versions in result['labels']: n.packages[i]._feo_versions = versions
+    if 'app_base' in result:
+        i, empty = result['app_base']
+        n.packages[i]._feo_base_empty = empty
+"#,
     );
     let from = script
         .find("def display_label(k):")

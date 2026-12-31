@@ -164,6 +164,11 @@ fn mac_input(name: &str) -> bool {
             | "scripts/check_ci.py"
             | "dm/tools/coverage_report.py"
             | "dm/tools/docs_games.py"
+            // The Mac driver only prepares unencrypted inputs. Keep the
+            // extractor's third-party notices in the installed tree.
+            | "dm/tools/nx_extract/Program.cs"
+            | "dm/tools/nx_extract/nx_extract.csproj"
+            | "dm/tools/nx_extract_bin/nx_extract"
             | "dm/tools/issue_areas.py"
             | "dm/tools/lint_c.py"
             | "dm/tools/lint_c_baseline.tsv"
@@ -318,6 +323,9 @@ mod tests {
             "dm/mac/launcher.c",
             "dm/mac/pack_app.py",
             "dm/tools/lint_python.py",
+            "dm/tools/nx_extract/Program.cs",
+            "dm/tools/nx_extract/nx_extract.csproj",
+            "dm/tools/nx_extract_bin/nx_extract",
             "dm/tools/tests/test_ci.py",
             "dm/gfx/tests/t_unrelated.c",
             "dm/host/tests/t_unrelated.c",
@@ -343,6 +351,7 @@ mod tests {
             "dm/host/audio_input_mac.m",
             "dm/ios/tools/ios_metal.py",
             "dm/mac/min_os.mk",
+            "dm/tools/nx_extract_bin/THIRD-PARTY-NOTICES.txt",
             "scripts/build_ipa_from_nsp.py",
         ];
         let entries: Vec<_> = omitted
@@ -365,6 +374,7 @@ mod tests {
             concat!(
                 ".engine-id\n.upstream-date\n.upstream-ref\ndm/fork_patches.txt\n",
                 "dm/host/audio_input_mac.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n",
+                "dm/tools/nx_extract_bin/THIRD-PARTY-NOTICES.txt\n",
                 "scripts/build_ipa_from_nsp.py\n"
             )
         );

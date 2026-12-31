@@ -57,7 +57,12 @@ def edition_control(work, app, fam, dump_dir=None, g=None):
         k, sbase = pack_nup.sibling_package(n, idx)
         if k not in n.packages or (sbase is not None and sbase not in n.packages): return None
         app_pkg = pack_nup.app_package(n)
-        fallback = sbase if sbase is not None else (app_pkg if app_pkg.nup.tree_bytes(app_pkg.root) == 0 else None)
+        fallback = sbase
+        if fallback is None:
+            # A standalone update or an unscanned package has no base hint.
+            empty = getattr(app_pkg, '_feo_base_empty', None)
+            if empty is None: empty = app_pkg.nup.tree_bytes(app_pkg.root) == 0
+            if empty: fallback = app_pkg
         out.mkdir(parents=True, exist_ok=True)
         pack_nup.control(k, out, fallback, app_pkg, say=lambda s: None)
     elif dump_dir is not None:

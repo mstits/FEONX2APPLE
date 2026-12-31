@@ -17,12 +17,29 @@ export HOME="$work" CFFIXED_USER_HOME="$work"
 # runtime. The dump checks import test_nsp_nup from this temporary directory.
 tree=$(sed -n 's/^const TREE: .*= "\([0-9a-f]*\)";$/\1/p' installer/src/export.rs)
 test "${#tree}" = 40
+# Removed extractor calls still have fail-if-called mocks. Allow mocks to
+# install those absent names, and seed stale sidecars as plain fixture files.
 for name in nsp_registered_update nsp_incremental nsp_scan nsp_existing_build \
             languages profile_guess nsp_alias nsp_dump nsp_nup; do
     file="test_$name.py"
     /usr/bin/git --no-replace-objects -C engine cat-file blob "$tree:dm/tools/tests/$file" >"$work/source"
     sed -e 's/^REPO = Path(__file__).resolve().parents\[3\]$/REPO = Path.cwd()/' \
         -e "s|REPO / 'dm/tools/tests'|Path(__file__).resolve().parent|g" \
+        -e "s/mock.patch.object(nsp, 'PROD_KEYS', '')/mock.patch.object(nsp, 'PROD_KEYS', '', create=True)/g" \
+        -e "s/mock.patch.object(nsp, 'find_nx_extract', side_effect=/mock.patch.object(nsp, 'find_nx_extract', create=True, side_effect=/g" \
+        -e "s/mock.patch.object(nsp, 'find_nx_extract', return_value=/mock.patch.object(nsp, 'find_nx_extract', create=True, return_value=/g" \
+        -e "s/mock.patch.object(nsp, 'extract', side_effect=/mock.patch.object(nsp, 'extract', create=True, side_effect=/g" \
+        -e "s/mock.patch.object(nsp, 'package_reader', side_effect=/mock.patch.object(nsp, 'package_reader', create=True, side_effect=/g" \
+        -e '/^            out = nsp\.extract_aoc(.*dlc_nsp/c\
+            out = self.work / "aoc"\
+            self._make_img(out / "1.img")\
+            (self.work / "aoc.key").write_text("stale")
+' \
+        -e '/^        repo = self.*nx_extract.*mkdir/,/^            nsp\.extract_html(/c\
+        (out / "html/html0").mkdir(parents=True)\
+        (out / "html/html0/page.html").write_text("nsp page")\
+        (out / "html.key").write_text("stale")
+' \
         "$work/source" >"$work/$file"
     grep -q '^REPO = Path.cwd()$' "$work/$file"
 done
@@ -43,7 +60,11 @@ python="$base/python/bin/python3"
     ExistingBuild.test_main_asks_for_no_keys_and_skips_extraction
 "$python" -B -I "$work/test_languages.py"
 "$python" -B -I "$work/test_profile_guess.py"
-"$python" -B -I "$work/test_nsp_alias.py"
+# Three package-only alias cases simulate program extraction and its exit
+# codes. The Mac folder and existing-build equivalents use build_inputs.rs.
+"$python" -B -I "$work/test_nsp_alias.py" -k test_by_build -k test_derived_profile \
+    -k test_the_titles -k test_a_title -k test_both_titles -k test_a_repeat_build \
+    -k test_a_damaged_prewarm -k test_app_version
 "$python" -B -I "$work/test_nsp_dump.py"
 # The Rust packer owns the image cache and decoder. Their tests live in
 # packer/tests/ and installer/tests/selection.rs, including Python without zstd.
@@ -53,10 +74,21 @@ python="$base/python/bin/python3"
 # shell packaging test requires a script absent from the Mac export.
 # Give Rust the actual 16 mock ID bytes that the Python test injects
 # into build_id() so both implementations see the same ExeFS metadata.
+# Check stale DLC replacement on NUP input without invoking another extractor.
 sed -e "s/'--platform', 'ios'/'--platform', 'mac-app'/" \
     -e "s/('1.2.3', '?', META, label)/('1.1.1', '?', META, label)/" \
     -e "/^    def test_app_version_is_never_the_base_games_for_an_update/,/^    def test_ipa_settings_read_/s/write_bytes(b'main')/write_bytes(bytes(64) + bytes.fromhex('aa' * 16))/" \
     -e 's/^    def test_ipa_settings_read_/    def phone_only_settings_read_/' \
+    -e '/^        work, logs, p = self.out(),.*dlc.nsp/,/^        self.assertEqual(.*from the NSP/c\
+        work = self.out()\
+        (work / "aoc").mkdir(parents=True)\
+        (work / "aoc/1.img").write_bytes(b"stale")\
+        (work / "aoc.key").write_text("stale")\
+        fam = dict(dlc=[(t, None, k) for t, k in dlc.items()], nup=n)\
+        aoc = nsp.extract_aoc(None, None, REPO, work, app, fam, work / "logs")\
+        self.assertFalse((work / "aoc.key").exists())\
+        self.assertIn("dlcfile", romfs_image.read_index(aoc / "1.img"))
+' \
     "$work/test_nsp_nup.py" >"$work/nup_mac.py"
 "$python" -B -I "$work/nup_mac.py" \
     Programs StandaloneCLI Main ExternalDlc Read Head ChildNames \
