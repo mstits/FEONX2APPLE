@@ -1,5 +1,13 @@
 // Omitted from the Mac build. Also checked against the final linker map.
 const EXCLUDED: &[&str] = &[
+    "host/hle_ro.c",
+    "host/hle_ssl.c",
+    "host/hle_net_resolve.c",
+    "host/hle_uemalloc.c",
+    "host/hle_misc.c",
+    "host/hle_movie_av1.c",
+    "host/hle_oodle.c",
+    "host/main.c",
     "host/hle_fpslock.c",
     "host/hle_count.c",
     "host/hle_oe.c",
@@ -61,6 +69,10 @@ const EXCLUDED: &[&str] = &[
 
 // Static tables in the section consumed by the guest service resolver.
 const REGISTRATIONS: &[&str] = &[
+    "feo_ro_services",
+    "feo_eos_services",
+    "feo_ssl_services",
+    "feo_misc_services",
     "feo_oe_services",
     "feo_os_services",
     "feo_entropy_services",
@@ -93,7 +105,7 @@ fn required_symbols() -> impl Iterator<Item = (&'static str, &'static str)> {
         .chain(CLOCK_TLS.iter().map(|&s| (s, "(__DATA,__thread_vars)")))
         .chain(REGISTRATIONS.iter().map(|&s| {
             let section = match s {
-                "feo_libc_services" | "feo_entropy_services" => "(__DATA,swhle)",
+                "feo_libc_services" | "feo_eos_services" | "feo_entropy_services" => "(__DATA,swhle)",
                 _ => "(__DATA,swforce)",
             };
             (s, section)
@@ -136,6 +148,28 @@ fn check_symbols(nm: &str) -> Result<()> {
 
 // These definitions must come from the Rust archive and survive dead stripping.
 const KERNELS: &[&str] = &[
+    "dm_native_window_offscreen_handle",
+    "dm_native_window_offscreen",
+    "dm_ue_heap_owns",
+    "dm_ue_malloc_install",
+    "dm_ue_malloc_teardown",
+    "dm_oodle_job_maybe",
+    "dm_oodle_serve_maybe",
+    "feo_host_main",
+    "dm_host_preload_start",
+    "dm_net_request_cancel_handle",
+    "dm_net_cancel",
+    "dm_net_gethostbyname",
+    "dm_net_getaddrinfo",
+    "dm_net_freeaddrinfo",
+    "dm_net_gai_strerror",
+    "mav1_new",
+    "mav1_free",
+    "mav1_reset",
+    "mav1_backend",
+    "mav1_decode",
+    "mav1_next",
+    "mav1_av1c",
     "dm_fps_lock_engine",
     "dm_fps_lock_tick",
     "dm_fpslock_teardown",

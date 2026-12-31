@@ -36,8 +36,8 @@ run presentation t_front_present.c
 run profile -DDM_GAME_PROFILE_IMPL -I.. t_game_profile.c
 # Each filesystem harness provides its own synthetic profile data. Keep its
 # stand-in distinct from the Rust implementation in the production archive.
-run fs -Ddm_mii_standin=fixture_mii_standin -I.. t_fs.c t_fs_stub.c ../save_sync.c
-run fs_case -Ddm_mii_standin=fixture_mii_standin -I.. t_fs_case.c ../save_sync.c
+run fs -Dg_flag=fixture_g_flag -Dg_t0_ns=fixture_g_t0_ns -Ddm_mii_standin=fixture_mii_standin -I.. t_fs.c t_fs_stub.c ../save_sync.c
+run fs_case -Dg_flag=fixture_g_flag -Dg_t0_ns=fixture_g_t0_ns -Ddm_mii_standin=fixture_mii_standin -I.. t_fs_case.c ../save_sync.c
 (lib="$work/headless.a"; run audio -I.. t_audio.c ../hle_bigstack.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation)
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c

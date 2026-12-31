@@ -156,3 +156,11 @@ These comparisons used the pinned Python code and the installed Rust libraries o
 * Transform feedback used one to three streams. With 64 outputs per stream, median capture shader generation fell from 109.35 to 68.20 µs. With just one output it rose from 8.37 to 11.59 µs. Decoding active layouts alone was slower at every tested size. Disabled streams return early in the adapter.
 
 The retry planner starts a process for batches requiring isolation. In a separate test with mock compiler callbacks, median failed-batch handling took about 10 ms longer. The normal successful first attempt does not launch that process. These measurements exclude real compiler retries and gameplay.
+
+### AV1 and guest heap measurements
+
+The AV1 comparison decoded the same synthetic stream through the pinned and Rust interfaces. Both dav1d and VideoToolbox produced matching frames over 256 sessions of 12 frames per backend. VideoToolbox recovered after 256 forced session invalidations.
+
+On M4 Max, 224 alternating pairs per depth compared the conversion of synthetic 1920×1080 I420 frames to the required interleaved output. Median time fell from 186.88 to 23.21 µs for 8-bit input, 308.33 to 94.75 µs for 10-bit and 301.88 to 91.96 µs for 12-bit. These measurements exclude decoding and display.
+
+The guest heap test checks 240 paired allocation trials, 240 rejected or absent fixups and 1,440 worker exits. For 2,304 allocation and free pairs, the pinned median was 57.71 µs and Rust took 59.54 µs.
