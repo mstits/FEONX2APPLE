@@ -3,35 +3,52 @@
 use anyhow::{Context, Result, ensure};
 
 const LOADER: &str = r#"def _feo_load_module(path):
-    import hashlib, json
+    import hashlib, json, os
+    reply = _feo_ctypes.create_string_buffer(4096)
+    def failed():
+        raise nso.Error(f"{path}: {reply.value.decode('utf-8', 'replace')}")
     try:
-        with subprocess.Popen([_FEO_PACK, 'module-load', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            def failed():
-                error = proc.stderr.read().decode('utf-8', 'replace').strip().removeprefix('Error: ')
-                raise nso.Error(error or f'{path}: incomplete module from Rust loader')
-            line = proc.stdout.readline()
-            if not line: failed()
-            bss, build_id, rows = json.loads(line)
+        name = os.fsencode(path)
+        if b'\0' in name: raise ValueError('embedded null byte')
+        handle = _feo_module.feo_module_open(name, reply, len(reply))
+        if not handle: failed()
+        try:
+            bss, build_id, rows = json.loads(reply.value)
             segments = tuple((at, size) for at, size, _ in rows)
             image = bytearray(sum(segments[-1]))
-            for name, (at, size, external) in zip(nso.NAMES, rows, strict=True):
-                dst = memoryview(image)[at:at + size]
-                if external is None:
-                    if proc.stdout.readinto(dst) != size: failed()
-                    continue
-                stored, digest = external
-                raw = proc.stdout.read(stored)
-                if len(raw) != stored: failed()
-                what = f'{path}: {name} segment'
-                dst[:] = nso.zstd_segment(raw, size, what)
-                if digest is not None and hashlib.sha256(dst).digest() != bytes(digest):
-                    raise nso.Error(f'{what} does not match its SHA-256 in the header: the file is damaged')
-            if proc.wait(): failed()
+            # Export the buffer for this call only. The rewriter grows it later.
+            view = _feo_ctypes.byref(_feo_ctypes.c_char.from_buffer(image)) if image else None
+            if not _feo_module.feo_module_read(handle, view, len(image), reply, len(reply)):
+                failed()
+            del view
+        finally:
+            _feo_module.feo_module_close(handle)
+        for name, (at, size, external) in zip(nso.NAMES, rows, strict=True):
+            if external is None: continue
+            stored, digest = external
+            dst = memoryview(image)[at:at + size]
+            what = f'{path}: {name} segment'
+            dst[:] = nso.zstd_segment(dst[:stored], size, what)
+            if digest is not None and hashlib.sha256(dst).digest() != bytes(digest):
+                raise nso.Error(f'{what} does not match its SHA-256 in the header: the file is damaged')
         return nso.Module(image, segments, bss, bytes(build_id))
     except (OSError, ValueError) as e:
         sys.exit(f'[RED] {e}')
 
 
+def _feo_bind_module():
+    import ctypes as c
+    lib = c.CDLL(str(_FEO_PACK.with_name('libfeo_module.dylib')))
+    lib.feo_module_open.argtypes = (c.c_char_p, c.c_void_p, c.c_size_t)
+    lib.feo_module_open.restype = c.c_void_p
+    lib.feo_module_read.argtypes = (c.c_void_p, c.c_void_p, c.c_size_t, c.c_void_p, c.c_size_t)
+    lib.feo_module_read.restype = c.c_bool
+    lib.feo_module_close.argtypes = (c.c_void_p,)
+    lib.feo_module_close.restype = None
+    return c, lib
+
+
+_feo_ctypes, _feo_module = _feo_bind_module()
 MOD = _feo_load_module(src)"#;
 
 pub(crate) fn adapt(script: &mut String) -> Result<()> {

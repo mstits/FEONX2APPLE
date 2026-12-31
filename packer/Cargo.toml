@@ -5,6 +5,11 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[lib]
+name = "feo_module"
+path = "src/module_load.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 anyhow = "1"
 libc = "0.2"

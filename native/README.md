@@ -97,3 +97,17 @@ The service mixer comparison uses 200 alternating timed pairs of 16 frames each.
 On an M4 Max, 200 paired synthetic runs of the changed-word writer took 27.70 seconds in the pinned Python implementation and 7.05 seconds in the release Rust helper. These runs mixed sparse and dense changes across 32 KiB to 16 MiB inputs. The memory-order pass took 5.20 and 2.85 seconds for 200 inputs from 64 KiB to 2 MiB. For a single scan worker, 200 register scans from 4 to 256 KiB took 6.49 and 4.77 seconds. The scans still use the pinned Capstone library.
 
 Small inputs pay for process startup. A 4 KiB register scan went from 2.50 to 10.08 ms. The initial Rust module loader also paid for passing decoded images through a pipe. A 16 MiB LZ4 fixture went from 10.18 to 35.02 ms. These are isolated build steps on synthetic files. Whole builds and game performance remain unmeasured.
+
+The direct loader removes the subprocess and decodes into the rewriter's buffer. A separate M4 Max run used 200 fresh workers per implementation, timing the loader and bridge after common imports. For each input, the pinned Python, initial Rust subprocess and direct Rust loader produced the same result.
+
+| Synthetic input | Python median | Rust subprocess median | Direct Rust median |
+| --- | ---: | ---: | ---: |
+| 64 KiB raw | 0.067 ms | 4.111 ms | 0.894 ms |
+| 1 MiB LZ4 with SHA | 2.213 ms | 4.842 ms | 1.387 ms |
+| 4 MiB raw | 1.258 ms | 5.162 ms | 1.393 ms |
+| 4 MiB LZ4 | 2.659 ms | 5.085 ms | 1.214 ms |
+| 16 MiB LZ4 | 6.417 ms | 8.399 ms | 2.152 ms |
+
+The total across these five inputs, 40 trials each, was 529.2 ms for Python, 1,408.2 ms for the subprocess and 289.9 ms for direct Rust. Library startup still costs more on raw files. A second pass using the installed library while the other suites ran took 930.4 ms for Python and 554.2 ms for direct Rust. The decoded bytes and metadata matched across both runs.
+
+The Rust shader batch planner and persistent translator pool took 2.78 seconds in 200 paired synthetic dispatch trials versus 3.49 seconds with the original scheduler. Each trial supplied 64 to 160 keys to a mock translator that read the job files. Fully cached batches were slightly slower. These timings exclude actual shader compilation.

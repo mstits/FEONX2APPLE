@@ -43,9 +43,17 @@ mod rewrite;
 mod rewrite_plan;
 mod seen_shaders;
 mod services;
+mod shader;
+mod shader_alpha;
+mod shader_atomic;
+mod shader_batch;
 mod shader_cache;
+mod shader_geometry;
 mod shader_keys;
+mod shader_logic;
 mod shader_rows;
+mod shader_vin;
+mod shader_wide;
 mod staging;
 mod versions;
 

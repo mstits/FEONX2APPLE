@@ -6,6 +6,7 @@ fn main() {
         "runner",
         "installer",
         "packer",
+        "shader",
         "tools/src",
         "Cargo.toml",
         "Cargo.lock",

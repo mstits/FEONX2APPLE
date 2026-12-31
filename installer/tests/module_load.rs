@@ -21,16 +21,13 @@ if installed:
     script = (tools / 'patch_nso.py').read_text()
     start = script.index('def _feo_load_module(')
     exec(script[start:script.index('MOD = _feo_load_module(src)', start)])
+    assert Path(_feo_module._name) == root / 'dm/mac/libfeo_module.dylib'
     load = _feo_load_module
 else:
     load = nso.cli_read
 
-calls = 0
 def audit(event, args):
-    global calls
-    if event == 'subprocess.Popen':
-        assert installed and Path(args[0]) == _FEO_PACK and args[1][1] == 'module-load'
-        calls += 1
+    assert event != 'subprocess.Popen', 'loading must stay in process'
 sys.addaudithook(audit)
 
 def put(image, at, *values):
@@ -102,7 +99,6 @@ def bad(i):
 path = Path('module ü')
 def compare(raw, invalid=False):
     path.write_bytes(raw)
-    before = calls
     try:
         mod = load(path)
     except SystemExit as error:
@@ -117,7 +113,6 @@ def compare(raw, invalid=False):
         print(json.dumps([hashlib.sha256(mod.image).hexdigest(), mod.text_end, mod.bss,
                           mod.build_id.hex(), mod.segments]))
         mod.image.append(0)  # The rewriter must be able to grow its input.
-    assert calls == before + int(installed)
 
 for i in range(256):
     compare(nso_image(i, (i & 7) | (0 if i & 16 else 56) | (128 if i & 32 else 0)))
@@ -149,7 +144,10 @@ fn trials(harness: &Harness, mode: &str) -> Result<String> {
 #[test]
 #[ignore = "requires the pinned engine and installed Mac rewriter"]
 fn module_load() -> Result<()> {
-    let harness = Harness::load(&[(".feo-rewrite", "dm/tools/patch_nso.py")])?;
+    let harness = Harness::load(&[
+        (".feo-rewrite", "dm/tools/patch_nso.py"),
+        (".feo-module", "dm/mac/libfeo_module.dylib"),
+    ])?;
     let reference = trials(&harness, "reference")?;
     let installed = trials(&harness, "installed")?;
     ensure!(

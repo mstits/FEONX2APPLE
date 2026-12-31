@@ -50,6 +50,7 @@ fn compose(tree: &Path) -> Result<(String, String)> {
             include_str!("../../Cargo.lock"),
             include_str!("../../packer/Cargo.toml"),
             include_str!("../../packer/src/module_load.rs"),
+            include_str!("../../packer/src/regular.rs"),
             include_str!("../../packer/src/module_unwind.rs"),
             include_str!("../../packer/src/guest_order.rs"),
             include_str!("../../packer/src/guest_registers.rs"),
