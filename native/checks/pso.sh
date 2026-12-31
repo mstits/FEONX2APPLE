@@ -20,10 +20,25 @@ test "${#tree}" = 40
 # Drop the old C trimmer bootstrap. The test archives are dummy bytes, so
 # leave them whole. The separate archive comparison checks real trim logic.
 # Supply the Mac platform and minimum OS to the two generic build helpers.
+# Rust now checks the merged bytes directly. Replace the obsolete Python
+# validator mock with the fixture's wrapped Mach-O section on a successful
+# metal-pack output. Require the offset diagnostic and publication cleanup.
 sed -e 's/^REPO = Path(__file__).resolve().parents\[3\]$/REPO = Path.cwd()/' \
     -e '/^def setUpModule():/,/^$/d' \
     -e "s/^        args = \\['--game',/        args = ['--platform', 'macos', '--os-min', '27.0', '--game',/" \
+    -e '/mock\.patch\.object(po, .macho_offsets_ok., return_value=False)/c\
+        def wrapped_merge(cmd, **kw):\
+            result = runner(cmd, **kw)\
+            if "metal-pack" in cmd:\
+                self.assertEqual(result.returncode, 0)\
+                dst = Path(cmd[cmd.index("-o") + 1])\
+                self.assertGreater(dst.stat().st_size, 0)\
+                dst.write_bytes(self._fake_macho(2000, 1000, wrapped=True))\
+                self.assertFalse(po.macho_offsets_ok(dst))\
+            return result\
+        with mock.patch.object(self, "fake_run", wrapped_merge), mock.patch.object(po, "plan", return_value=(bases, [], {})), self.assertRaisesRegex(SystemExit, "exceeded 32-bit archive offset limits"):' \
     "$work/source" >"$work/pso_mac.py"
+grep -q '^        def wrapped_merge(cmd, \*\*kw):$' "$work/pso_mac.py"
 grep -q '^REPO = Path.cwd()$' "$work/pso_mac.py"
 cd "$runtime"
 # Restrict PATH to the empty workspace. The only external executable the
