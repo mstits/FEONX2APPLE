@@ -260,7 +260,7 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         ),
     )?;
     fs::write(decl, declarations)?;
-    fs::write(inst, instructions)?;
+    crate::ryu_spv_dispatch::apply(&shader, &instructions)?;
     Ok(())
 }
 

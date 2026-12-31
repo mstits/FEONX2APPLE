@@ -20,6 +20,7 @@ pub(crate) const COMPONENTS: &[(&str, &str)] = &[
     (".feo-shader-abi", "dm/gfx/tools/dmsh_abi.py"),
     (".feo-shader-alpha", "dm/gfx/tools/dmsh_alpha.py"),
     (".feo-shader-atomic", "dm/gfx/tools/dmsh_atomic.py"),
+    (".feo-shader-fetch", "dm/gfx/tools/dmsh_fetch.py"),
     (".feo-shader-geometry", "dm/gfx/tools/dmsh_geometry.py"),
     (".feo-shader-logic", "dm/gfx/tools/dmsh_logic.py"),
     (".feo-shader-vin", "dm/gfx/tools/dmsh_vin.py"),

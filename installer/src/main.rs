@@ -17,10 +17,16 @@ mod container_inventory;
 mod controls;
 mod derive;
 mod dirty;
+mod driver_app;
 mod driver_build;
+mod driver_cli;
 mod driver_lib;
+mod driver_main;
 mod driver_modules;
 mod driver_progress;
+mod driver_romfs;
+mod driver_split;
+mod driver_stages;
 mod dump_adapter;
 mod existing_build;
 mod exl;
@@ -28,12 +34,14 @@ mod export;
 mod feedback;
 mod fingerprints;
 mod frame_plan;
+mod gl_state;
 mod graphics;
 mod guest_order;
 mod guest_registers;
 mod host;
 mod image_reuse;
 mod job_plan;
+mod kbd_mac;
 mod languages;
 mod mac_driver;
 mod mac_inputs;
@@ -41,6 +49,7 @@ mod mac_manifest;
 mod media;
 mod metal_helpers;
 mod metal_jobs;
+mod metal_ops;
 mod mixer;
 mod module_info;
 mod module_load;
@@ -48,6 +57,7 @@ mod module_plan;
 mod module_unwind;
 mod nacp_meta;
 mod nup_label;
+mod nvn_state;
 mod profile_guess;
 mod profile_lookup;
 mod profile_programs;
@@ -56,6 +66,7 @@ mod pso;
 mod pso_archive;
 mod pso_batch;
 mod pso_build;
+mod pso_compiler;
 mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
@@ -63,21 +74,28 @@ mod pso_planner;
 mod pso_records;
 mod rewrite;
 mod rewrite_plan;
+mod ryu_amp_decode;
 mod ryu_ampere;
+mod ryu_attributes;
+mod ryu_branches;
 mod ryu_decode;
 mod ryu_decoder;
 mod ryu_folding;
 mod ryu_geometry;
 mod ryu_header;
 mod ryu_job;
+mod ryu_lop3;
 mod ryu_opcode;
 mod ryu_optimizer;
 mod ryu_program;
 mod ryu_registers;
 mod ryu_resources;
+mod ryu_simplify;
 mod ryu_spirv;
 mod ryu_spirv_types;
+mod ryu_spv_dispatch;
 mod ryu_ssa;
+mod ryu_structured;
 mod seen_shaders;
 mod services;
 mod shader;
@@ -85,11 +103,14 @@ mod shader_alpha;
 mod shader_atomic;
 mod shader_batch;
 mod shader_cache;
+mod shader_fetch;
+mod shader_finish;
 mod shader_geometry;
 mod shader_groups;
 mod shader_header;
 mod shader_keys;
 mod shader_logic;
+mod shader_reflect;
 mod shader_rows;
 mod shader_vin;
 mod shader_wide;
@@ -97,6 +118,7 @@ mod staging;
 mod tool_probe;
 mod translator;
 mod versions;
+mod vk_msl;
 mod vk_prepare;
 
 include!("ported.rs");
@@ -174,6 +196,11 @@ const PARTS: &[&str] = &[
     "metal_state",
     "metal_helpers",
     "controls",
+    "gl_state",
+    "nvn_state",
+    "vk_msl",
+    "metal_ops",
+    "kbd_mac",
 ];
 fn adapt(tree: &Path, unit: &str) -> Result<()> {
     for rel in [
@@ -183,6 +210,8 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         "dm/gfx/nvn",
         "dm/gfx/tex",
         "dm/gfx/vk",
+        "dm/gfx/gl",
+        "dm/gfx/nvn/include",
     ] {
         let dir = tree.join(rel);
         if let Ok(meta) = dir.symlink_metadata() {
@@ -191,6 +220,11 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
     }
     match unit {
         "vk_prepare" => vk_prepare::apply(tree),
+        "gl_state" => gl_state::apply(tree),
+        "nvn_state" => nvn_state::apply(tree),
+        "vk_msl" => vk_msl::apply(tree),
+        "metal_ops" => metal_ops::apply(tree),
+        "kbd_mac" => kbd_mac::apply(tree),
         "dirty" => dirty::apply(tree),
         "exl" => exl::apply(tree),
         "metal_helpers" => metal_helpers::apply(tree),

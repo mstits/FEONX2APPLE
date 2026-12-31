@@ -113,7 +113,8 @@ fn translate(exe: &Path, dir: &Path, batch: &str, output: &str) -> Result<Output
         .with_context(|| format!("Cannot run {}", exe.display()))
 }
 
-fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
+// Return the number of conditional branches that survived optimization.
+fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<usize> {
     ensure!(
         spv.len() >= 20 && spv.len().is_multiple_of(4),
         "Bad SPIR-V length"
@@ -137,6 +138,7 @@ fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
     let mut entry = None;
     let mut local = false;
     let mut stores = 0;
+    let mut branches = 0;
     let mut body = &words[5..];
     while let Some(&header) = body.first() {
         let n = (header >> 16) as usize;
@@ -160,7 +162,8 @@ fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
                 local = true;
             }
             22 if n == 3 => ensure!(op[2] != 64, "Unlowered OpTypeFloat 64"),
-            62 => stores += 1, // OpStore
+            62 => stores += 1,    // OpStore
+            250 => branches += 1, // OpBranchConditional
             _ => {}
         }
         body = &body[n..];
@@ -169,7 +172,7 @@ fn check_spirv(spv: &[u8], stage: &str, index: usize) -> Result<()> {
         entry.is_some() && stores > 0 && local == (stage == "cs"),
         "Missing shader work"
     );
-    Ok(())
+    Ok(branches)
 }
 
 fn translator_harness() -> Result<Harness> {
@@ -556,5 +559,120 @@ fn compare_wide_query_batch() -> Result<()> {
             "Missing metadata for slot {slot}"
         );
     }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogicCase {
+    Maxwell,
+    Ampere,
+    Conditional,
+    Constant,
+}
+
+fn logic_fixture(case: LogicCase, lut: u64) -> Vec<u8> {
+    // Evaluate LOP3.LUT(x, y, z) on the three thread coordinates.
+    let mut code = Vec::new();
+    let offset = 4 * lut;
+    if case == LogicCase::Maxwell {
+        let s2r = |r: u64| 0xf0c8_0000_0007_0000 | ((0x21 + r) << 20) | r;
+        maxwell(
+            &mut code,
+            &[
+                s2r(0),
+                s2r(1),
+                s2r(2),
+                0x5be7_0000_0007_0003 | 1 << 20 | lut << 28 | 2 << 39,
+                0xef5c_0000_0007_ff03 | offset << 20,
+            ],
+        );
+        return code;
+    }
+
+    for r in 0..3 {
+        ampere(&mut code, 0x919 | r << 16, (0x21 + r) << 8);
+    }
+    // P0 = (R3 != 0) AND PT for a data-dependent condition, OR PT
+    // for a known true condition. Disable the predicate for a direct store.
+    let predicate = match case {
+        LogicCase::Ampere => 7 << 17,
+        LogicCase::Conditional => 1 << 16,
+        LogicCase::Constant => 0,
+        LogicCase::Maxwell => unreachable!(),
+    };
+    ampere(
+        &mut code,
+        0x212 | 3 << 16 | 1 << 32,
+        2 | lut << 8 | predicate | 7 << 23,
+    );
+    let source = if case == LogicCase::Ampere {
+        3
+    } else {
+        // Alternate P0 and !P0. Both paths define R4 before the store.
+        ampere(&mut code, 0x947 | 32 << 32, (lut & 1) << 26);
+        ampere(&mut code, 0x802 | 4 << 16 | (0x3456 + lut) << 32, 0xf00);
+        ampere(&mut code, 0x947 | 16 << 32, 7 << 23);
+        ampere(&mut code, 0x802 | 4 << 16 | (0x1234 + lut) << 32, 0xf00);
+        4
+    };
+    ampere(
+        &mut code,
+        0x388 | 255 << 24 | source << 32 | offset << 40,
+        0xc800,
+    );
+    ampere(&mut code, 0x94d, 7 << 23);
+    code
+}
+
+#[test]
+#[ignore = "requires setup and the pinned translator"]
+fn compare_logic_and_branches() -> Result<()> {
+    let harness = translator_harness()?;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut jobs = Vec::new();
+    let mut inputs = HashSet::new();
+    let cases = [
+        LogicCase::Maxwell,
+        LogicCase::Ampere,
+        LogicCase::Conditional,
+        LogicCase::Constant,
+    ];
+    for case in cases {
+        for lut in 0..256 {
+            let key = format!("lut_{case:?}_{lut}");
+            let path = format!("{key}.bin");
+            let code = logic_fixture(case, lut);
+            fs::write(root.join(&path), &code)?;
+            ensure!(inputs.insert(code), "Duplicate logic shader {key}");
+            let mut job = json!({
+                "key": key, "code": path, "stage": "cs", "local": [lut + 1, 1, 1],
+                "shared": 4096, "tex": {}, "img": {}, "debug": lut % 3 == 1
+            });
+            if case != LogicCase::Maxwell {
+                job["arch"] = json!("sm86");
+            }
+            jobs.push(job);
+        }
+    }
+    compare_batch(&harness, root, &jobs)?;
+    for (n, job) in jobs.iter().enumerate() {
+        let key = job["key"].as_str().unwrap();
+        let spv = matching_output(root, key, "spv")?;
+        let lut = n % 256;
+        let branches = check_spirv(&spv, "cs", lut).with_context(|| key.to_string())?;
+        // Zero and 0xff are constant truth tables even with the AND PT form.
+        let conditional = cases[n / 256] == LogicCase::Conditional && !matches!(lut, 0 | 255);
+        ensure!(
+            branches == usize::from(conditional),
+            "Unexpected branch count {branches} for {key}"
+        );
+        let res: Value = serde_json::from_slice(&matching_output(root, key, "res.json")?)?;
+        ensure!(
+            res["key"] == key && res["stage"] == "cs" && res["notes"] == json!([]),
+            "Unexpected logic resources {res}"
+        );
+    }
+    println!("All 512 Maxwell and Ampere LOP3 tables and 512 Ampere branch programs matched");
     Ok(())
 }

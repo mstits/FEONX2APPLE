@@ -54,7 +54,7 @@ struct Run {
 
 // Version 2 keys use json.dumps(sort_keys=True), including its default
 // separators and ASCII escapes. This differs from the compact archive keys.
-struct KeyFormat;
+pub(crate) struct KeyFormat;
 impl Formatter for KeyFormat {
     fn begin_array_value<W: Write + ?Sized>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
         if first { Ok(()) } else { w.write_all(b", ") }

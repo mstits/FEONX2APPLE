@@ -115,7 +115,7 @@ assert d.subprocess.run.call_count == 160 * 2 * 2  # cold and warm, two checks p
 #[test]
 #[ignore = "requires the installed Mac-only driver"]
 fn mac_driver() -> Result<()> {
-    let h = support::Harness::load(&[])?;
+    let h = support::Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let scratch = tempfile::tempdir()?;
     let status = h.command(scratch.path(), TRIALS, "installed")?.status()?;
     ensure!(status.success(), "Mac-only driver test failed");

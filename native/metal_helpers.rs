@@ -61,12 +61,12 @@ unsafe extern "C" fn nvn_ft_hash(mut data: *const u8, mut len: usize) -> u64 {
 
 type Value = *mut c_void;
 #[repr(C)]
-struct Map {
-    keys: *mut u8,
-    vals: *mut Value,
-    klen: u32,
-    cap: u32,
-    n: u32,
+pub(crate) struct Map {
+    pub(crate) keys: *mut u8,
+    pub(crate) vals: *mut Value,
+    pub(crate) klen: u32,
+    pub(crate) cap: u32,
+    pub(crate) n: u32,
 }
 const _: () = {
     assert!(size_of::<Map>() == 32);
@@ -192,7 +192,7 @@ impl Map {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nvn_hm_get(map: *const Map, key: *const u8) -> Value {
+pub(crate) unsafe extern "C" fn nvn_hm_get(map: *const Map, key: *const u8) -> Value {
     let Some(map) = (unsafe { map.as_ref() }) else {
         return ptr::null_mut();
     };
@@ -242,7 +242,7 @@ unsafe extern "C" fn nvn_hm_grow(map: *mut Map) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nvn_hm_put(map: *mut Map, key: *const u8, value: Value) -> Value {
+pub(crate) unsafe extern "C" fn nvn_hm_put(map: *mut Map, key: *const u8, value: Value) -> Value {
     if map.is_null() || key.is_null() || value.is_null() {
         return ptr::null_mut();
     }
@@ -255,7 +255,7 @@ unsafe extern "C" fn nvn_hm_put(map: *mut Map, key: *const u8, value: Value) -> 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nvn_hm_del(map: *mut Map, key: *const u8) -> Value {
+pub(crate) unsafe extern "C" fn nvn_hm_del(map: *mut Map, key: *const u8) -> Value {
     let Some(map) = (unsafe { map.as_mut() }) else {
         return ptr::null_mut();
     };
@@ -293,7 +293,10 @@ unsafe extern "C" fn nvn_hm_del(map: *mut Map, key: *const u8) -> Value {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nvn_hm_clear(map: *mut Map, release: Option<unsafe extern "C" fn(Value)>) {
+pub(crate) unsafe extern "C" fn nvn_hm_clear(
+    map: *mut Map,
+    release: Option<unsafe extern "C" fn(Value)>,
+) {
     if map.is_null() {
         return;
     }

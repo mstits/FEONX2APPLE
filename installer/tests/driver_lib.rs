@@ -183,7 +183,7 @@ fn probe(h: &support::Harness, dir: &Path, mode: &str) -> Result<String> {
 #[test]
 #[ignore = "requires pinned engine and installed Rust shader driver"]
 fn driver_lib() -> Result<()> {
-    let h = support::Harness::load(&[])?;
+    let h = support::Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let dir = tempfile::tempdir()?;
     let expected = probe(&h, dir.path(), "reference")?;
     let actual = probe(&h, dir.path(), "installed")?;

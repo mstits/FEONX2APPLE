@@ -4,6 +4,206 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "gfx/nvn/nvn_fstep.h",
+        "7daf684fe4ea0e34b3fac1ae753915bcbf514f49c8cd4874503de897e50d4a94",
+    ),
+    (
+        "mac/mac_menu_l10n.json",
+        "8f8f43aa9cad6c08defb17cb2c27b5bf34591629c1a8dddc44941b8f4c505bfc",
+    ),
+    (
+        "host/steam_input.h",
+        "86ed107be0b64fbf0b5834ec4a99bdf2c45bf6ca83debfa8327b3b195531df15",
+    ),
+    (
+        "host/save_sync.h",
+        "bc8ea8350b2dc484ec36c7aff933580fd3c3c0665dba18a7d0f8a4e88f8803c6",
+    ),
+    (
+        "host/save_sync.c",
+        "2de4eecad7c185590d794965a576b88c4302896543f44baa27c80b8166eaa3fd",
+    ),
+    (
+        "host/programs_tsv.h",
+        "4feed698be25d6699487a48fe4c7a962cada60804cb737cbeb4d458697b1c5d1",
+    ),
+    (
+        "host/pad_xusb.h",
+        "1d25cdc0b6b5a1105de559739a14fd9da7c6ec2ad6d635334f53807e441880c5",
+    ),
+    (
+        "host/pad_steam.h",
+        "d081d4597387c589559f2727965c67574a09d9435a24bac7c0ff8404967779a3",
+    ),
+    (
+        "host/pad_pro.h",
+        "c0606d18e4067515b921d9c0190a6d85db74182e0d72ee80688d2799e7ee6c50",
+    ),
+    (
+        "host/pad_motion.h",
+        "a3bb735d38698af3633e623a39734395f698bd52eff212a20e7f95eba9c1cc33",
+    ),
+    (
+        "host/pad_map.h",
+        "bb65f316af125972244d3226a63e6eafa0ed4b7a2f050b666c77872d5e395505",
+    ),
+    (
+        "host/pad_jc1_mac.h",
+        "2186c470efd5085e79f4e1783f33e8530918e2c5ee4b8517c2832be30f866e55",
+    ),
+    (
+        "host/pad_hid_mac.h",
+        "ba80b39feadc20d98e6c659d3237efa1b3a5e2ba298a336b528c069e18771b3c",
+    ),
+    (
+        "host/pad_hid.h",
+        "5c72f2ffafd4f43ca27af2dad8968d0d30858b0bce584dedde30d113e2f47c39",
+    ),
+    (
+        "host/pad_gip_mac.h",
+        "4891aada4901c109e2699fd176b5dc222f4565d35f23a2e555fd838c77930491",
+    ),
+    (
+        "host/pad_gip.h",
+        "94d3054cdba280b55ae426d26d0a3ef4e75daa5e36a244aab89a5a5cf895934e",
+    ),
+    (
+        "host/pad_ds3.h",
+        "0521bd31a71f74b8c14424abefaf2c6fee7773fb3f29b2ffc30b8d55517db12a",
+    ),
+    (
+        "host/pad_apple.h",
+        "dd924fcbdfc276ceefc73ac49121315da9810cf40a33bea91fc46eea53b5264c",
+    ),
+    (
+        "host/motion_pro_mac.h",
+        "db5d3eae2e79084db12362e9f12b37e3337bdd92e6a4507d46268f676739d6e9",
+    ),
+    (
+        "host/motion_pro.h",
+        "e722db7a8b675790ec178c24ffa809917767362215c390cece5b786dcbddaa89",
+    ),
+    (
+        "host/motion_apple.h",
+        "09d9941164019f9ba5c5383350ca7422e062fe2b5897ee39a48e80323d359e2b",
+    ),
+    (
+        "host/mac_menu_l10n.h",
+        "64f87a536b3877eed98ca558e3b262346207038c4d90238b0382d061a9221134",
+    ),
+    (
+        "host/loader_teardown.inc",
+        "65aed5ced36a3e8c2dcc50ba5041734d0df82c36997007dc9cc89e4bc2ef485c",
+    ),
+    (
+        "host/loader.c",
+        "d9f0da2a4de11df48d7fcc53410b2790c51b4dd48ed6d0072e4c294ccd883ffb",
+    ),
+    (
+        "host/lan_discovery.m",
+        "acacc72c096b7d6d6277133971166d59536463768753d8db6d820edfcce4def6",
+    ),
+    (
+        "host/kbd_hid_mac.h",
+        "b41b7d0e68c1339ad64411e1069cba92c3d2699e157e5bd9ac1a488044921647",
+    ),
+    (
+        "host/input_preferences_mac.h",
+        "14be1a89c89b34a0c899c95f1a5c7cddecd017e7507eade8774b3633d66fc1ad",
+    ),
+    (
+        "host/home_quit.h",
+        "0ef86136934247e5640e918fd9ebb2cbb3bd4db26fcf59fb177988089dced85d",
+    ),
+    (
+        "host/hle_thread_teardown_decl.inc",
+        "5e3d7b0ce6361fda2042c0d7c21396429fd3e2715e02e1b13d2a2ded3dbddf87",
+    ),
+    (
+        "host/hle_thread_teardown.inc",
+        "bd0291a6c59087a205a743f9e58d5640a77b49feb70bc790c138c17e82184de2",
+    ),
+    (
+        "host/hle_thread.c",
+        "f2ffb067efa55d42cb8692759d8025c955e3893e2cac8a856c309b61a7602402",
+    ),
+    (
+        "host/hle_svc_teardown_decl.inc",
+        "961ceba0e175962092b254d32dff72a4a983e14a32311c87ab2070e2d42c255d",
+    ),
+    (
+        "host/hle_svc_teardown.inc",
+        "9e1c7461b5645be895ec93b79ac85f7791ec0ed750a89f1e39abbac4d2831d2d",
+    ),
+    (
+        "host/hle_svc.c",
+        "ff090731cc2483fbc0b36a43ad9ff9c30ac606604378f10cfc4c81c16c34d575",
+    ),
+    (
+        "host/hle_net_backend.c",
+        "a91173b6c1c19d2c1b060eac3ac067c919375e43f1136b70b0fb634c34d2313c",
+    ),
+    (
+        "host/hle_ldn.c",
+        "27568e3c380041091edd98c6e049f6940ca4b2a8b22bdb03931e02c53c50730c",
+    ),
+    (
+        "host/hle_hid.c",
+        "6a939dd65b15156e1b63cd5b3a4f894856d4c4ef8c1e5772ed8507623c79d76d",
+    ),
+    (
+        "host/hle_fs.c",
+        "bbbfb62d9c6bf8bc1cc60d6f6e807fe67e445e34ac7e60c05782bb99134a551c",
+    ),
+    (
+        "host/hle_audio_teardown_decl.inc",
+        "5773af687bb27918758ca60f300b673c135e3d3fbe4098df5ae0c82d1fd99320",
+    ),
+    (
+        "host/hle_audio_teardown.inc",
+        "e1e0fc10c41ee436322230d34eb007c27f72f5e738f1a264cfc52ffdeae2f8bc",
+    ),
+    (
+        "host/hle_audio.c",
+        "98b0dd9bbde7cff979954715cdf3ff223534802990bc0cc48efd2c4873f0fbb3",
+    ),
+    (
+        "host/front_mac_input.h",
+        "9430c918ee428639bec7e39975551debf789e55e27864c7c1c9adb6ee260ba7f",
+    ),
+    (
+        "host/dm_lan_peers.h",
+        "71b7589f5493795b45d302be08686617987732ab15768af289a6f3098718833a",
+    ),
+    (
+        "host/ctrl_prompt.h",
+        "23a2bf3022d795946b418742322473eedc26cef93cd0b71ae4248d64681ded4f",
+    ),
+    (
+        "host/controllers_mac.m",
+        "d8835dbf5f149ddcf241c6425f8da09df200a7ba23d85a8777f5bf7664301548",
+    ),
+    (
+        "host/controllers_mac.h",
+        "b423203fbdaa37daefcd1914c823ff43c0458af959f3e13a35a42c1d0a8d598d",
+    ),
+    (
+        "host/arh1.h",
+        "ff84d296b3afe4158a8690c12cf387e406e867cb81d2d9957ba48b7ad01b3ca7",
+    ),
+    (
+        "gfx/nvn/nvn_tex.h",
+        "6345a38478027fa9eb2ea0a6c29bf887a7c746fe67df1e7ed42b66c9c8880ccd",
+    ),
+    (
+        "gfx/nvn/nvn_owner.m",
+        "432a48bc2582c0bf1961d93d2683ca3c3daf67bdca78651a98bb0617d9240a42",
+    ),
+    (
+        "gfx/nvn/nvn_owner.h",
+        "0f40d64e06a0cb5197d0985a53917ee60a7106277f4ddadaa09eb8f491cc0681",
+    ),
+    (
         "host/hle_ssl_apple.m",
         "ebdabd94f27e2a9be2aa957f1943b0b3365f19eebfa530c2aad9ed9979bc6698",
     ),
@@ -616,6 +816,12 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("driver_build", driver_build::adapt),
     ("driver_progress", driver_progress::adapt),
     ("driver_lib", driver_lib::adapt),
+    ("driver_stages", driver_stages::adapt),
+    ("driver_app", driver_app::adapt),
+    ("driver_cli", driver_cli::adapt),
+    ("driver_main", driver_main::adapt),
+    ("driver_romfs", driver_romfs::adapt),
+    ("driver_split", driver_split::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
@@ -823,7 +1029,7 @@ fn compose_mac_driver() -> Result<()> {
         .arg(entry))
 }
 
-fn patch_packer(tree: &Path, cpu: &str) -> Result<()> {
+fn patch_packer(tree: &Path) -> Result<()> {
     dump_adapter::apply(tree)?;
     let path = tree.join("scripts/pack_nup.py");
     let mut package = pinned(
@@ -972,7 +1178,6 @@ def pack(ks, img, say=print, step=lambda s: None):
     package.replace_range(from..to, "    exefs(k, out / 'ExeFS', expected=app)\n");
     nup_label::adapt(&mut package)?;
     fs::write(path, package)?;
-    let folder = tree.join("dm/mac");
     let entry = tree.join("scripts/build_ipa_from_nsp.py");
     let driver = prepare_driver(&entry)?;
     mac_driver::tools(tree)?;
@@ -980,6 +1185,11 @@ def pack(ks, img, say=print, step=lambda s: None):
     rewrite::apply(tree)?;
     profile_guess::apply(tree)?;
     fs::write(entry, driver)?;
+    Ok(())
+}
+
+fn build_tools(tree: &Path, cpu: &str) -> Result<()> {
+    let folder = tree.join("dm/mac");
     // One Cargo graph can compile the independent tools in parallel. Set
     // the CPU on dependencies as well, but keep build scripts host-native.
     const TARGET: &str = "aarch64-apple-darwin";
@@ -1033,19 +1243,22 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     for unit in PARTS {
         adapt(tree, unit).with_context(|| format!("Adapting {unit}"))?;
     }
-    media::device(tree)?;
-    // Worker stacks are offsets in the current ARM32 auxiliary pool. Drop
-    // cached offsets before that pool is reused by a new guest.
-    let arm32 = host.join("hle_arm32.c");
-    let mut source = fs::read_to_string(&arm32)?;
-    replace(
-        &mut source,
-        "    atomic_store(&g_aux32_next, ARM32_AUX_START);",
-        "    extern void feo_sdk_worker_reset(void);\n    feo_sdk_worker_reset();\n    atomic_store(&g_aux32_next, ARM32_AUX_START);",
-    )?;
-    fs::write(arm32, source)?;
-    patch_packer(tree, cpu)?;
-    translator::apply(tree, cpu)?;
+    patch_packer(tree)?;
+    // The runtime tools write dm/mac, while NativeAOT builds the translator
+    // in its own staging directory. Both must finish before sealing the chain.
+    if cpu == "apple-m4" && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 12) {
+        std::thread::scope(|scope| -> Result<()> {
+            let tools = scope.spawn(|| build_tools(tree, cpu));
+            let translator = translator::apply(tree, cpu);
+            tools
+                .join()
+                .map_err(|_| anyhow::anyhow!("Runtime tool build panicked"))??;
+            translator
+        })?;
+    } else {
+        build_tools(tree, cpu)?;
+        translator::apply(tree, cpu)?;
+    }
     shader::apply(tree)?;
     redirect(
         &host.join("front_mac_present.h"),
@@ -1121,7 +1334,7 @@ _Static_assert(sizeof(s2_report)==40 && sizeof(s2_cal)==32 && sizeof(s2_dev)==12
     // The Makefile also rechecks these inputs on incremental builds.
     compiler::apply(tree, cpu)?;
     run(Command::new("make")
-        .args(["-s", "host_msl"])
+        .args(["-s", "host_msl", "arm32_bridges"])
         .current_dir(&host))?;
     let table = host.join("gen/msl-macosx/host_msl_gen.rs");
     ensure!(
@@ -1144,6 +1357,7 @@ _Static_assert(sizeof(s2_report)==40 && sizeof(s2_cal)==32 && sizeof(s2_dev)==12
     let lib = host.join("libfeo.a");
     run(Command::new("rustc")
         .env("FEO_MSL_TABLE", &table)
+        .env("FEO_ARM32_BRIDGES", host.join("gen/arm32_bridges_gen.rs"))
         .env("FEO_SHADER_CHAIN", &chain[1])
         .env("FEO_WEB_SHIM", web_shim)
         .args([

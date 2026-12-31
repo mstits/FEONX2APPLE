@@ -17,7 +17,7 @@ type Report = Option<unsafe extern "C" fn(*const c_char, usize)>;
 #[repr(C)]
 pub struct KeyState {
     pressed: [u8; KEYS],
-    held: u32,
+    pub(crate) held: u32,
 }
 
 const COMMON: [&[u8]; BUTTONS] = [

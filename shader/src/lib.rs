@@ -5,10 +5,13 @@ mod atomic;
 mod batch;
 mod cache;
 mod feedback;
+mod fetch;
+mod finish;
 mod geometry;
 mod groups;
 mod job_plan;
 mod logic;
+mod reflect;
 mod ryu_decode;
 mod ryu_geometry;
 mod ryu_header;
@@ -29,8 +32,11 @@ fn translate(bytes: &[u8]) -> Result<Value> {
     let pass = match stage.as_str() {
         "alpha" => alpha::run,
         "atomic" => atomic::run,
+        "fetch" => fetch::run,
+        "finish" => finish::run,
         "geometry" => geometry::run,
         "logic" => logic::run,
+        "reflect" => reflect::run,
         "vin" => vin::run,
         "wide" => wide::run,
         "batch" => batch::run,

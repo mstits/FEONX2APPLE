@@ -8,7 +8,11 @@ mod account_users;
 #[cfg(feo_host_msl)]
 mod album;
 mod archive;
+#[cfg(feo_host_msl)]
+mod arm32;
 mod audio;
+#[cfg(feo_host_msl)]
+mod audio_host;
 #[cfg(feo_host_msl)]
 mod audren;
 #[cfg(feo_host_msl)]
@@ -24,6 +28,8 @@ mod codec;
 mod codec_video;
 #[cfg(feo_host_msl)]
 mod control_path;
+#[cfg(feo_host_msl)]
+mod controllers_mac;
 mod controls;
 #[cfg(feo_host_msl)]
 mod count;
@@ -46,8 +52,12 @@ mod formats;
 mod fpslock;
 #[cfg(feo_host_msl)]
 mod friends;
+#[cfg(feo_host_msl)]
+mod fs;
 mod game_profile;
 mod gestures;
+#[cfg(feo_host_msl)]
+mod gl_state;
 #[cfg(feo_host_msl)]
 mod glslc;
 mod gmem;
@@ -55,10 +65,14 @@ mod gmem;
 mod gpu_archive;
 mod gpu_keep;
 #[cfg(feo_host_msl)]
+mod guest_file;
+#[cfg(feo_host_msl)]
 mod guest_thread;
 mod haptics;
 #[cfg(feo_host_msl)]
 mod haptics_apple;
+#[cfg(feo_host_msl)]
+mod hid;
 mod hid_service;
 #[cfg(feo_host_msl)]
 mod host_entry;
@@ -68,18 +82,30 @@ mod irs_service;
 #[cfg(feo_host_msl)]
 mod jit;
 #[cfg(feo_host_msl)]
+mod kbd_mac;
+#[cfg(feo_host_msl)]
 mod keyboard;
+#[cfg(feo_host_msl)]
+mod lan_discovery;
 mod layout;
+#[cfg(feo_host_msl)]
+mod ldn;
 #[cfg(feo_host_msl)]
 mod libc_table;
 #[cfg(feo_host_msl)]
 mod lifecycle;
+#[cfg(feo_host_msl)]
+mod loader;
+#[cfg(feo_host_msl)]
+mod mac_l10n;
 mod mapping;
 #[cfg(feo_host_msl)]
 mod memstat;
 mod metal_helpers;
 #[cfg(feo_host_msl)]
 mod metal_library;
+#[cfg(feo_host_msl)]
+mod metal_ops;
 #[cfg(feo_host_msl)]
 mod mic;
 #[cfg(feo_host_msl)]
@@ -103,10 +129,16 @@ mod msl_mount;
 #[cfg(feo_host_msl)]
 mod net;
 #[cfg(feo_host_msl)]
+mod net_backend;
+#[cfg(feo_host_msl)]
 mod nv_bridge;
 mod nvn_capture;
 #[cfg(feo_host_msl)]
 mod nvn_dirty;
+#[cfg(feo_host_msl)]
+mod nvn_owner;
+#[cfg(feo_host_msl)]
+mod nvn_state;
 #[cfg(feo_host_msl)]
 mod oe;
 #[cfg(feo_host_msl)]
@@ -116,6 +148,20 @@ mod oodle;
 #[cfg(feo_host_msl)]
 mod os_host;
 mod pacing;
+#[cfg(feo_host_msl)]
+mod pad_gip;
+#[cfg(feo_host_msl)]
+mod pad_hid;
+#[cfg(feo_host_msl)]
+mod pad_jc1;
+#[cfg(feo_host_msl)]
+mod pad_jc1_proto;
+#[cfg(feo_host_msl)]
+mod pad_panel;
+#[cfg(feo_host_msl)]
+mod pad_pro;
+#[cfg(feo_host_msl)]
+mod pad_pro_proto;
 #[cfg(feo_host_msl)]
 mod pad_switch2_apple;
 mod pipeline;
@@ -127,6 +173,8 @@ mod profile;
 #[cfg(feo_host_msl)]
 mod profile_db;
 mod reflection;
+#[cfg(feo_host_msl)]
+mod regions;
 mod renderer;
 #[cfg(feo_host_msl)]
 mod resolve;
@@ -135,6 +183,8 @@ mod ro;
 mod romfs;
 #[cfg(feo_host_msl)]
 mod save_location;
+#[cfg(feo_host_msl)]
+mod save_sync;
 #[cfg(feo_host_msl)]
 mod sdk16;
 #[cfg(feo_host_msl)]
@@ -154,10 +204,14 @@ mod ssl_apple;
 #[cfg(feo_host_msl)]
 mod stack_alloc;
 #[cfg(feo_host_msl)]
+mod svc;
+#[cfg(feo_host_msl)]
 mod switch2_proto;
 #[cfg(feo_host_msl)]
 mod sysprof;
 mod texture;
+#[cfg(feo_host_msl)]
+mod thread;
 #[cfg(feo_host_msl)]
 mod time_service;
 mod touch;
@@ -168,6 +222,8 @@ mod uemalloc;
 #[cfg(feo_host_msl)]
 mod vi_host;
 mod video;
+#[cfg(feo_host_msl)]
+mod vk_msl;
 #[cfg(feo_host_msl)]
 mod vk_prepare;
 #[cfg(feo_host_msl)]

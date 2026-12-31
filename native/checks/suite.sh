@@ -4,7 +4,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 export FEO_CPU=${FEO_CPU:-native}
 cargo build --release --locked -p feo-install --bin feo-install
-for test in ssl_apple audren jit net codec_video movie_parts movie_audio movie probe crash switch2_proto pad_switch2_apple haptics_apple nvn_dirty haptics_core audren_sv codec movie_avc web_apple sdk16 vk_prepare ro ssl resolve uemalloc misc movie_av1 oodle host_entry fpslock fps_upstream fps_settings count dirty reflection exl oe oe_launch audio mixer dualsense mic input_stream game_profile \
+for test in arm32 audio_host fs guest_file lan_discovery ldn loader loader_sdk loader_maps \
+    net_backend regions save_sync svc thread vk_msl gl_state metal_ops nvn_owner nvn_state \
+    controllers_mac hid kbd_mac mac_l10n pad_gip pad_hid pad_jc1 pad_panel pad_pro \
+    ssl_apple audren jit net codec_video movie_parts movie_audio movie probe crash switch2_proto pad_switch2_apple haptics_apple nvn_dirty haptics_core audren_sv codec movie_avc web_apple sdk16 vk_prepare ro ssl resolve uemalloc misc movie_av1 oodle host_entry fpslock fps_upstream fps_settings count dirty reflection exl oe oe_launch audio mixer dualsense mic input_stream game_profile \
     account_users account friends offline libc_table fdstat mod_overlays glslc \
     dispatch lifecycle os_host sf_host vi_host \
     bigstack time_service ue_cvar album keyboard profile_db web_applet \

@@ -2,8 +2,13 @@
 //! rewriter. File and memory offsets have different alignment rules. Check
 //! the entire layout before allocating a segment or forwarding any metadata.
 mod capture_plan;
+mod driver_app;
 mod driver_build;
+mod driver_cli;
+mod driver_main;
 mod driver_progress;
+mod driver_romfs;
+mod driver_stages;
 mod frame_plan;
 mod module_info;
 mod profile_lookup;

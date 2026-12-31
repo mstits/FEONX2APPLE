@@ -91,11 +91,6 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
     );
     for (start, end, body) in [
         (
-            "        cfg = script(real_dir, sb, sc, cmap,",
-            "        try: compile_archive(js, part,",
-            "        _feo_write_script(js, real_dir, sb, sc, cmap, sparse_off_false=sp)\n",
-        ),
-        (
             "    configuration = script(lib_dir, bases, computes, cmap)\n",
             "    st = stamp(chain, zero, text)",
             r#"    if a.script_only:
@@ -108,17 +103,6 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
         ),
         ("def functions(path):", "def needs_cut(", PLANNER),
         ("def cut_entries(", "def write_script(", SCRIPT),
-        (
-            "    declared_cache = {}\n    def fn_has_sparse(",
-            "    def item_has_sparse(",
-            r#"    declared_cache = None
-    def fn_has_sparse(lib, entry):
-        nonlocal declared_cache
-        if declared_cache is None:
-            declared_cache = _feo_declarations(lib_dir, (lib for item in items for lib, _ in _item_fns(item)))
-        return 'dm_sparse_off' in declared_cache[lib].get(entry, ())
-"#,
-        ),
         (
             "            checked = {}\n            for k, b in sfb:",
             "                    if 'dm_sparse_off' in checked",

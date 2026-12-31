@@ -90,7 +90,7 @@ struct Callback {
     render: RenderProc,
     context: Handle,
 }
-type Listener = unsafe extern "C" fn(u32, u32, *const Address, Handle) -> i32;
+type Listener = unsafe extern "C" fn(u32, u32, Object, Handle) -> i32;
 const _: () = {
     assert!(size_of::<Address>() == 12 && size_of::<Format>() == 40);
     assert!(size_of::<Buffer>() == 16 && size_of::<Callback>() == 16);
@@ -596,7 +596,7 @@ impl Device {
 unsafe extern "C" fn refresh(_: Handle) {
     unsafe { dm_audio_input_route_changed() }
 }
-unsafe extern "C" fn changed(_: u32, _: u32, _: *const Address, queue: Handle) -> i32 {
+unsafe extern "C" fn changed(_: u32, _: u32, _: Object, queue: Handle) -> i32 {
     // Keep route changes off the CoreAudio notification thread.
     unsafe { dispatch_async_f(queue, null_mut(), refresh) };
     0

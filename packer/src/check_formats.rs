@@ -33,7 +33,7 @@ impl Report {
 
 // Match json.dumps(romfs_image.file_identity(img)), including spaces and
 // signed nanosecond timestamps. A remounted volume can change st_dev.
-fn identity(meta: &Metadata) -> String {
+pub(crate) fn identity(meta: &Metadata) -> String {
     let nanos = |s: i64, ns: i64| i128::from(s) * 1_000_000_000 + i128::from(ns);
     format!(
         "[{}, {}, {}, {}]",

@@ -52,6 +52,10 @@ enum Request {
     },
     Graphics(Graphics),
     Pipeline(Pipeline),
+    Cli(crate::driver_cli::Request),
+    Main(crate::driver_main::Request),
+    Mac(Box<crate::driver_app::Request>),
+    DriverStep(crate::driver_stages::Step),
 }
 
 fn title(s: &str, flag: &str) -> Result<Option<u64>> {
@@ -335,6 +339,10 @@ fn plan(bytes: &[u8]) -> Result<Value> {
         }
         Request::Graphics(g) => g.plan(),
         Request::Pipeline(p) => p.plan(),
+        Request::Cli(request) => request.plan(),
+        Request::Main(request) => request.plan(),
+        Request::Mac(request) => request.plan(),
+        Request::DriverStep(step) => step.advance(),
     }
 }
 

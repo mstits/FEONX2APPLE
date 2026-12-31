@@ -92,6 +92,7 @@ mod tests {
             "dmhost.dSYM",
             "msl-macosx",
             "arm32_bridges_gen.h",
+            "arm32_bridges_gen.rs",
             "other",
         ];
         for name in keep {

@@ -774,3 +774,10 @@ pub extern "C" fn dm_diag_samplers_start() {
             .spawn(move || cpu_worker(spec));
     }
 }
+
+#[cfg(feo_host_msl)]
+pub(crate) fn guest_file_vm() -> [u64; 4] {
+    let info = totals();
+    let other = info.other;
+    [info.footprint, info.internal, info.compressed, other[1]]
+}

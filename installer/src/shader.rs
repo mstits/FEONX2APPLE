@@ -13,14 +13,20 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::feedback::adapt(script)?;
     crate::shader_groups::adapt(script)?;
     crate::job_plan::adapt(script)?;
-    crate::cache::adapt(script)
+    crate::cache::adapt(script)?;
+    crate::shader_finish::adapt(script)
+}
+
+fn adapt_reflect(script: &mut String) -> Result<()> {
+    crate::shader_reflect::adapt(script)?;
+    crate::ryu_resources::adapt(script)
 }
 
 const PASSES: &[Pass] = &[
     (
         "dmsh_reflect.py",
         "1404d258c8596b28e8f0982924eaf3de41b61361a39638a1af50e9e5a5934a72",
-        crate::ryu_resources::adapt,
+        adapt_reflect,
     ),
     (
         "shader_split.py",
@@ -36,6 +42,11 @@ const PASSES: &[Pass] = &[
         "dmsh_atomic.py",
         "0dd3d6e6507371912c2fae2d9ce5b8df535bcc4a56be84c5483bd84c1f8f3fe5",
         crate::shader_atomic::adapt,
+    ),
+    (
+        "dmsh_fetch.py",
+        "abc54f2e75100d60b95f26c19de5e6e39b48fcdeb7a3acf855634f6e0b927aff",
+        crate::shader_fetch::adapt,
     ),
     (
         "dmsh_geometry.py",
@@ -217,8 +228,11 @@ fn revision() -> String {
         include_str!("../../shader/src/lib.rs"),
         include_str!("../../shader/src/alpha.rs"),
         include_str!("../../shader/src/atomic.rs"),
+        include_str!("../../shader/src/fetch.rs"),
+        include_str!("../../shader/src/finish.rs"),
         include_str!("../../shader/src/geometry.rs"),
         include_str!("../../shader/src/logic.rs"),
+        include_str!("../../shader/src/reflect.rs"),
         include_str!("../../shader/src/vin.rs"),
         include_str!("../../shader/src/wide.rs"),
         include_str!("../../shader/src/batch.rs"),
@@ -276,7 +290,10 @@ from dmsh_abi import _feo_shader
 if _feo_shader('atomic', '_split_args', source='a, f(1,2)') != ['a', 'f(1,2)']:
     raise ValueError('Invalid Metal pass result')
 loader = ctypes.CDLL(sys.argv[2])
-for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_module_info', 'feo_module_pages', 'feo_module_output', 'feo_sp_adjust', 'feo_frame_plan', 'feo_driver_build', 'feo_driver_build_free', 'feo_progress_open', 'feo_progress_apply', 'feo_progress_close', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
+for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_module_info', 'feo_module_pages',
+              'feo_module_output', 'feo_sp_adjust', 'feo_frame_plan', 'feo_driver_build', 'feo_driver_build_free',
+              'feo_driver_romfs', 'feo_driver_romfs_free', 'feo_progress_open', 'feo_progress_apply',
+              'feo_progress_close', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
     getattr(loader, entry)
 "#,
         ])

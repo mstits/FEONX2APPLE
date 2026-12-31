@@ -19,7 +19,7 @@ calls = []
 def audit(event, args):
     if event == 'subprocess.Popen':
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
-        assert args[1][1] in ('pso-build', 'pso-archive', 'pso-pairs')
+        assert args[1][1] in ('pso-build', 'pso-archive', 'pso-pairs', 'pso-compiler')
         calls.append(tuple(args[1][1:]))
 sys.addaudithook(audit)
 
@@ -142,6 +142,7 @@ for i in range(224):
         print(json.dumps(row, sort_keys=True))
     if installed:
         assert calls.count(('pso-build','schedule')) == 1
+        assert calls.count(('pso-compiler',)) == 1
         assert calls.count(('pso-build',)) >= 3
 
 # Require concurrent workers and deterministic failure precedence. The first

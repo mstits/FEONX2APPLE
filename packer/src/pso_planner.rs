@@ -27,9 +27,9 @@ enum Constant {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct Request {
+pub(super) struct Request {
     action: String,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     path: PathBuf,
     file: String,
     chain: String,
@@ -38,10 +38,10 @@ struct Request {
     vertex: Value,
     libraries: Vec<String>,
     manifest: HashSet<String>,
-    bases: Vec<Base>,
-    computes: Vec<Compute>,
-    sparse_bases: HashSet<Base>,
-    sparse_computes: HashSet<Compute>,
+    pub(super) bases: Vec<Base>,
+    pub(super) computes: Vec<Compute>,
+    pub(super) sparse_bases: HashSet<Base>,
+    pub(super) sparse_computes: HashSet<Compute>,
     values: Constants,
     sparse_id: u32,
     pool_id: u32,
@@ -141,13 +141,13 @@ fn regular(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-struct Library<'a> {
+pub(super) struct Library<'a> {
     root: &'a Path,
     image: Option<Image>,
     declared: HashMap<String, Option<Declarations>>,
 }
 impl<'a> Library<'a> {
-    fn open(root: &'a Path) -> Result<Self> {
+    pub(super) fn open(root: &'a Path) -> Result<Self> {
         let image = if root.is_file() {
             Some(Image::from_file(regular(root)?, root, MAX_INDEX)?)
         } else {
@@ -206,6 +206,12 @@ impl<'a> Library<'a> {
     }
     fn entries(&self, lib: &str) -> Option<&Declarations> {
         self.declared.get(lib)?.as_ref()
+    }
+    pub(super) fn declares_sparse(&mut self, lib: &str, entry: &str) -> bool {
+        self.load(lib);
+        self.entries(lib)
+            .and_then(|rows| lookup(rows, entry))
+            .is_some_and(|(_, constants)| constants.iter().any(|s| s == "dm_sparse_off"))
     }
     fn reflection(&self, lib: &str, chain: &str) -> Option<Value> {
         let bytes = self.bytes(&format!("{lib}.json"), 64 << 20).ok()?;
@@ -765,7 +771,7 @@ impl<W: Write> Write for AsciiJson<W> {
     }
 }
 
-fn write_script(req: &Request, lib: &mut Library<'_>) -> Result<()> {
+pub(super) fn write_script(req: &Request, lib: &mut Library<'_>) -> Result<()> {
     let colors = color_attachments()?;
     let cfg = script(req, lib, Some(&colors))?;
     publish_with(&req.path, |out| {

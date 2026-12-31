@@ -15,7 +15,7 @@ def _driver_library():
 
 def _driver_plan(stage, **facts):
     lib = _driver_library()
-    raw = lib.feo_driver_build(json.dumps(dict(stage=stage, **facts)).encode())
+    raw = lib.feo_driver_build(json.dumps(dict(stage=stage, **facts), default=os.fspath).encode())
     if not raw: raise BuildError('Mac build planning failed')
     try: ok, result = json.loads(ctypes.string_at(raw))
     finally: lib.feo_driver_build_free(raw)
