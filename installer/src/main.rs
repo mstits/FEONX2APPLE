@@ -5,7 +5,10 @@ mod build_inputs;
 mod build_reuse;
 mod build_scheduler;
 mod build_space;
+mod changed_runs;
 mod compiler;
+#[path = "../../src/jobs/components.rs"]
+mod components;
 mod controls;
 mod derive;
 mod dump_adapter;
@@ -13,6 +16,8 @@ mod existing_build;
 mod export;
 mod fingerprints;
 mod graphics;
+mod guest_order;
+mod guest_registers;
 mod host;
 mod languages;
 mod mac_driver;
@@ -20,7 +25,9 @@ mod mac_manifest;
 mod media;
 mod metal_helpers;
 mod mixer;
+mod module_load;
 mod module_plan;
+mod module_unwind;
 mod nacp_meta;
 mod nup_label;
 mod profile_guess;
@@ -32,6 +39,8 @@ mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
 mod pso_planner;
+mod rewrite;
+mod rewrite_plan;
 mod seen_shaders;
 mod services;
 mod shader_cache;
@@ -163,16 +172,7 @@ fn reusable(base: &Path, key: &str, stamp: &str) -> Result<()> {
         hash(&fs::read(host.join(&archive))?)[..24] == archive[4..28],
         "Changed archive"
     );
-    for (name, relative) in [
-        (".feo-executable", "dm/host/gen/dmhost"),
-        (".feo-runner", "dm/mac/feo-runner"),
-        (".feo-pack", "dm/mac/feo-pack"),
-        (".feo-compile", "dm/host/feo-compile"),
-        (".feo-script", "scripts/build_ipa_from_nsp.py"),
-        (".feo-pso", "dm/gfx/tools/pso_offline.py"),
-        (".feo-nup", "scripts/pack_nup.py"),
-        (".feo-dump", "scripts/pack_dump.py"),
-    ] {
+    for &(name, relative) in components::COMPONENTS {
         let path = tree.join(relative);
         ensure!(
             path.symlink_metadata()?.is_file() && marker(&tree, name)? == hash(&fs::read(path)?),
@@ -281,16 +281,7 @@ fn install(base: &Path) -> Result<()> {
     ] {
         fs::write(tree.join(name), format!("{value}\n"))?;
     }
-    for (name, relative) in [
-        (".feo-executable", "dm/host/gen/dmhost"),
-        (".feo-runner", "dm/mac/feo-runner"),
-        (".feo-pack", "dm/mac/feo-pack"),
-        (".feo-compile", "dm/host/feo-compile"),
-        (".feo-script", "scripts/build_ipa_from_nsp.py"),
-        (".feo-pso", "dm/gfx/tools/pso_offline.py"),
-        (".feo-nup", "scripts/pack_nup.py"),
-        (".feo-dump", "scripts/pack_dump.py"),
-    ] {
+    for &(name, relative) in components::COMPONENTS {
         fs::write(tree.join(name), hash(&fs::read(tree.join(relative))?))?;
     }
     // Never remove the live target during unwinding, even after the link swap.

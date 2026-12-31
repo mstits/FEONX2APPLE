@@ -401,6 +401,7 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("seen_shaders", seen_shaders::adapt),
     ("shader_cache", shader_cache::adapt),
     ("gpu_architecture", pso::adapt_driver),
+    ("rewrite_plan", rewrite_plan::adapt),
     ("build_space", build_space::adapt),
     ("build_scheduler", build_scheduler::adapt),
     ("profile_programs", profile_programs::adapt),
@@ -767,6 +768,7 @@ def pack(ks, img, say=print, step=lambda s: None):
     let driver = prepare_driver(&entry)?;
     mac_driver::tools(tree)?;
     pso::apply(tree)?;
+    rewrite::apply(tree)?;
     profile_guess::apply(tree)?;
     fs::write(entry, driver)?;
     for name in ["feo-runner", "feo-pack"] {

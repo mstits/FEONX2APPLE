@@ -91,3 +91,9 @@ The Metal replay map checks exercise 114,688 paired operations. The texture hash
 Keep the existing patch queue and run `./tools/feo check` for queue or pin changes. Review the new tree and adapters before updating `native/engine-id`, the export pins in `installer/src/export.rs` and the component digests. Review ABI sizes and alignments at every interface. Rerun the comparison, host and package suites after the update.
 
 The service mixer comparison uses 200 alternating timed pairs of 16 frames each. The differential tests cover 200 randomized mix graphs at each of 32 and 48 kHz and 200 cases each for PCM8, PCM16 and ADPCM. Each case runs for three successive frames and compares mix buffers, output and state. As in the pinned engine, delay, reverb and biquad effects on this path pass through the dry signal.
+
+## Guest rewrite measurements
+
+On an M4 Max, 200 paired synthetic runs of the changed-word writer took 27.70 seconds in the pinned Python implementation and 7.05 seconds in the release Rust helper. These runs mixed sparse and dense changes across 32 KiB to 16 MiB inputs. The memory-order pass took 5.20 and 2.85 seconds for 200 inputs from 64 KiB to 2 MiB. For a single scan worker, 200 register scans from 4 to 256 KiB took 6.49 and 4.77 seconds. The scans still use the pinned Capstone library.
+
+Small inputs pay for process startup. A 4 KiB register scan went from 2.50 to 10.08 ms. The initial Rust module loader also paid for passing decoded images through a pipe. A 16 MiB LZ4 fixture went from 10.18 to 35.02 ms. These are isolated build steps on synthetic files. Whole builds and game performance remain unmeasured.
