@@ -272,7 +272,7 @@ pub(super) fn run(out: &Path, args: &[OsString]) -> Result<()> {
     let mut roles = BTreeMap::new();
     let mut sources = BTreeMap::new();
     let mut total = 0;
-    for arg in args.chunks_exact(4) {
+    for arg in args.as_chunks::<4>().0 {
         let role = arg[0].to_str().context("Invalid control role")?;
         let path = Path::new(&arg[1]);
         let index = arg[2]

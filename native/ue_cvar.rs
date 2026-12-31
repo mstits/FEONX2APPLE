@@ -205,7 +205,7 @@ impl Pool {
             }
             if self
                 .logged
-                .fetch_update(Relaxed, Relaxed, |n| (n < 8).then_some(n + 1))
+                .try_update(Relaxed, Relaxed, |n| (n < 8).then_some(n + 1))
                 .is_ok()
             {
                 unsafe {

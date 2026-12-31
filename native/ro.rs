@@ -247,7 +247,7 @@ unsafe extern "C" fn buffer_size(out: Out, image: *const u8) -> u32 {
 
 fn hex(id: &[u8], out: &mut [u8]) {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    for (&byte, pair) in id.iter().zip(out.chunks_exact_mut(2)) {
+    for (&byte, pair) in id.iter().zip(out.as_chunks_mut::<2>().0.iter_mut()) {
         pair[0] = DIGITS[(byte >> 4) as usize];
         pair[1] = DIGITS[(byte & 15) as usize];
     }

@@ -257,7 +257,7 @@ pub(crate) unsafe extern "C" fn nvn_gmem_fill(
 }
 
 unsafe extern "C" {
-    fn realloc(p: *mut u8, n: usize) -> *mut u8;
+    fn realloc(p: *mut c_void, n: usize) -> *mut c_void;
     fn free(p: *mut c_void);
 }
 

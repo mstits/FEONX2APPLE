@@ -246,8 +246,10 @@ pub(crate) fn index(path: &Path, size: usize) -> Option<Vec<u64>> {
         return None;
     }
     let keys: Vec<_> = data[16..]
-        .chunks_exact(8)
-        .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| u64::from_le_bytes(*b))
         .collect();
     (keys.iter().collect::<HashSet<_>>().len() == size).then_some(keys)
 }
@@ -331,7 +333,9 @@ impl<'a> Planner<'a> {
             return Ok(None);
         }
         let candidates: Vec<_> = data[64..]
-            .chunks_exact(40)
+            .as_chunks::<40>()
+            .0
+            .iter()
             .filter_map(|record| {
                 let key = u64::from_le_bytes(record[..8].try_into().unwrap());
                 pending.get(&key).map(|&i| (i, &record[8..]))
@@ -429,7 +433,9 @@ impl<'a> Planner<'a> {
         if let Some(old) = members(&path, self.size)
             && old[32..64] == digest
             && old[64..]
-                .chunks_exact(40)
+                .as_chunks::<40>()
+                .0
+                .iter()
                 .zip(&keys)
                 .all(|(r, k)| r[..8] == k.to_le_bytes())
         {

@@ -75,7 +75,7 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    fn malloc(len: usize) -> *mut u8;
+    fn malloc(len: usize) -> *mut c_void;
     fn calloc(count: usize, len: usize) -> *mut u8;
     fn free(p: *mut c_void);
     fn memcmp(a: *const c_void, b: *const c_void, len: usize) -> i32;
@@ -219,7 +219,7 @@ unsafe extern "C" fn nvn_hm_grow(map: *mut Map) {
         old => old.checked_mul(2).unwrap_or_else(|| std::process::abort()),
     };
     let mut next = Map {
-        keys: unsafe { malloc((cap as usize * map.klen as usize).max(1)) },
+        keys: unsafe { malloc((cap as usize * map.klen as usize).max(1)).cast() },
         vals: unsafe { calloc(cap as usize, size_of::<Value>()).cast() },
         klen: map.klen,
         cap,

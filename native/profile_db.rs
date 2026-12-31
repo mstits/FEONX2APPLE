@@ -85,8 +85,8 @@ unsafe extern "C" fn dm_mii_default_charinfo(out: *mut Record) {
 // All ranges fit in a word. The last code unit stays zero even for full names.
 fn unpack(data: &[u8]) -> Record {
     let mut words = [0u32; 7];
-    for (word, chunk) in words.iter_mut().zip(data.chunks_exact(4)) {
-        *word = u32::from_le_bytes(chunk.try_into().unwrap());
+    for (word, chunk) in words.iter_mut().zip(data.as_chunks::<4>().0.iter()) {
+        *word = u32::from_le_bytes(*chunk);
     }
     let bits = |i: usize, shift: u32, len: u32| ((words[i] >> shift) & ((1u32 << len) - 1)) as u8;
     let mut r = [0; SIZE];
@@ -176,9 +176,11 @@ pub(super) fn parse_console(bytes: &[u8]) -> Result<Vec<Record>, i32> {
         return Err(-3);
     }
     Ok(bytes[4..]
-        .chunks_exact(STORED)
+        .as_chunks::<STORED>()
+        .0
+        .iter()
         .take(count)
-        .map(unpack)
+        .map(|record| unpack(record))
         .collect())
 }
 
@@ -546,7 +548,7 @@ fn blank_data(shape: bool) -> Vec<u8> {
     };
     let mut buf = vec![0; offset + 43];
     let start = 12 + 8 * kinds;
-    for word in buf[12..start].chunks_exact_mut(4) {
+    for word in buf[12..start].as_chunks_mut::<4>().0.iter_mut() {
         word.copy_from_slice(&4096u32.to_le_bytes());
     }
     for entry in buf[start..start + count * stride].chunks_exact_mut(stride) {

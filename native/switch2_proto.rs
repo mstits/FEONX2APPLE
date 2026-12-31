@@ -875,7 +875,9 @@ pub fn s2_side_to_common(
         && let Some(m) = d[lo + 1..].first_chunk::<30>()
     {
         for (dst, v) in out[0x30..]
-            .chunks_exact_mut(2)
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
             .zip(side_raw(m, sm, gyro_rad))
         {
             dst.copy_from_slice(&v.to_le_bytes());
@@ -932,9 +934,14 @@ pub fn s2_haptic_on(v: &Haptic) -> bool {
 }
 pub fn s2_rumble_packet3(first: &[Haptic; 3], second: &[Haptic; 3], seq: u8) -> [u8; 33] {
     let mut out = [0; 33];
-    for (block, samples) in out[1..].chunks_exact_mut(16).zip([first, second]) {
+    for (block, samples) in out[1..]
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
+        .zip([first, second])
+    {
         block[0] = 0x70 | (seq & 0xf);
-        for (dst, h) in block[1..].chunks_exact_mut(5).zip(samples) {
+        for (dst, h) in block[1..].as_chunks_mut::<5>().0.iter_mut().zip(samples) {
             let fields = [h.lf_hz, h.lf_amp, h.hf_hz, h.hf_amp];
             let word = fields
                 .iter()

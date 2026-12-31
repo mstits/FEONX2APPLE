@@ -447,9 +447,9 @@ unsafe extern "C" {
     fn close(fd: i32) -> i32;
     fn fclose(stream: *mut c_void) -> i32;
     fn fwrite(p: *const c_void, size: usize, n: usize, stream: *mut c_void) -> usize;
-    fn malloc(n: usize) -> *mut u8;
+    fn malloc(n: usize) -> *mut c_void;
     fn calloc(n: usize, size: usize) -> *mut u8;
-    fn realloc(p: *mut u8, n: usize) -> *mut u8;
+    fn realloc(p: *mut c_void, n: usize) -> *mut c_void;
     fn free(p: *mut c_void);
     fn compression_encode_buffer(
         dst: *mut u8,
@@ -556,7 +556,7 @@ unsafe extern "C" fn cap_put(
     unsafe {
         if compress != 0 && n >= 256 {
             let cap = n + n / 16 + 4096;
-            temp = malloc(cap);
+            temp = malloc(cap).cast::<u8>();
             if !temp.is_null() {
                 let len = compression_encode_buffer(temp, cap, data, n, null_mut(), LZFSE);
                 if len > 0 && len < n {
@@ -686,7 +686,7 @@ unsafe extern "C" fn cap_next(reader: *mut Reader, chunk: *mut Chunk, data: *mut
         } else {
             c.raw.max(1)
         };
-        let dst = malloc(capacity);
+        let dst = malloc(capacity).cast::<u8>();
         if dst.is_null() {
             return -1;
         }
@@ -731,7 +731,7 @@ unsafe extern "C" fn cap_buf_put(buf: *mut Buffer, data: *const u8, n: usize) {
     };
     if b.capacity < end {
         let capacity = end.max(4096).next_power_of_two().min(isize::MAX as usize);
-        let p = unsafe { realloc(b.data, capacity) };
+        let p = unsafe { realloc(b.data.cast(), capacity).cast::<u8>() };
         if p.is_null() {
             std::alloc::handle_alloc_error(std::alloc::Layout::array::<u8>(capacity).unwrap());
         }

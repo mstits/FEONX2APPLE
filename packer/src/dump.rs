@@ -172,7 +172,7 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         roots.push((folder(under)?, String::new()));
     }
     let mut programs = BTreeMap::new();
-    for pair in siblings.chunks_exact(2) {
+    for pair in siblings.as_chunks::<2>().0 {
         let id = pair[0]
             .to_str()
             .context("Invalid program number")?

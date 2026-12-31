@@ -140,7 +140,7 @@ pub(crate) fn frequencies(bytes: &[u8]) -> Vec<f64> {
     // order, including repeated clocks and non-monotonic bins.
     for divisor in [1e6, 1e3] {
         let mut rates = Vec::new();
-        for pair in bytes.chunks_exact(8) {
+        for pair in bytes.as_chunks::<8>().0 {
             let word = u32::from_le_bytes(pair[..4].try_into().unwrap());
             if word == 0 {
                 continue;

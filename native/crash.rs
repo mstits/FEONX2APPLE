@@ -137,7 +137,7 @@ unsafe extern "C" {
     fn atoi(value: Text) -> i32;
     fn getenv(name: Text) -> *mut c_char;
     fn clock_gettime(clock: u32, ts: *mut Timespec) -> i32;
-    fn write(fd: i32, buf: *const u8, len: usize) -> isize;
+    fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
     fn __error() -> *mut i32;
     fn pthread_sigmask(how: i32, mask: *const u32, previous: *mut u32) -> i32;
     fn pause() -> i32;
@@ -152,7 +152,7 @@ unsafe extern "C" {
     fn pthread_key_create(key: *mut usize, destructor: Option<unsafe extern "C" fn(Ptr)>) -> i32;
     fn pthread_getspecific(key: usize) -> Ptr;
     fn pthread_setspecific(key: usize, value: *const c_void) -> i32;
-    fn malloc(size: usize) -> *mut u8;
+    fn malloc(size: usize) -> Ptr;
     fn free(p: Ptr);
 }
 
@@ -957,7 +957,7 @@ unsafe extern "C" fn on_crash(sig: i32, info: *const Info, context: *mut Context
                 alarm(15);
                 dm_session_events_end_crash_sig(sig);
                 let line = b"[dm] CRASH in crash reporter\n";
-                write(2, line.as_ptr(), line.len());
+                write(2, line.as_ptr().cast(), line.len());
             }
             _exit(128 + sig);
         }
@@ -1070,7 +1070,7 @@ extern "C" fn crash_thread_init() {
             return;
         }
         let size = 65536;
-        let base = malloc(size).cast();
+        let base = malloc(size);
         let stack = Stack {
             base,
             size,

@@ -375,7 +375,7 @@ mod tests {
         block(&mut graph, NONE, NONE, true, &[], &accesses);
         let mut actual = [NONE; 1026];
         assert_eq!(run(&graph, 1, &mut actual), 1026);
-        for args in actual.chunks_exact(513) {
+        for args in actual.as_chunks::<513>().0 {
             assert_eq!(args[0], 512);
             assert_eq!(args[1..], regs);
         }

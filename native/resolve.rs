@@ -374,7 +374,7 @@ extern "C" fn dm_net_request_cancel_handle() -> u32 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     if unsafe { dm_net_mode() } != ONLINE {
         unsafe { dm_sk_set_errno(ENETDOWN) };
-    } else if let Ok(id) = NEXT.fetch_update(Relaxed, Relaxed, |n| {
+    } else if let Ok(id) = NEXT.try_update(Relaxed, Relaxed, |n| {
         (n <= u64::from(u32::MAX)).then_some(n + 1)
     }) {
         return id as u32;
@@ -467,8 +467,8 @@ unsafe extern "C" fn dm_net_gethostbyname(name: Text, id: u32) -> Ptr {
         p.write_bytes(0, 1);
         (*p).name = copy;
         let data = (&raw mut (*p).data).cast::<u32>();
-        for i in 0..addresses.len {
-            data.add(i).write(addresses.values[i]);
+        for (i, &address) in addresses.values[..addresses.len].iter().enumerate() {
+            data.add(i).write(address);
             (*p).addresses[i] = data.add(i).cast();
         }
         (*p).entry = HostEntry {

@@ -102,7 +102,7 @@ unsafe extern "C" {
     fn fopen(path: Text, mode: Text) -> Ptr;
     fn fwrite(bytes: *const c_void, size: usize, count: usize, stream: Ptr) -> usize;
     fn fclose(stream: Ptr) -> i32;
-    fn write(fd: i32, buf: *const u8, len: usize) -> isize;
+    fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
     fn dladdr(function: Ptr, info: *mut DlInfo) -> i32;
     fn mmap(base: Ptr, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> Ptr;
     fn getpagesize() -> i32;
@@ -734,16 +734,16 @@ impl Probe {
                 frame,
                 thr_cur_handle()
             );
-            for r in 0..8 {
-                out!(c" x%d=%#llx", r as i32, ss.x[r]);
-                print_string(ss.x[r]);
+            for (r, &value) in ss.x[..8].iter().enumerate() {
+                out!(c" x%d=%#llx", r as i32, value);
+                print_string(value);
             }
-            for r in 19..24 {
-                out!(c" x%d=%#llx", r as i32, ss.x[r])
+            for (r, &value) in ss.x[..24].iter().enumerate().skip(19) {
+                out!(c" x%d=%#llx", r as i32, value)
             }
             if env(c"DM_PROBE_ALL").is_some() {
-                for r in 8..19 {
-                    out!(c" x%d=%#llx", r as i32, ss.x[r])
+                for (r, &value) in ss.x[..19].iter().enumerate().skip(8) {
+                    out!(c" x%d=%#llx", r as i32, value)
                 }
             }
             out!(c" lr=%#llx x8=%#llx", ss.x[30], ss.x[8]);

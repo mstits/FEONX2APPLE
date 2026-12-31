@@ -1862,7 +1862,12 @@ impl Decoder {
             if (0x99..=0x9c).contains(&format) {
                 let mut copy = lock(&self.bgra);
                 copy.resize(n, 0);
-                for (out, p) in copy.chunks_exact_mut(4).zip(bytes.chunks_exact(4)) {
+                for (out, p) in copy
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(bytes.as_chunks::<4>().0.iter())
+                {
                     out.copy_from_slice(&[p[2], p[1], p[0], p[3]]);
                 }
                 write(&copy);

@@ -845,7 +845,7 @@ struct Pro {
 impl Pro {
     fn want(&self) -> [u8; 8] {
         let mut data = NEUTRAL;
-        for (i, side) in data.chunks_exact_mut(4).enumerate() {
+        for (i, side) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             if let Some(bytes) = pro_side(self.peak[i]).or_else(|| pro_side(self.current[i])) {
                 side.copy_from_slice(&bytes)
             }

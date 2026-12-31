@@ -201,7 +201,7 @@ fn image(bytes: &[u8]) -> BTreeMap<Vec<u8>, Vec<u8>> {
     let mut paths = vec![Vec::<u8>::new()];
     let mut out = BTreeMap::new();
     let mut next = 32;
-    for (i, row) in rows.chunks_exact(24).enumerate() {
+    for (i, row) in rows.as_chunks::<24>().0.iter().enumerate() {
         let (a, b) = (size(row, 0), size(row, 8));
         assert_eq!(row[23], 0);
         if row[22] == 0 {

@@ -301,7 +301,7 @@ mod tests {
             assert_eq!(out[n], n as i32);
             assert_eq!(&out[n + 1..2 * n + 1], order);
             let mut actual = vec![Vec::new(); n];
-            for pair in out[2 * n + 1..used as usize].chunks_exact(2) {
+            for pair in out[2 * n + 1..used as usize].as_chunks::<2>().0 {
                 actual[pair[0] as usize].push(pair[1] as usize);
             }
             assert!(actual[0].is_empty());

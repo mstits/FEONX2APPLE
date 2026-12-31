@@ -118,7 +118,7 @@ extern "C" fn available() -> i32 {
     if !enabled() {
         return 0;
     }
-    let _ = HOLD.fetch_update(SeqCst, SeqCst, |v| (v > 0).then_some(v - 1));
+    let _ = HOLD.try_update(SeqCst, SeqCst, |v| (v > 0).then_some(v - 1));
     ready().into()
 }
 extern "C" fn handle_error() -> u32 {
@@ -188,7 +188,7 @@ extern "C" fn ssl_limit(_: u32) -> u32 {
     ssl_init()
 }
 extern "C" fn ssl_fini() -> u32 {
-    match SSL_REFS.fetch_update(SeqCst, SeqCst, |v| v.checked_sub(1)) {
+    match SSL_REFS.try_update(SeqCst, SeqCst, |v| v.checked_sub(1)) {
         Err(_) => 0xca7b,
         Ok(1) => {
             unsafe { dm_ssl_finalize() };

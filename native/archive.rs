@@ -69,7 +69,7 @@ fn gpu_slice(data: &[u8]) -> Result<&[u8]> {
         return Err(c"another container");
     }
     let mut image = None;
-    for arch in data[8..8 + 20 * n].chunks_exact(20) {
+    for arch in data[8..8 + 20 * n].as_chunks::<20>().0 {
         let off = be32(arch, 8);
         let len = be32(arch, 12);
         if len < 32 || !fits(off, len, data.len()) {
@@ -132,7 +132,7 @@ fn image_walk(data: &[u8]) -> Result<Image> {
                     b"__AIR_DATA" if n == 0 => before = before.max(off + size),
                     b"__TEXT" if n > 0 && g.text == 0 => {
                         let mut at = off;
-                        for (i, s) in cmd[72..].chunks_exact(80).enumerate() {
+                        for (i, s) in cmd[72..].as_chunks::<80>().0.iter().enumerate() {
                             let start = le32(s, 48);
                             let len = word(s, 40);
                             if start < at
@@ -316,7 +316,7 @@ fn write_image(b: &[u8], g: Image, file: File) -> Result<()> {
         .try_reserve_exact(g.count * ENTRY)
         .map_err(|_| MEMORY)?;
     table.extend_from_slice(&b[g.table..g.table + g.count * ENTRY]);
-    for (i, row) in table.chunks_exact(ENTRY).enumerate() {
+    for (i, row) in table.as_chunks::<ENTRY>().0.iter().enumerate() {
         entries.push((word(row, 16), word(row, 24), i * ENTRY + 16));
     }
     entries.sort_unstable_by_key(|e| e.0);

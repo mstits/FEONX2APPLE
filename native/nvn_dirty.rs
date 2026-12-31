@@ -33,7 +33,7 @@ struct Timebase {
 }
 unsafe extern "C" {
     fn dm_log(format: *const c_char, ...);
-    fn write(fd: i32, buf: *const u8, len: usize) -> isize;
+    fn write(fd: i32, buf: *const c_void, len: usize) -> isize;
     fn dm_fault_hook_register(callback: unsafe extern "C" fn(Ptr, i32, Ptr) -> i32);
     fn dm_guest_write_prep_register(callback: unsafe extern "C" fn(Ptr, usize));
     fn pthread_self() -> Ptr;
@@ -676,7 +676,7 @@ impl Slot {
                         msg[start + k] = b"0123456789abcdef"[(addr >> (4 * (15 - k))) & 15];
                     }
                     unsafe {
-                        write(2, msg.as_ptr(), msg.len());
+                        write(2, msg.as_ptr().cast(), msg.len());
                     }
                 }
                 return false;

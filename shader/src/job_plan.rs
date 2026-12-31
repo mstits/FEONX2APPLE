@@ -251,7 +251,9 @@ fn mesh_job(
     let own_shared = code
         .get(SPH..)
         .unwrap_or_default()
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .any(|ins| {
             matches!(
                 half(ins, 0) & 0xfff,

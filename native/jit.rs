@@ -250,7 +250,7 @@ unsafe fn sha(input: Input, size: u32) -> Digest {
 // Both loader buffers belong to the caller. Either can be the NRO.
 // Bound the header's file size by the available bytes before hashing.
 unsafe fn find_plugin(buffers: &[usize; 5]) -> (*mut Module, CString, u32) {
-    for pair in buffers[..4].chunks_exact(2).rev() {
+    for pair in buffers[..4].as_chunks::<2>().0.iter().rev() {
         let image = pair[0] as *const u8;
         if image.is_null()
             || pair[1] < 0x80

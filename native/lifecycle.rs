@@ -41,7 +41,7 @@ unsafe extern "C" {
         arg: Ptr,
     ) -> i32;
     fn pthread_detach(thread: Ptr) -> i32;
-    fn malloc(size: usize) -> *mut u8;
+    fn malloc(size: usize) -> Ptr;
     fn free(ptr: Ptr);
 
     static _dispatch_source_type_signal: u8;

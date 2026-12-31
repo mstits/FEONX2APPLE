@@ -57,7 +57,9 @@ pub(crate) fn control_titles(path: &Path) -> Result<Vec<Option<String>>> {
         }
     }
     Ok(area
-        .chunks_exact(0x300)
+        .as_chunks::<0x300>()
+        .0
+        .iter()
         .map(|entry| {
             let bytes = entry[..0x200].split(|b| *b == 0).next().unwrap();
             std::str::from_utf8(bytes)

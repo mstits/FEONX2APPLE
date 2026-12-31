@@ -43,7 +43,7 @@ pub(crate) fn validate(data: &[u8], count: usize, limit: u64) -> Option<u64> {
     let mut boundary = 1;
     let mut parent = 0;
     let mut previous: &[u8] = &[];
-    for (k, x) in entries.chunks_exact(ENTRY).enumerate() {
+    for (k, x) in entries.as_chunks::<ENTRY>().0.iter().enumerate() {
         let offset = u32::from_le_bytes(x[16..20].try_into().unwrap()) as usize;
         let length = u16::from_le_bytes([x[20], x[21]]) as usize;
         let name = pool.get(offset..offset + length)?;
