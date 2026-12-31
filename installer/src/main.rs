@@ -13,8 +13,10 @@ mod components;
 mod container_inventory;
 mod controls;
 mod derive;
+mod dirty;
 mod dump_adapter;
 mod existing_build;
+mod exl;
 mod export;
 mod fingerprints;
 mod graphics;
@@ -126,6 +128,8 @@ fn marker(dir: &Path, name: &str) -> Result<String> {
 }
 const ID: &str = include_str!("../../native/engine-id");
 const PARTS: &[&str] = &[
+    "dirty",
+    "exl",
     "audio",
     "mixer",
     "pacing",
@@ -146,6 +150,8 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         }
     }
     match unit {
+        "dirty" => dirty::apply(tree),
+        "exl" => exl::apply(tree),
         "metal_helpers" => metal_helpers::apply(tree),
         "mixer" => mixer::apply(tree),
         "controls" | "mapping" => controls::apply(tree, unit),

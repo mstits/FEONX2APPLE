@@ -14,17 +14,26 @@ mod bigstack;
 mod border;
 mod bt_service;
 mod capture;
+#[cfg(feo_host_msl)]
+mod control_path;
 mod controls;
+#[cfg(feo_host_msl)]
+mod count;
+mod dirty;
 #[cfg(feo_host_msl)]
 mod dispatch;
 mod dualsense;
 #[cfg(feo_host_msl)]
 mod error_dialog;
 #[cfg(feo_host_msl)]
+mod exl;
+#[cfg(feo_host_msl)]
 mod fdstat;
 #[cfg(feo_host_msl)]
 mod force;
 mod formats;
+#[cfg(feo_host_msl)]
+mod fpslock;
 #[cfg(feo_host_msl)]
 mod friends;
 mod game_profile;
@@ -67,6 +76,8 @@ mod msl_mount;
 mod nv_bridge;
 mod nvn_capture;
 #[cfg(feo_host_msl)]
+mod oe;
+#[cfg(feo_host_msl)]
 mod offline;
 #[cfg(feo_host_msl)]
 mod os_host;
@@ -77,6 +88,7 @@ mod primitive;
 mod profile;
 #[cfg(feo_host_msl)]
 mod profile_db;
+mod reflection;
 mod renderer;
 mod romfs;
 #[cfg(feo_host_msl)]

@@ -59,6 +59,7 @@ rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Dwarnings -O \
     --crate-type=staticlib -Ccodegen-units=1 - -o "$work/error.a" <<RS
 $feature
 #[path="$PWD/native/force.rs"] mod force;
+#[path="$PWD/native/control_path.rs"] mod control_path;
 #[path="$src"] mod error_dialog;
 RS
 run native "$@" -Clink-arg=-Wl,-u,_feo_error_services -Clink-arg="$work/error.a"
