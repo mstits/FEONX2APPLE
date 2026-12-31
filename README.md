@@ -26,7 +26,7 @@ We compare Rust replacements with the pinned implementation using synthetic inpu
 
 1. The Rust launcher checks the input and starts a separate build process.
 2. The Python driver coordinates the remaining upstream tools. Rust checks the SDK and compiler tools, selects build and scratch directories, sets a default worker count and checks which modules can be reused. It discovers inputs, selects a version and language, resolves sibling programs, writes or derives profiles and streams the game's filesystem into an image. Rust also checks texture headers, compares shader tables and manages the Mac shader cache.
-3. Upstream tools rewrite guest modules and translate shaders. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans, calculates archive cache keys and builds lookup indexes. Python still coordinates Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
+3. Rust loads guest modules, reads unwind data, scans ARM64 instructions and records changes. The upstream Python rewriter still resolves symbols, relocates code and emits patches. The shader pipeline converts graphics programs to Metal. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans, calculates archive cache keys and builds lookup indexes. Python still coordinates Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
 4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
 ## Build on a Mac
@@ -81,7 +81,7 @@ See [the porting checklist](MIGRATION.md) for how to reproduce the inventory fro
 | Audio and video | Rust voice decoding, service mixing, routing, resampling, CoreAudio input backend, capture stream lifecycle, queue processing, DualSense USB microphone setup and YUV conversion |
 | Controls and data | Rust motion fusion, dead zones, keyboard and controller mapping, controller slots, haptics routing, touch and gesture tracking, game profile loading, coordinated save access, process and GPU diagnostics, session events, NUP program and layer selection, verification, control metadata, manifests, extraction and DLC image publication |
 | Build tools | Rust engine sync and patch queue, Git hooks, tree exports, host Metal compiler driver, guest bridge generation, Mac profile and launcher settings generation, profile derivation, module inventories, build fingerprints, version and metadata selection, extracted-folder discovery, surveys, executable staging, flat and layered filesystem images, prewarm list merging, shader cache keys and selection, game app assembly and code signing |
-| Remaining work | The external build pipeline uses Python for coordination, module surveys, profile lookup, executable rewriting, shader translation and scheduling Metal compiler jobs. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
+| Remaining work | The external build pipeline uses Python for coordination, module surveys, profile lookup, parts of executable rewriting, shader translation and scheduling Metal compiler jobs. The pinned host still uses C, Objective-C, C++, assembly and Metal for guest execution, services, rendering, codecs and device integration. |
 
 The Rust code calls macOS frameworks directly. The engine still uses a foreign function interface and unsafe code. The host contains unimplemented graphics calls. A passing test suite cannot establish support for a particular title.
 
@@ -108,6 +108,7 @@ cargo test --locked -p feonx2apple -- --include-ignored
 cargo test --locked --release -p feo-install --test package --test runner --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test module_load --test module_unwind --test guest_registers --test guest_order --test changed_runs --test rewrite_plan --test rewrite_pipeline -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/host.sh

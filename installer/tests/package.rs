@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../src/jobs/components.rs"]
+mod components;
+
 const VERIFIED: &str = "FEONX2APPLE launch plan verified";
 include!("../src/ported.rs");
 #[path = "../src/services.rs"]
@@ -166,12 +169,12 @@ fn package() -> Result<()> {
             "Retired runtime component {obsolete}"
         );
     }
-    let runner = installed(&runtime, ".feo-runner", "dm/mac/feo-runner")?;
-    let packer = installed(&runtime, ".feo-pack", "dm/mac/feo-pack")?;
-    installed(&runtime, ".feo-nup", "scripts/pack_nup.py")?;
-    installed(&runtime, ".feo-pso", "dm/gfx/tools/pso_offline.py")?;
-    installed(&runtime, ".feo-dump", "scripts/pack_dump.py")?;
-    let host = installed(&runtime, ".feo-executable", "dm/host/gen/dmhost")?;
+    for &(marker, path) in components::COMPONENTS {
+        installed(&runtime, marker, path)?;
+    }
+    let runner = runtime.join("dm/mac/feo-runner");
+    let packer = runtime.join("dm/mac/feo-pack");
+    let host = runtime.join("dm/host/gen/dmhost");
     // Check the linker map as well as the presence of each Rust symbol. A
     // second implementation can otherwise survive behind a weak definition.
     let map = Command::new("/usr/bin/nm").arg("-pa").arg(&host).output()?;

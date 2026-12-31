@@ -6,6 +6,7 @@ mod build_reuse;
 mod build_scheduler;
 mod build_space;
 mod capabilities;
+mod changed_runs;
 mod check_formats;
 mod codec;
 mod derive;
@@ -20,11 +21,15 @@ mod existing_build;
 mod extraction;
 mod files;
 mod fingerprints;
+mod guest_order;
+mod guest_registers;
 mod host;
 mod languages;
 mod mac_manifest;
 mod metadata;
+mod module_load;
 mod module_plan;
+mod module_unwind;
 mod nacp_meta;
 mod obsolete;
 mod plan;
@@ -37,6 +42,7 @@ mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
 mod pso_planner;
+mod rewrite_plan;
 mod seen_shaders;
 mod settings;
 mod shader_cache;
@@ -434,6 +440,12 @@ fn main() -> Result<()> {
         Some("profile-programs") => profile_programs::run(&paths()),
         Some("build-scheduler") => build_scheduler::run(&paths()),
         Some("build-space") => build_space::run(&paths()),
+        Some("module-load") => module_load::run(&paths()),
+        Some("module-unwind") => module_unwind::run(&paths()),
+        Some("guest-registers") => guest_registers::run(&paths()),
+        Some("guest-order") => guest_order::run(&paths()),
+        Some("changed-runs") => changed_runs::run(&paths()),
+        Some("rewrite-plan") => rewrite_plan::run(&paths()),
         Some("prewarm") => prewarm::run(&paths()),
         Some("settings") => settings::run(&paths()),
         Some("dump-survey") => dump::run(&paths()),

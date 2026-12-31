@@ -61,7 +61,9 @@ Rust checks Mac SDK versions and native compiler tools, preserves explicit worke
 
 For extracted folders, matching an existing build reads the 16-byte ID from each candidate's main executable. The old lookup copied whole module directories into scratch. The Rust driver helpers also check module architecture, report compatibility with registered profiles and resolve related programs from ordered profile search roots. The shared ExeFS staging path still runs when the modules themselves are needed.
 
-Run these checks after setup.
+The Rust rewrite planner checks output completeness, including the changed-word map, and budgets workers. Rust reads NSO and NRO segments, builds unwind ranges, scans ARM64 instructions for reserved-register uses, handles memory ordering and stack spills, and writes changed-word runs. The installed rewriter still uses Python for symbol handling, relocations, code emission and the optional ZBIC codec. A change to a Rust pass invalidates the installed rewrite fingerprints. The installer and launcher verify both adapted scripts against their recorded digests.
+
+The pipeline test compares all seven outputs from ten synthetic modules with twenty functions each. Run these checks after setup.
 
 ```sh
 cargo test --locked -p feo-pack
@@ -69,6 +71,7 @@ cargo test --locked --release -p feo-install --test selection --test dump_image 
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
 cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test module_load --test module_unwind --test guest_registers --test guest_order --test changed_runs --test rewrite_plan --test rewrite_pipeline -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
 cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_identity --test pso_keys --test pso_archive -- --ignored --nocapture
@@ -78,6 +81,6 @@ native/checks/metal_archive.sh
 
 The selection test compares 316 synthetic layouts against the pinned Python implementation. It also checks a standalone sibling without control data and verifies compressed and raw packages with the Python Zstandard decoder disabled. This replaces the old Python-only missing-decoder expectation. Additional fixtures compare 200 flat and layered images byte for byte, 1,000 version and profile decisions, and cache keys for 200 shader packages. The Mac checks cover 268 profile surveys, 200 provisional writes and retries, 252 control selections, 81 language spellings and 200 build target and shader cache rounds.
 
-Python still coordinates the build, gathers module and filesystem facts, locates profiles, rewrites guest modules and manages shader conversion and pipeline compilation. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
+Python still coordinates the build, gathers module and filesystem facts, locates profiles, runs the remaining guest rewrite passes and manages shader conversion and pipeline compilation. Some upstream metadata readers and cache decisions also remain. The next step is to move the remaining profile and module preparation into Rust while keeping comparison fixtures for the old input formats. Remove Python only after a normal Mac build can finish without importing or spawning it.
 
 Synthetic packaging and a GPU round trip do not establish title compatibility. Keep package contents, personal settings, hardware logs and save data out of Git.
