@@ -18,6 +18,7 @@ type CFRef = *const c_void;
 
 unsafe extern "C" {
     fn feo_fdstat_init();
+    fn feo_nvn_dirty_init();
     fn dm_check_tables() -> i32;
     fn dm_game_init(dir: Text) -> i32;
     fn dm_game_cur() -> *const Game;
@@ -474,6 +475,7 @@ unsafe fn snapshot(argc: i32, argv: *mut *mut c_char) -> Vec<CString> {
 /// first are ignored. The later executable entry must have matching arguments.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dm_host_preload_start(argc: i32, argv: *mut *mut c_char) {
+    unsafe { feo_nvn_dirty_init() };
     PRELOAD.get_or_init(|| {
         let args = unsafe { snapshot(argc, argv) };
         let thread = Builder::new()
@@ -494,6 +496,7 @@ unsafe extern "C" fn feo_host_main(argc: i32, argv: *mut *mut c_char) -> i32 {
     // SAFETY: Darwin passes a valid process argument vector. All setup
     // completes here before the front end may start the guest thread.
     unsafe {
+        feo_nvn_dirty_init();
         feo_fdstat_init();
         let args = snapshot(argc, argv);
         if argc == 2 && args[1].as_c_str() == c"--check-tables" {

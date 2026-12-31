@@ -4,6 +4,78 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "host/hle_ssl_apple.m",
+        "ebdabd94f27e2a9be2aa957f1943b0b3365f19eebfa530c2aad9ed9979bc6698",
+    ),
+    (
+        "third_party/stb_vorbis/stb_vorbis.c",
+        "fb84b37852e9c46a8479bb06216982262ba0e5cafc79da6a61e5ebb1d6f83a7f",
+    ),
+    (
+        "host/switch2_proto.h",
+        "edca7b2b18ac8577db1598f8a462ad8dc8a7cf9f2d96aedb70f91dc2072b1544",
+    ),
+    (
+        "host/probe.c",
+        "2099264b3abfdf567a11192889760234097623cd09c93565378bc6377f4381d8",
+    ),
+    (
+        "host/pad_switch2_apple.m",
+        "baba52da5aa9c5269d01cefec8677989be58fd12a30aa84e7d5be6ab5aae394d",
+    ),
+    (
+        "host/pad_switch2_apple.h",
+        "8673ca8ae4772e231577503de761e60601c6c584e4cf42bfb5f28a710b681a18",
+    ),
+    (
+        "host/pad_jc1.h",
+        "4d2541d7454372a1fa4c13f6642b9ae1db98e035974677ea1a8420dc96025052",
+    ),
+    (
+        "host/hle_net.c",
+        "65fe103de7483e021c48ddfaf2be9d20206d2ca68f4f76b7b9321c3bb3b81691",
+    ),
+    (
+        "host/hle_movie_yuv.h",
+        "088a5f25d4c3b48093a1e7ba6074e5cf403646ed1f8855a001969a436a553c90",
+    ),
+    (
+        "host/hle_movie.c",
+        "f921c590e3f21a392ed2ed55585cdc99dc7b9b5aec3acd1605c91598de5b17c6",
+    ),
+    (
+        "host/hle_jit.c",
+        "89c83148a0aa8c8970a33918cd12612cac86be3f17d1207554781854aee52243",
+    ),
+    (
+        "host/hle_codec_video.c",
+        "b5bd11dacfba64746ee299339fd5e1731427cd688fb69bff91053708061fed38",
+    ),
+    (
+        "host/hle_audren.c",
+        "6ec76b6b1695782c92e511042b139b9243406d8f2810a4a1466febd6927a5779",
+    ),
+    (
+        "host/haptics_apple.m",
+        "1e842919b7b40f7c54da1d7cf76235e672824563ff5a1c096bb2fc16357a336c",
+    ),
+    (
+        "host/haptics_apple.h",
+        "5558b3022d5e63f0535950583eff34e5b12b8d6f259d61bc93d04307e0facf35",
+    ),
+    (
+        "host/crash.c",
+        "ade3c45beaad3e6effd1f9d3d885b1f6f6e12bf420f92e61c4cb3afe0bb89178",
+    ),
+    (
+        "gfx/nvn/nvn_dirty.h",
+        "2182eb6452e0bbb2bac7239f3998222323096d919e589b1a09347b5bd024adce",
+    ),
+    (
+        "gfx/nvn/nvn_dirty.c",
+        "911b9ccf0f367062e2f9889f80c1df3cef6a17fd3f7926804ab3fbfaaf368300",
+    ),
+    (
         "host/web_apple.m",
         "5f21484c377f06102277510a41e2942e290b7583afbee8c27d8a2404ef67772f",
     ),
@@ -526,6 +598,7 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("shader_cache", shader_cache::adapt),
     ("gpu_architecture", pso::adapt_driver),
     ("rewrite_plan", rewrite_plan::adapt),
+    ("driver_modules", driver_modules::adapt),
     ("build_space", build_space::adapt),
     ("build_scheduler", build_scheduler::adapt),
     ("profile_programs", profile_programs::adapt),
@@ -540,6 +613,9 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("profile_lookup", profile_lookup::adapt),
     ("capture_plan", capture_plan::adapt),
     ("build_plan", build_plan::adapt),
+    ("driver_build", driver_build::adapt),
+    ("driver_progress", driver_progress::adapt),
+    ("driver_lib", driver_lib::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
@@ -904,25 +980,48 @@ def pack(ks, img, say=print, step=lambda s: None):
     rewrite::apply(tree)?;
     profile_guess::apply(tree)?;
     fs::write(entry, driver)?;
-    for (package, target, name) in [
-        ("feo-runner", &["--bin", "feo-runner"][..], "feo-runner"),
-        ("feo-pack", &["--bin", "feo-pack"][..], "feo-pack"),
-        ("feo-pack", &["--lib"][..], "libfeo_module.dylib"),
-        ("feo-shader", &["--lib"][..], "libfeo_shader.dylib"),
+    // One Cargo graph can compile the independent tools in parallel. Set
+    // the CPU on dependencies as well, but keep build scripts host-native.
+    const TARGET: &str = "aarch64-apple-darwin";
+    let mut flags = env::var_os("CARGO_ENCODED_RUSTFLAGS").unwrap_or_else(|| {
+        env::var("RUSTFLAGS")
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("\x1f")
+            .into()
+    });
+    if !flags.is_empty() {
+        flags.push("\x1f");
+    }
+    flags.push(format!("-Ctarget-cpu={cpu}"));
+    run(Command::new("cargo")
+        .env("MACOSX_DEPLOYMENT_TARGET", "26.6")
+        .env("CARGO_ENCODED_RUSTFLAGS", flags)
+        .args([
+            "build",
+            "--locked",
+            "--profile",
+            "runtime",
+            "--target",
+            TARGET,
+            "--target-dir",
+            "target",
+            "-p",
+            "feo-runner",
+            "-p",
+            "feo-pack",
+            "-p",
+            "feo-shader",
+        ]))?;
+    let outputs = Path::new("target").join(TARGET).join("runtime");
+    for name in [
+        "feo-runner",
+        "feo-pack",
+        "libfeo_module.dylib",
+        "libfeo_shader.dylib",
     ] {
-        let mut cmd = Command::new("cargo");
-        cmd.env("MACOSX_DEPLOYMENT_TARGET", "26.6")
-            .args(["rustc", "--release", "--locked", "-p", package])
-            .args(target)
-            .arg("--")
-            .arg(format!("-Ctarget-cpu={cpu}"));
-        // Xcode 27 can misalign the LINKEDIT string table in stripped
-        // dynamic libraries, which makes dyld reject the module loader.
-        if name.ends_with(".dylib") {
-            cmd.arg("-Cstrip=none");
-        }
-        run(&mut cmd)?;
-        fs::copy(Path::new("target/release").join(name), folder.join(name))?;
+        fs::copy(outputs.join(name), folder.join(name))?;
     }
     Ok(())
 }
@@ -934,6 +1033,7 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     for unit in PARTS {
         adapt(tree, unit).with_context(|| format!("Adapting {unit}"))?;
     }
+    media::device(tree)?;
     // Worker stacks are offsets in the current ARM32 auxiliary pool. Drop
     // cached offsets before that pool is reused by a new guest.
     let arm32 = host.join("hle_arm32.c");
@@ -975,8 +1075,20 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     )?;
     redirect(
         &host.join("stick_deadzone.h"),
-        &["stick_deadzone_apply_f"],
+        &[
+            "stick_deadzone_apply_f",
+            "stick_deadzone_env",
+            "stick_deadzone_env_reset",
+        ],
         "",
+    )?;
+    redirect(
+        &host.join("switch2_proto.h"),
+        &["s2_pad_input", "s2_pad_home", "s2_pad_capture", "s2_pad_ab"],
+        r#"
+_Static_assert(sizeof(s2_report)==40 && sizeof(s2_cal)==32 && sizeof(s2_dev)==128 && sizeof(s2_pad_state)==384,
+               "Unexpected Switch 2 controller ABI");
+"#,
     )?;
     let header = host.join("romfs_image.h");
     let mut text = fs::read_to_string(&header)?;
@@ -1052,7 +1164,20 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     fs::write(tree.join(".feo-library"), format!("{archive}\n"))?;
     let path = host.join("Makefile");
     let mut text = fs::read_to_string(&path)?;
+    // Objective-C exceptions must be caught before they reach Rust.
+    fs::write(
+        host.join("haptics_guard.m"),
+        include_str!("../../native/haptics_guard.m"),
+    )?;
     let mut excluded = Vec::new();
+    // The movie host previously included stb_vorbis directly.
+    text.push_str(r#"
+$(OBJ_DIR)/host/haptics_guard.m.o: HOST_CFLAGS += -fobjc-arc-exceptions
+gen/vorbis/stb_vorbis.o: ../third_party/stb_vorbis/stb_vorbis.c Makefile ../mac/min_os.mk
+	@mkdir -p $(dir $@)
+	$(CCACHE) clang $(HOST_CFLAGS) -Wno-tautological-compare -Wno-unused-function -DSTB_VORBIS_NO_PULLDATA_API -c $< -o $@
+"#);
+
     for &file in EXCLUDED {
         ensure!(
             file == "host/audio_input_ios.m" || PINS.iter().any(|pin| pin.0 == file),
@@ -1067,7 +1192,7 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         &mut text,
         "HOST_SRC = $(SRC) $(GFX)",
         &format!(
-            "HOST_SRC = $(filter-out {},$(SRC) $(GFX))",
+            "HOST_SRC = $(filter-out {},$(SRC) $(GFX)) haptics_guard.m",
             excluded.join(" ")
         ),
     )?;
@@ -1084,13 +1209,13 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
     replace(
         &mut text,
         "$(UNIVERSAL_BIN): $(HOST_OBJ)",
-        &format!("$(UNIVERSAL_BIN): $(HOST_OBJ) {archive}"),
+        &format!("$(UNIVERSAL_BIN): $(HOST_OBJ) {archive} gen/vorbis/stb_vorbis.o"),
     )?;
     replace(
         &mut text,
         "-lc++ $(HOST_FRAMEWORKS)",
         &format!(
-            "{archive} {} -Wl,-e,_feo_host_main -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
+            "{archive} gen/vorbis/stb_vorbis.o {} -Wl,-e,_feo_host_main -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
             required_symbols()
                 .map(|(name, _)| format!("-Wl,-u,_{name}"))
                 .collect::<Vec<_>>()

@@ -6,6 +6,8 @@ mod batch;
 mod cache;
 mod feedback;
 mod geometry;
+mod groups;
+mod job_plan;
 mod logic;
 mod ryu_decode;
 mod ryu_geometry;
@@ -33,6 +35,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "wide" => wide::run,
         "batch" => batch::run,
         "cache" => cache::run,
+        "groups" => groups::run,
         "ryu_resources" => ryu_resources::run,
         _ => bail!("Unknown shader stage {stage}"),
     };

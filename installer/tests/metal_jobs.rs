@@ -18,6 +18,7 @@ def audit(event, args):
     global calls
     if event == 'subprocess.Popen':
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
+        if args[1][1:] == ['pso-records']: return
         assert args[1][1:] == ['metal-jobs']
         calls += 1
 sys.addaudithook(audit)

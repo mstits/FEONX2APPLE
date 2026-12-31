@@ -71,7 +71,7 @@ unsafe extern "C" {
     fn dm_thread_service_connect();
     fn dm_log(format: Text, ...);
     fn nro_refused(id: *const u8) -> i32;
-    fn nro_find(id: *const u8) -> *mut Module;
+    fn nro_find(id: *const u8) -> Ptr;
     fn nro_load(module: *mut Module);
     fn nro_unload(module: *mut Module);
     fn CC_SHA256(bytes: *const c_void, count: u32, id: *mut u8) -> *mut u8;
@@ -332,7 +332,7 @@ unsafe extern "C" fn load(
             return FAIL;
         }
         let guard = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let m = nro_find(id.as_ptr());
+        let m = nro_find(id.as_ptr()).cast::<Module>();
         if m.is_null() {
             let dir = getenv(c"DM_NRO_CAPTURE".as_ptr());
             if !dir.is_null() {

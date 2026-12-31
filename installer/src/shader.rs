@@ -11,6 +11,8 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::shader_header::adapt(script)?;
     crate::ryu_geometry::adapt(script)?;
     crate::feedback::adapt(script)?;
+    crate::shader_groups::adapt(script)?;
+    crate::job_plan::adapt(script)?;
     crate::cache::adapt(script)
 }
 
@@ -222,6 +224,8 @@ fn revision() -> String {
         include_str!("../../shader/src/batch.rs"),
         include_str!("../../shader/src/ryu_header.rs"),
         include_str!("../../shader/src/cache.rs"),
+        include_str!("../../shader/src/groups.rs"),
+        include_str!("../../shader/src/job_plan.rs"),
         include_str!("../../shader/src/ryu_decode.rs"),
         include_str!("../../shader/src/ryu_resources.rs"),
         include_str!("../../shader/src/ryu_geometry.rs"),
@@ -238,6 +242,8 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         "7fef7aa1ea3a2295abb3cb35ebcaa70ea72bdd7c254c2d393d95626b50b352aa",
     )?;
     abi.push_str(BRIDGE);
+    crate::shader_groups::adapt_abi(&mut abi)?;
+    crate::job_plan::adapt_abi(&mut abi)?;
     // code_form() ignores comments. Use a real assignment in the ABI
     // module shared by the per-shader fingerprint and the chain version.
     abi.push_str(&format!("_FEO_SHADER_REVISION = '{}'\n", revision()));
@@ -270,7 +276,7 @@ from dmsh_abi import _feo_shader
 if _feo_shader('atomic', '_split_args', source='a, f(1,2)') != ['a', 'f(1,2)']:
     raise ValueError('Invalid Metal pass result')
 loader = ctypes.CDLL(sys.argv[2])
-for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_module_info', 'feo_module_pages', 'feo_module_output', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
+for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_module_info', 'feo_module_pages', 'feo_module_output', 'feo_sp_adjust', 'feo_frame_plan', 'feo_driver_build', 'feo_driver_build_free', 'feo_progress_open', 'feo_progress_apply', 'feo_progress_close', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
     getattr(loader, entry)
 "#,
         ])

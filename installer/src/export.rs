@@ -124,11 +124,14 @@ fn mac_input(name: &str) -> bool {
         // participate in the shader chain ID checked by the host.
         return name == "dm/ios/tools/ios_metal.py";
     }
-    // The Mac checks run against the installed adapters and the linked
-    // archive. Leave the upstream-only test suites and developer utilities
-    // in the pinned checkout, where their build inputs are available.
-    // The comparison harnesses read Python fixtures directly from the pin.
-    if name.starts_with("dm/tools/tests/") {
+    // The comparison harnesses read upstream tests from the pinned checkout.
+    // The parser fuzz corpus and harnesses are inputs to tools/tests.
+    // ampere_orin records and compares Linux GPU fixtures for gfx/tests.
+    // The Mac shader chain uses dmsh_ampere.py, outside that directory.
+    if name.starts_with("dm/tools/tests/")
+        || name.starts_with("dm/tools/fuzz/")
+        || name.starts_with("dm/gfx/tools/ampere_orin/")
+    {
         return false;
     }
     if let Some(fixture) = name.strip_prefix("dm/host/tests/") {
@@ -327,6 +330,9 @@ mod tests {
             "dm/tools/nx_extract/nx_extract.csproj",
             "dm/tools/nx_extract_bin/nx_extract",
             "dm/tools/tests/test_ci.py",
+            "dm/tools/fuzz/fuzz_shader_split.py",
+            "dm/tools/fuzz/corpus/romfs/magic-only.img",
+            "dm/gfx/tools/ampere_orin/compare.py",
             "dm/gfx/tests/t_unrelated.c",
             "dm/host/tests/t_unrelated.c",
             "dm/host/audio_input_ios.m",
@@ -348,6 +354,7 @@ mod tests {
         ];
         let kept = [
             "dm/fork_patches.txt",
+            "dm/gfx/tools/dmsh_ampere.py",
             "dm/host/audio_input_mac.m",
             "dm/ios/tools/ios_metal.py",
             "dm/mac/min_os.mk",
@@ -373,6 +380,7 @@ mod tests {
             fs::read_to_string(tree.join(".engine-files"))?,
             concat!(
                 ".engine-id\n.upstream-date\n.upstream-ref\ndm/fork_patches.txt\n",
+                "dm/gfx/tools/dmsh_ampere.py\n",
                 "dm/host/audio_input_mac.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n",
                 "dm/tools/nx_extract_bin/THIRD-PARTY-NOTICES.txt\n",
                 "scripts/build_ipa_from_nsp.py\n"
@@ -382,11 +390,19 @@ mod tests {
     }
 
     #[test]
-    fn omitted_mobile_blobs_are_still_verified() -> Result<()> {
+    fn omitted_blobs_are_still_verified() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let dirs = ["Sources", "framework", "tests/duo", "tools"];
-        for n in 1..=200 {
-            let name = format!("dm/ios/{}/fixture-{n}", dirs[n % dirs.len()]);
+        let dirs = [
+            "dm/ios/Sources",
+            "dm/ios/framework",
+            "dm/ios/tests/duo",
+            "dm/ios/tools",
+            "dm/tools/fuzz",
+            "dm/tools/fuzz/corpus",
+            "dm/gfx/tools/ampere_orin",
+        ];
+        for n in 1..=200 * dirs.len() {
+            let name = format!("{}/fixture-{n}", dirs[n % dirs.len()]);
             let entries = [(name.as_str(), "abc", 0o644)];
             let mut blob = format!("abc blob {n}\n{}\n", "x".repeat(n)).into_bytes();
             let expected = crate::hash(&blob);

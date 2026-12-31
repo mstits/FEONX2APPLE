@@ -238,7 +238,7 @@ fn read_record(path: &Path, size: usize, width: usize, offset: usize) -> Option<
     (data.len() == expected).then_some(data)
 }
 
-fn index(path: &Path, size: usize) -> Option<Vec<u64>> {
+pub(crate) fn index(path: &Path, size: usize) -> Option<Vec<u64>> {
     let data = read_record(path, size, 8, 16)?;
     if !data.starts_with(b"DMPSOIX2\x01\0\0\0")
         || data[12..16] != u32::try_from(size).ok()?.to_le_bytes()
@@ -534,28 +534,8 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     let keys = plan
         .entries
         .iter()
-        .map(|e| {
-            e.key
-                .as_deref()
-                .filter(|k| !k.is_empty())
-                .map(|k| -> Result<u64> {
-                    let k = k.trim();
-                    let unsigned = k.strip_prefix('+').unwrap_or(k);
-                    let digits = unsigned
-                        .strip_prefix("0x")
-                        .or_else(|| unsigned.strip_prefix("0X"))
-                        .unwrap_or(unsigned);
-                    // from_str_radix accepts a leading '+'. Reject a sign after
-                    // the prefix before the compiler can publish any archives.
-                    ensure!(
-                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_hexdigit()),
-                        "Invalid Metal pipeline key"
-                    );
-                    u64::from_str_radix(digits, 16).context("Invalid Metal pipeline key")
-                })
-                .transpose()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|e| crate::pso_records::key(e.key.as_deref()))
+        .collect::<Result<Vec<_>>>()?;
     let folder = if targets.len() == 1 && plan.size != 0 && req.platform == "macos" {
         plan.pw.as_ref().map(|pw| pw.join(&req.archs[0]))
     } else {

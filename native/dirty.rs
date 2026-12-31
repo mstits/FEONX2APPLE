@@ -1,4 +1,4 @@
-//! Read NVN texture change metadata. The C tracker keeps the pool pinned
+//! Read NVN texture change metadata. The tracker keeps the pool pinned
 //! through each scan and retains ownership of both append-only log rings.
 use std::{
     ffi::c_int,
@@ -6,13 +6,13 @@ use std::{
     sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence},
 };
 
-const ENTRIES: usize = 4096;
+pub(crate) const ENTRIES: usize = 4096;
 
 // Layout assertions on both sides of the FFI guard the atomic array stride.
 #[repr(C)]
 pub(crate) struct Entry {
-    seq: AtomicU64,
-    page: AtomicUsize,
+    pub(crate) seq: AtomicU64,
+    pub(crate) page: AtomicUsize,
 }
 const _: () = {
     assert!(size_of::<Entry>() == 16);
@@ -74,7 +74,7 @@ pub(crate) unsafe extern "C" fn feo_dirty_take(
 }
 
 /// # Safety
-/// The C tracker pins count initialized generation words for the whole call.
+/// The tracker pins count initialized generation words for the whole call.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn feo_dirty_any(
     generations: *const AtomicU64,

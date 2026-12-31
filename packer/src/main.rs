@@ -13,6 +13,8 @@ mod clear_storage;
 mod codec;
 mod container_inventory;
 mod derive;
+mod driver_lib;
+mod driver_modules;
 mod dump;
 mod dump_files;
 mod dump_image;
@@ -43,10 +45,12 @@ mod profile_programs;
 mod profile_writer;
 mod pso_archive;
 mod pso_batch;
+mod pso_build;
 mod pso_identity;
 mod pso_keys;
 mod pso_pairs;
 mod pso_planner;
+mod pso_records;
 mod regular;
 mod rewrite_plan;
 mod seen_shaders;
@@ -445,6 +449,10 @@ fn main() -> Result<()> {
         Some("versions") => versions::run(&paths()),
         Some("build-inputs") => build_inputs::run(&paths()),
         Some("build-plan") => build_plan::run(&paths()),
+        Some("pso-records") => pso_records::run(&paths()),
+        Some("pso-build") => pso_build::run(&paths()),
+        Some("driver-lib") => driver_lib::run(&paths()),
+        Some("driver-modules") => driver_modules::run(&paths()),
         Some("metal-jobs") => metal_jobs::run(&paths()),
         Some("build-reuse") => build_reuse::run(&paths()),
         Some("profile-programs") => profile_programs::run(&paths()),

@@ -21,7 +21,7 @@ if installed:
             calls[name] += 1
             return run(*args)
         setattr(_feo_shader,name,f)
-    for name in ('pixel','reads','local'): watch(name)
+    for name in ('pixel','reads','job'): watch(name)
 source=(tools/'dmsh_build.py').read_text()
 need = {'job_for','unity_acescc_lut','early_fragment_tests','early_killer','early_flag',
         'kills_pixels','ps_omap','partner_reads'}
@@ -29,11 +29,6 @@ for node in ast.parse(source).body:
     if isinstance(node,ast.FunctionDef) and node.name in need:
         exec(compile(ast.Module([node],[]),'dmsh_build.py','exec'))
 FACTS={}
-# Stub mesh layout decisions only. job_for still reads the task SPH and
-# computes its own 'lmem', writes instructions, strips the header and sets arch.
-dmsh_meshstage.info = lambda ctl, code: dict(kind='ts', threads=4)
-dmsh_meshstage.memory = lambda mesh: ({},8)
-dmsh_meshstage.own_shared = lambda code: False
 PAIRS={'mesh':['ps','extra']}
 loc={'ps'}
 def rec_of(key): return 'ps',rec
@@ -70,10 +65,14 @@ for i in range(512):
     rows=[fields(control,header),fields(bytes(control),memoryview(header)),
           fields(control[:i%93],header[:i%81]),job('ps',rec),partner_reads('mesh')]
     if ampere:
-        rows.append(job('ts',rec))
+        task = bytearray(rec)
+        pos = 0x38 + len(body)
+        task[pos+0x56] = 6
+        struct.pack_into('<3H',task,pos+0x58,4,i*32,0)
+        rows.append(job('ts',bytes(task)))
     digest.update(json.dumps(rows,sort_keys=True).encode())
 if installed:
-    assert calls['pixel'] == 512*16 and calls['reads']==512 and calls['local']==256, calls
+    assert calls['pixel'] == 512*15 and calls['reads']==512 and calls['job']==768, calls
     for size in range(56):
         try: _feo_shader.reads(bytes(size))
         except IndexError: pass

@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 pub fn apply(tree: &Path, unit: &str) -> Result<()> {
     let host = tree.join("dm/host");
     match unit {
-        "audio" => audio(&host),
+        "audio" => audio(&host, true),
         "video" => video(&host),
         _ => bail!("Unknown media unit {unit}"),
     }
@@ -81,16 +81,15 @@ void md_rgba(const vpx_image_t *im, uint8_t *dst, int w, int h) {
 }
 "#;
 
-fn audio(host: &Path) -> Result<()> {
+pub(crate) fn device(tree: &Path) -> Result<()> {
+    audio(&tree.join("dm/host"), false)
+}
+
+fn audio(host: &Path, compare_renderer: bool) -> Result<()> {
     let device_path = host.join("hle_audio.c");
-    let renderer_path = host.join("hle_audren.c");
     let mut device = pinned(
         &device_path,
         "98b0dd9bbde7cff979954715cdf3ff223534802990bc0cc48efd2c4873f0fbb3",
-    )?;
-    let mut renderer = pinned(
-        &renderer_path,
-        "6ec76b6b1695782c92e511042b139b9243406d8f2810a4a1466febd6927a5779",
     )?;
     let include = r#"#include "hle.h""#;
     replace(&mut device, include, &format!("{include}\n{DEVICE_ABI}"))?;
@@ -129,6 +128,16 @@ fn audio(host: &Path) -> Result<()> {
         "        const float *in = data;\n        for (size_t i = 0; i < n; i++)",
         "    } else memcpy(k->pcm",
         "        feo_audio_pcm(data, k->pcm, n);\n",
+    )?;
+    // The old renderer is adapted only for the reference comparison.
+    if !compare_renderer {
+        fs::write(device_path, device)?;
+        return Ok(());
+    }
+    let renderer_path = host.join("hle_audren.c");
+    let mut renderer = pinned(
+        &renderer_path,
+        "6ec76b6b1695782c92e511042b139b9243406d8f2810a4a1466febd6927a5779",
     )?;
     splice(
         &mut renderer,

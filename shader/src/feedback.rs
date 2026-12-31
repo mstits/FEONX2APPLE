@@ -12,7 +12,7 @@ const FIRST_BUFFER: usize = 8;
 
 // Invalid count bytes can be as large as 255. Keep the entire last slice
 // for the upstream diagnostic, but never read past the supplied control.
-fn layout(control: &[u8]) -> Result<Value> {
+pub(crate) fn layout(control: &[u8]) -> Result<Value> {
     ensure!(
         (0x6e4..=0x75b).contains(&control.len()),
         "Invalid feedback control length"
