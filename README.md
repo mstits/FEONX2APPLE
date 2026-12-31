@@ -12,7 +12,9 @@ Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnati
 
 The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust packer handles unencrypted NUP v1 files and extracted folders, including filesystem surveys and image reuse. It does not implement LibHac as a general library. The [shader translator](translator/src) now links Rust into Ryujinx. Its remaining C# code compiles to native arm64 during setup. SPIRV-Cross and native codecs remain separate dependencies.
 
-On the M4 Max we count what the finished executable actually links. The latest package check found **44 first-party C-family units** and four assembly objects. It verified **293 Rust entry points** and 23 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+On the M4 Max we count what the finished executable actually links. The latest package check found **36 first-party C-family units** and four assembly objects. It verified **315 Rust entry points** and 27 registration tables. These are different measurements. A partially ported C file still counts until its object disappears from the host.
+
+Rust now owns host startup, runtime module registration, resolver requests, network security service dispatch, utility services, guest heap allocation, compression job coordination and the AV1 decoder interface. Apple still supplies TLS and VideoToolbox. The AV1 software decoder is dav1d.
 
 The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projects or checks for the iPhone SDK. The only file installed under `dm/ios/` is `tools/ios_metal.py`. Mac shader tools import it and its contents contribute to the shader version.
 

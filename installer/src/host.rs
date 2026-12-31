@@ -4,6 +4,66 @@ use regex::Regex;
 // Pinned before any rewrite, including headers consumed by multiple call sites.
 const PINS: &[(&str, &str)] = &[
     (
+        "third_party/dav1d/include/dav1d/picture.h",
+        "66680595e5c6686395073ce55a5dc123369daa7d2f2a0c6df9a13ce8cfb57e17",
+    ),
+    (
+        "third_party/dav1d/include/dav1d/headers.h",
+        "3349f02ca7ebc5a09d9a623f83b820769903f86313638a9277b930cdd8071fe8",
+    ),
+    (
+        "third_party/dav1d/include/dav1d/dav1d.h",
+        "dbc211a0f5480d8c38877dc18380fbd7cd6bb8375ac49a599e0c6e5f5e3ae15e",
+    ),
+    (
+        "third_party/dav1d/include/dav1d/data.h",
+        "283e79ba35c3f90083d68f729a82a3d3625945c0776de5e87b4c081f0296a529",
+    ),
+    (
+        "third_party/dav1d/include/dav1d/common.h",
+        "ad1524155895b430df57b1b418564995999af8c1712fadd3b9708c3672413937",
+    ),
+    (
+        "host/ssl_backend.h",
+        "c1ad1a4ced093168f8078b3ab1485269ba11a1b7dede2cfcc841b684da72f974",
+    ),
+    (
+        "host/hle_uemalloc.c",
+        "74a1d95bfbac5e8689f1aad78635f73c1747ce33bd8a092b77dc23223247671b",
+    ),
+    (
+        "host/hle_ssl.c",
+        "177d995abda8ee950d52c77a1d25710e78bce5c9ad6efbf36054699f88be2443",
+    ),
+    (
+        "host/hle_ro.c",
+        "fbfe9cc5bb45ee329a8996192ad9267a1247e08877c4621e256f6e0b8280fb3d",
+    ),
+    (
+        "host/hle_oodle.c",
+        "7484bdb56a68d89e20749a3828366f5cb3c9443768af87b6af86e28500e7de43",
+    ),
+    (
+        "host/hle_net_resolve.c",
+        "acd32e22178dbb7f3ef4d1936ae9f20b1308c4ea2306c71687f2629e995617b9",
+    ),
+    (
+        "host/hle_movie_vt.h",
+        "8996b8f091ce93505d96c8a0258aafb4bac7bee562eaa96878841364e5246743",
+    ),
+    (
+        "host/hle_movie_av1.h",
+        "c7c50b5aecbf7b9b5ea5076db79746856d3f30a36ad4f53d655335c555f70b39",
+    ),
+    (
+        "host/hle_movie_av1.c",
+        "639cb45de7d5def32804981c8f7d8baebe0656b6fb806dc2e003f007eb6155a2",
+    ),
+    (
+        "host/hle_misc.c",
+        "1112755f6002ab657ce8d370e4fcc489743d21b752ddebc0ce959b944dfd6b29",
+    ),
+    (
         "host/hle_fpslock.c",
         "7dfc120d4dd81ef16121dee6f2c7709033e20ea312a98943d52b6a7ee9740661",
     ),
@@ -845,17 +905,6 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     for unit in PARTS {
         adapt(tree, unit).with_context(|| format!("Adapting {unit}"))?;
     }
-    // Start the optional descriptor sampler only in the executable. A
-    // constructor on the Rust archive would also start it in GPU-only dylibs
-    // that have no host logger and may be unloaded while it is running.
-    let entry = host.join("main.c");
-    let mut source = fs::read_to_string(&entry)?;
-    replace(
-        &mut source,
-        "int main(int argc, char **argv) {",
-        "int main(int argc, char **argv) {\n    extern void feo_fdstat_init(void);\n    feo_fdstat_init();",
-    )?;
-    fs::write(entry, source)?;
     // Worker stacks are offsets in the current ARM32 auxiliary pool. Drop
     // cached offsets before that pool is reused by a new guest.
     let arm32 = host.join("hle_arm32.c");
@@ -1003,7 +1052,7 @@ _Static_assert(sizeof(motion_map) == 32 && sizeof(motion_state) == 76 &&
         &mut text,
         "-lc++ $(HOST_FRAMEWORKS)",
         &format!(
-            "{archive} {} -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
+            "{archive} {} -Wl,-e,_feo_host_main -Wl,-dead_strip -lc++ $(HOST_FRAMEWORKS)",
             required_symbols()
                 .map(|(name, _)| format!("-Wl,-u,_{name}"))
                 .collect::<Vec<_>>()

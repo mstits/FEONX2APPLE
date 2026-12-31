@@ -48,6 +48,8 @@ mod gpu_keep;
 mod guest_thread;
 mod haptics;
 mod hid_service;
+#[cfg(feo_host_msl)]
+mod host_entry;
 mod input;
 mod input_stream;
 mod irs_service;
@@ -68,9 +70,13 @@ mod metal_library;
 mod mic;
 #[cfg(feo_host_msl)]
 mod mic_usb;
+#[cfg(feo_host_msl)]
+mod misc;
 mod mixer;
 #[cfg(feo_host_msl)]
 mod mod_overlays;
+#[cfg(feo_host_msl)]
+mod movie_av1;
 mod msl_mount;
 #[cfg(feo_host_msl)]
 mod nv_bridge;
@@ -79,6 +85,8 @@ mod nvn_capture;
 mod oe;
 #[cfg(feo_host_msl)]
 mod offline;
+#[cfg(feo_host_msl)]
+mod oodle;
 #[cfg(feo_host_msl)]
 mod os_host;
 mod pacing;
@@ -90,6 +98,10 @@ mod profile;
 mod profile_db;
 mod reflection;
 mod renderer;
+#[cfg(feo_host_msl)]
+mod resolve;
+#[cfg(feo_host_msl)]
+mod ro;
 mod romfs;
 #[cfg(feo_host_msl)]
 mod save_location;
@@ -104,6 +116,8 @@ mod sf_host;
 #[cfg(feo_host_msl)]
 mod shader_chain;
 #[cfg(feo_host_msl)]
+mod ssl;
+#[cfg(feo_host_msl)]
 mod stack_alloc;
 #[cfg(feo_host_msl)]
 mod sysprof;
@@ -113,6 +127,8 @@ mod time_service;
 mod touch;
 #[cfg(feo_host_msl)]
 mod ue_cvar;
+#[cfg(feo_host_msl)]
+mod uemalloc;
 #[cfg(feo_host_msl)]
 mod vi_host;
 mod video;
