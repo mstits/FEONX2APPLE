@@ -31,7 +31,7 @@ fn same(a: &Path, b: &Path, buffer: &mut [u8]) -> Result<bool> {
 
 // A pre-existing version can contain obsolete modules. Reject foreign trees,
 // links and nested folders before a swap could retire them with the old code.
-fn same_modules(old: &Path, next: &Path, buffer: &mut [u8]) -> Result<bool> {
+pub(crate) fn same_modules(old: &Path, next: &Path, buffer: &mut [u8]) -> Result<bool> {
     let mut old_entries = old.read_dir()?.peekable();
     if old_entries.peek().is_none() {
         return Ok(false);

@@ -57,6 +57,10 @@ Rust reads Metal library declarations, selects render and compute functions, wri
 
 Compiler batches, sparse retries and script-only runs publish the plan in one Rust call. The main build still requests a Python mapping when it needs the descriptors for cache decisions. Rust normalizes library paths and computes keys for all requested architectures together. A library move can reuse an archive. A changed function, descriptor, attachment or toolchain must invalidate it. Keep Python's field order and escapes for compiler files and its sorted keys for archive identity. Python still schedules compiler batches, handles retries and calls Apple's compiler and linker.
 
+Rust checks Mac SDK versions and native compiler tools, preserves explicit worker limits and selects work, output and scratch folders. Scratch cleanup checks the folder owner, process and directory identity. Redirected scratch roots are refused except for the system aliases under `/tmp` and `/var`. Python still supplies filesystem type and free capacity for the automatic scratch decision.
+
+For extracted folders, matching an existing build reads the 16-byte ID from each candidate's main executable. The old lookup copied whole module directories into scratch. The Rust driver helpers also check module architecture, report compatibility with registered profiles and resolve related programs from ordered profile search roots. The shared ExeFS staging path still runs when the modules themselves are needed.
+
 Run these checks after setup.
 
 ```sh
@@ -64,6 +68,7 @@ cargo test --locked -p feo-pack
 cargo test --locked --release -p feo-install --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
+cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/driver.sh
 cargo test --locked --release -p feo-install --test pso_pairs --test pso_planner --test pso_identity --test pso_keys --test pso_archive -- --ignored --nocapture

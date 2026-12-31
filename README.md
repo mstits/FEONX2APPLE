@@ -25,7 +25,7 @@ We compare Rust replacements with the pinned implementation using synthetic inpu
 ### How a build works
 
 1. The Rust launcher checks the input and starts a separate build process.
-2. The Python driver coordinates the remaining upstream tools. The Rust packer discovers inputs, selects a version and language, plans modules, writes or derives profiles and streams the game's filesystem into an image. It also compares shader tables and manages the Mac shader cache. Rust checks compressed texture headers and calculates build fingerprints.
+2. The Python driver coordinates the remaining upstream tools. Rust checks the SDK and compiler tools, selects build and scratch directories, sets a default worker count and checks which modules can be reused. It discovers inputs, selects a version and language, resolves sibling programs, writes or derives profiles and streams the game's filesystem into an image. Rust also checks texture headers, compares shader tables and manages the Mac shader cache.
 3. Upstream tools rewrite guest modules and translate shaders. For optional pipeline precompilation, Rust asks Metal for the Mac's GPU architecture, selects render and compute pipelines, writes compiler plans, calculates archive cache keys and builds lookup indexes. Python still coordinates Apple's compiler. Rust checks the resulting archives, then assembles, signs and verifies the app.
 4. The app starts through the Rust runner. The runner validates its profile and save location, then hands control to the native host. The packaged app contains no Python interpreter or scripts.
 
@@ -107,6 +107,7 @@ After setup, run these additional checks on a Mac with Metal and a default audio
 cargo test --locked -p feonx2apple -- --include-ignored
 cargo test --locked --release -p feo-install --test package --test runner --test selection --test dump_image --test versions --test shader_keys -- --ignored --nocapture
 cargo test --locked -p feo-install --bin feo-install -- --include-ignored
+cargo test --locked --release -p feo-install --test build_inputs --test build_reuse --test build_scheduler --test build_space --test profile_programs -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test mac_export --test mac_driver --test profile_guess --test profile_writer --test languages -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test derive --test existing_build --test fingerprints --test mac_manifest --test module_plan --test nacp_meta --test obsolete --test seen_shaders --test shader_cache --test shader_rows -- --ignored --nocapture
 native/checks/host.sh

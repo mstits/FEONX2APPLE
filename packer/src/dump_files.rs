@@ -112,7 +112,17 @@ pub(crate) fn stage(src: &Path, out: &Path) -> Result<Npdm> {
         );
     }
     let exefs = out.join("ExeFS");
-    fs::create_dir(&exefs)?;
+    stage_modules(src, &exefs)?;
+
+    // Use the staged NPDM, so the metadata choice matches the copied code.
+    // An unrecognized NPDM falls back to the standard control directory.
+    let npdm = read_npdm(&exefs.join("main.npdm"))?;
+    stage_control(src, out, npdm.id().is_ok_and(|id| id >> 56 == 4))?;
+    Ok(npdm)
+}
+
+pub(crate) fn stage_modules(src: &Path, exefs: &Path) -> Result<()> {
+    fs::create_dir(exefs)?;
     for entry in files::children(&src.join("exefs"))? {
         let name = entry.file_name().unwrap();
         if name.as_encoded_bytes().starts_with(b".") || entry.symlink_metadata()?.is_dir() {
@@ -121,11 +131,7 @@ pub(crate) fn stage(src: &Path, out: &Path) -> Result<Npdm> {
         files::transfer(&entry, &exefs.join(name))?;
     }
 
-    // Use the staged NPDM, so the metadata choice matches the copied code.
-    // An unrecognized NPDM falls back to the standard control directory.
-    let npdm = read_npdm(&exefs.join("main.npdm"))?;
-    stage_control(src, out, npdm.id().is_ok_and(|id| id >> 56 == 4))?;
-    Ok(npdm)
+    Ok(())
 }
 
 pub(crate) fn stage_control(src: &Path, out: &Path, ounce: bool) -> Result<()> {

@@ -1,6 +1,10 @@
 //! Install a verified game host without editing the pinned engine checkout.
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("FEONX2APPLE requires Apple silicon macOS");
+mod build_inputs;
+mod build_reuse;
+mod build_scheduler;
+mod build_space;
 mod compiler;
 mod controls;
 mod derive;
@@ -20,6 +24,7 @@ mod module_plan;
 mod nacp_meta;
 mod nup_label;
 mod profile_guess;
+mod profile_programs;
 mod profile_writer;
 mod pso;
 mod pso_archive;
