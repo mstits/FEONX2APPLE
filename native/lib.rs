@@ -331,6 +331,22 @@ mod metal_manifest;
 #[cfg(feo_host_msl)]
 mod metal_mdx;
 #[cfg(feo_host_msl)]
+mod metal_next_compute;
+#[cfg(feo_host_msl)]
+mod metal_next_pipeline;
+#[cfg(feo_host_msl)]
+mod metal_next_present;
+#[cfg(feo_host_msl)]
+mod metal_next_read;
+#[cfg(feo_host_msl)]
+mod metal_next_replay;
+#[cfg(feo_host_msl)]
+mod metal_next_shader;
+#[cfg(feo_host_msl)]
+mod metal_next_submit;
+#[cfg(feo_host_msl)]
+mod metal_next_texture;
+#[cfg(feo_host_msl)]
 mod metal_ops;
 #[cfg(feo_host_msl)]
 mod metal_pack;

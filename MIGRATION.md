@@ -18,11 +18,11 @@ The package test counts linked first-party C-family files and all staged Python 
 
 | Installed source | [PR #23](https://github.com/mstits/FEONX2APPLE/pull/23) lines | Current lines | Lines removed, net |
 | --- | ---: | ---: | ---: |
-| Linked C-family, 8 files → 5 | 53,103 | 25,409 | 27,694 |
-| Python, 273 files → 272 | 84,578 | 82,730 | 1,848 |
+| Linked C-family, 8 files → 5 | 53,103 | 24,457 | 28,646 |
+| Python, 273 files → 270 | 84,578 | 81,900 | 2,678 |
 | C#, 194 files → 0 | 27,085 | 0 | 27,085 |
 
-Objective-C accounted for 47,050 lines in five linked files at PR #23. It now accounts for 19,356 lines, a 58.9% reduction. The Metal renderer accounts for 19,269 of those lines. The other 87 lines handle Core Haptics exceptions.
+Objective-C accounted for 47,050 lines in five linked files at PR #23. It now accounts for 18,404 lines, a 60.9% reduction. The Metal renderer accounts for 18,317 of those lines. The other 87 lines handle Core Haptics exceptions.
 
 The fork tracks two production C-family files, the exception guard and the SPIRV-Cross adapter. The installer also contains templates for adapting the pinned C-family files. The linked counts exclude headers, includes, test doubles and comparison programs. The separate engine checkout keeps its own sources, binaries and attribution. The staged runtime also keeps some reference sources, including `front_mac.m` and `hle_gl.m`. Neither file contributes an object to the host.
 
@@ -79,13 +79,25 @@ All 591 implemented NVN operations now enter Rust. Another 15 entries are empty 
 
 `nvnQueuePresentTexture` now transfers presentation receipts under the acquire lock and releases tickets after unlocking. Rust tracks display cadence, crop and frame statistics. `nvnMemoryPoolMapVirtual` chooses between aliasing and sparse storage, waits for GPU writes when needed and checks the mapping again after the wait. A failed first alias leaves the memory reservation available for a later partial mapping. The mapping comparison checks 1,280 such retries. Rust manages the VM reservations, page mappings, sparse backing, upload callbacks, command recording and scheduling. Pending retirements drop their pool pointer before a reservation is freed. Timer scans take the same lock as teardown.
 
-The Rust Metal renderer handles command scanning and replay, submission, attachment and scissor setup, argument buffers, texture aliases and hazards, pipeline descriptors, archive preparation, indirect draws, compute dispatch, screenshots and presentation timing. Objective-C still owns parts of encoder setup, object lifetimes, callbacks and shared state. The `metal_driver_pr23` test stage exposes the earlier renderer for comparisons with the new Rust routines. Production runs the complete adapter.
+The Rust Metal renderer handles command scanning and replay, submission, attachment and scissor setup, argument buffers, texture aliases and hazards, pipeline descriptors, archive preparation, indirect draws, compute dispatch, screenshots and presentation timing. Objective-C still owns parts of encoder setup, object lifetimes, callbacks and shared state. The `metal_driver_pr23` and `metal_driver_pr25` test stages preserve earlier renderer bodies for comparison. Production runs the complete adapter.
+
+The Mac build compiles `nvn_mtl.m` with `-Werror`. Render and compute argument bindings use the common `MTL4CommandEncoder` protocol. The geometry cache stores either the compiled pipeline or its missing-value sentinel as an Objective-C object. These changes resolved 13 encoder and two cache type warnings on the M4 Max build.
+
+To test command completion, uploads, copies and readback on Apple silicon after setup, run
+
+```sh
+native/checks/metal_next_submit.sh
+MTL_DEBUG_LAYER=1 native/checks/metal_next_texture.sh --metal
+MTL_DEBUG_LAYER=1 native/checks/metal_next_present.sh --metal
+```
 
 Rust implements the OpenGL and Vulkan host backends. The installer verifies both registration tables in the linked host. The Vulkan encoder embeds two Metal shader sources from the verified export. Offscreen tests exercise draws, texture uploads, dispatch, clears and teardown.
 
 The Rust front end controls live Settings, preferences, the Metal HUD, FPS display, focus, window and screen state, HDR, controller prompts, screenshots and text input. Rust sets up the window and display layer, keyboard shortcuts, observers, main menus, the optional catalog and file picker. Rust now owns the Cocoa run loop and utility panel as well. Keep the C++ SPIRV-Cross and Objective-C Core Haptics exception handlers on the foreign side of the Rust boundary. Their tests exercise both normal calls and exception recovery.
 
 ## Game preparation
+
+Both the production and test Makefiles in the Mac export use `feo-compile` for the ARM32 bridge table and the host Metal libraries. The installer omits the two Python generators. The pinned engine retains them for comparison. The Rust shader worker handles CC4, MDB1 and LSPK indexes and the IDRK, LNK and databin readers. Python still calls the worker and supplies external decompression callbacks where required.
 
 Rust plans add-ons, sibling programs, mods, version selection, shader capture and cache recovery. Conflicting cache databases now stop migration before either file can overwrite the other. The extractor also rejects output names that point back to the source image, including hard links. Python retains the live package handle, virtual filesystem callbacks and some publication steps.
 

@@ -89,6 +89,7 @@ mod metal_driver;
 mod metal_helpers;
 mod metal_jobs;
 mod metal_ops;
+mod metal_protocols;
 mod mixer;
 mod module_info;
 mod module_load;
@@ -195,6 +196,7 @@ mod split_decomp;
 mod split_effects;
 mod split_falcom;
 mod split_godot;
+mod split_indexed;
 mod split_loose;
 mod split_lzx;
 mod split_mt;
@@ -322,6 +324,7 @@ const PARTS: &[&str] = &[
     "metal_ops",
     "kbd_mac",
     "metal_driver",
+    "metal_geometry",
     "nvn_objects",
     "nvn_runtime",
     "vk_encode",
@@ -350,6 +353,8 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         "metal_ops" => metal_ops::apply(tree),
         "kbd_mac" => kbd_mac::apply(tree),
         "metal_driver" => metal_driver::apply(tree),
+        "metal_geometry" => metal_protocols::geometry(tree),
+        "metal_driver_pr25" => metal_driver::apply_pr25(tree),
         "metal_driver_pr23" => metal_driver::apply_reference(tree),
         "nvn_objects" => nvn_objects::apply(tree),
         "nvn_runtime" => nvn_runtime::apply(tree),

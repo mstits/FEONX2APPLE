@@ -72,7 +72,7 @@ static uint64_t g_img_gen[7], g_as_gen[7], g_args_gen[7], g_args_bind_gen[7], g_
 static uint64_t g_ubo_sgen[7][16], g_ssbo_sgen[7][16], g_tex_sgen[7][256], g_samp_sgen[7][128], g_args_wrote[7];
 static uint64_t g_stat_args_patch, g_stat_args_reuse, g_dummy_tex_rid[10][4], g_srid_g[512];
 static int g_pc_rep_tp, g_rmu; static void *g_sbq_cur_tab;
-static id<MTLCommandEncoder> g_enc;
+static id<FEO_AB_ENCODER> g_enc;
 static id<MTLBuffer> object;
 static _Alignas(16) uint8_t arena[32768], old[512], lengths[768];
 static uint64_t calls[128]; static unsigned used, count, flags;
@@ -192,7 +192,7 @@ int feo_m5_sample(NvShader *sh, int st, const nvn_rbind *b, void *samples) {
         default: return 0;
     }
 }
-static int encode_args_full(__unsafe_unretained id<MTLCommandEncoder> en, __unsafe_unretained NvShader *sh, int stage, int vertex, const rt_argument_values *rt);
+static int encode_args_full(__unsafe_unretained id<FEO_AB_ENCODER> en, __unsafe_unretained NvShader *sh, int stage, int vertex, const rt_argument_values *rt);
 #include "encoder.h"
 
 #define EMIT(value) fwrite(&(value),sizeof(value),1,stdout)
@@ -301,7 +301,9 @@ for side in metal_driver_pr23 metal_driver; do
             set -- +nightly -Zsanitizer=address -Coverflow-checks=yes
         fi
     fi
-    "${CC:-clang}" $clang_san -fobjc-arc -mcpu="$cpu" -O2 -Wall -Werror -Wno-ignored-attributes -Wno-unused-function \
+    encoder=MTLCommandEncoder
+    if [ "$side" = metal_driver ]; then encoder=MTL4CommandEncoder; fi
+    "${CC:-clang}" $clang_san -DFEO_AB_ENCODER="$encoder" -fobjc-arc -mcpu="$cpu" -O2 -Wall -Werror -Wno-ignored-attributes -Wno-unused-function \
         -Wno-unused-variable -Wno-unused-but-set-variable -I"$work" -I"$nvn" -I"$nvn/include" -c "$work/fixture.m" -o "$work/$side.o"
     if [ "$side" = metal_driver ]; then
         set -- "$@" --cfg port

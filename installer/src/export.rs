@@ -175,6 +175,8 @@ fn mac_input(name: &str) -> bool {
         "dm/mac/Launcher.swift"
             | "dm/mac/launcher.c"
             | "dm/mac/pack_app.py"
+            | "dm/tools/gen_arm32_bridges.py"
+            | "dm/gfx/tools/host_msl.py"
             | "dm/host/audio_input_ios.m"
             | "dm/host/ios_audio_session.h"
             | "scripts/push_romfs.sh"
@@ -345,6 +347,8 @@ mod tests {
             "dm/mac/Launcher.swift",
             "dm/mac/launcher.c",
             "dm/mac/pack_app.py",
+            "dm/tools/gen_arm32_bridges.py",
+            "dm/gfx/tools/host_msl.py",
             "dm/tools/lint_python.py",
             "dm/tools/nx_extract/Program.cs",
             "dm/tools/nx_extract/nx_extract.csproj",

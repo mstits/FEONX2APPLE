@@ -4,6 +4,10 @@
 //! counters. Foundation results cross the boundary at +0. Only queued work
 //! retains descriptors across calls, and workers release them after use.
 
+// The offline exporter uses the same validated rows and renderer callbacks.
+#[path = "metal_next_binding.rs"]
+mod next_binding;
+
 use crate::metal_helpers::{Map, nvn_hm_clear, nvn_hm_get, nvn_hm_put};
 use crate::metal_library::{
     Id, Owned, objc_getClass, objc_msgSend, sel_registerName, send, string,

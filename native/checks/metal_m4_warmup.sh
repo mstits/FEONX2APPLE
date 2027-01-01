@@ -14,7 +14,9 @@ stage="$work/dm/gfx/nvn"
 mkdir -p "$stage"
 for adapter in metal_driver_pr23 metal_driver; do
     cp "$nvn/nvn_mtl.m" "$stage/"
-    for part in formats metal_ops "$adapter"; do
+    stage_adapter=$adapter
+    if [ "$adapter" = metal_driver ]; then stage_adapter=metal_driver_pr25; fi
+    for part in formats metal_ops "$stage_adapter"; do
         "$install" adapt "$part" "$work"
     done
     cp "$stage/nvn_mtl.m" "$work/$adapter.m"
@@ -48,7 +50,7 @@ cat > "$work/harness.m" <<'OBJC'
 @implementation NvShader @end
 #include "nvn_pso_skey.h"
 void dm_log(const char *fmt, ...) {
-    va_list args; va_start(args, fmt); vprintf(fmt, args); va_end(args); puts("");
+    va_list args; va_start(args, fmt); flockfile(stdout); vprintf(fmt, args); puts(""); funlockfile(stdout); va_end(args);
 }
 #define MLOG(...) dm_log("[dm] [nvn-mtl] " __VA_ARGS__)
 OBJC

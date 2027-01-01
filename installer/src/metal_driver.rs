@@ -240,7 +240,7 @@ pub fn apply_reference(tree: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn apply(tree: &Path) -> Result<()> {
+fn pr25(tree: &Path) -> Result<String> {
     let mut src = reference(tree)?;
     metal_m1::apply(&mut src)?;
     m2_pkg::apply(&mut src)?;
@@ -259,6 +259,43 @@ pub fn apply(tree: &Path) -> Result<()> {
     m6_targets::apply(&mut src)?;
     apply_m7(&mut src)?;
     m8::apply(&mut src)?;
+    Ok(src)
+}
+
+// Differential tests load the last version before the Metal 4 protocol changes.
+pub fn apply_pr25(tree: &Path) -> Result<()> {
+    fs::write(tree.join("dm/gfx/nvn/nvn_mtl.m"), pr25(tree)?)?;
+    Ok(())
+}
+
+#[path = "metal_next_binding.rs"]
+mod next_binding;
+#[path = "metal_next_compute.rs"]
+mod next_compute;
+#[path = "metal_next_pipeline.rs"]
+mod next_pipeline;
+#[path = "metal_next_present.rs"]
+mod next_present;
+#[path = "metal_next_replay.rs"]
+mod next_replay;
+#[path = "metal_next_shader.rs"]
+mod next_shader;
+#[path = "metal_next_submit.rs"]
+mod next_submit;
+#[path = "metal_next_texture.rs"]
+mod next_texture;
+
+pub fn apply(tree: &Path) -> Result<()> {
+    let mut src = pr25(tree)?;
+    crate::metal_protocols::bindings(&mut src)?;
+    next_submit::apply(&mut src)?;
+    next_texture::apply(&mut src)?;
+    next_shader::apply(&mut src)?;
+    next_pipeline::apply(&mut src)?;
+    next_binding::apply(&mut src)?;
+    next_replay::apply(&mut src)?;
+    next_compute::apply(&mut src)?;
+    next_present::apply(&mut src)?;
     fs::write(tree.join("dm/gfx/nvn/nvn_mtl.m"), src)?;
     Ok(())
 }

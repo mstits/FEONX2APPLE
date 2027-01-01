@@ -26,6 +26,7 @@ pub(crate) fn adapt(script: &mut String) -> Result<()> {
     crate::split_effects::adapt(script)?;
     crate::split_falcom::adapt(script)?;
     crate::split_godot::adapt(script)?;
+    crate::split_indexed::adapt(script)?;
     crate::split_loose::adapt(script)?;
     crate::split_lzx::adapt(script)?;
     crate::split_mt::adapt(script)?;

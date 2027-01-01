@@ -13,7 +13,7 @@ nvn=engine/dm/gfx/nvn
 stage="$work/dm/gfx/nvn"
 mkdir -p "$stage"
 cp "$nvn/nvn_mtl.m" "$stage/"
-for part in formats metal_ops metal_driver; do
+for part in formats metal_ops metal_driver_pr25; do
     "$install" adapt "$part" "$work"
 done
 set --

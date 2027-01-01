@@ -488,7 +488,48 @@ fn main() {
     }
 
     check_colors(&mut emit);
+    check_state_changes(&mut emit);
     check_links(&mut emit);
+}
+
+// A narrower channel mask is redundant only until another state change.
+// Exercise re-expansion, program binding and viewport changes in the same
+// stream as fixed-size pool records. The pin supplies all eleven results.
+fn check_state_changes(emit: &mut impl FnMut([u64; 11])) {
+    for seed in 0..256u32 {
+        let mut c = Case::new(seed);
+        c.p[0] |= 1 << 22;
+        c.p[9..11].fill(32);
+        c.p[14] = 0x0f | seed;
+        c.p[21] = 255;
+        c.p[23] = 0x5555_5555u32.rotate_left(seed);
+        let mut list = List::default();
+        for i in 0..4 {
+            let channels = [seed, 0, 0xff, seed << 8][i];
+            list.record(15, &[pair(2, channels)]);
+            list.scissor(i as i32, 0, 24, 32);
+            for _ in 0..(seed & 7) {
+                list.record(29, &[0]);
+            }
+            list.draw(4);
+            let mut prefix = List(list.0.clone());
+            prefix.end();
+            emit(c.run(&prefix, None));
+            list.viewport([0., 0., (seed % 32 + 1) as f32, 24.]);
+            let program = if i % 2 == 0 {
+                0
+            } else {
+                (unsafe { pass_program() }) as u64
+            };
+            list.record(14, &[program, 1 + u64::from(seed % 3)]);
+            list.record(15, &[pair(2, channels)]);
+            list.draw(4);
+        }
+        list.rt(3, true);
+        list.draw(4);
+        list.end();
+        emit(c.run(&list, None));
+    }
 }
 
 fn check_colors(emit: &mut impl FnMut([u64; 11])) {

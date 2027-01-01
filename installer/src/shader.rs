@@ -95,6 +95,21 @@ const PASSES: &[Pass] = &[
         adapt_reflect,
     ),
     (
+        "lspk.py",
+        "099919bf046ba780efcd54f4c0f2f8c5ccd69a6ef850322ea174e6aebd73228d",
+        crate::split_indexed::lspk,
+    ),
+    (
+        "mvgl.py",
+        "ca3500427348b3ece57a4efd35b8982f2e23623a461f4510b4a6a9e90ef2729f",
+        crate::split_indexed::mvgl,
+    ),
+    (
+        "ttdat.py",
+        "55a162c95752791fbd096fcd6e4d4a5ccdf5a6a85f100ac1bda97a429d6cbcc9",
+        crate::split_indexed::ttdat,
+    ),
+    (
         "unityfs.py",
         "986e022febcf2efac9b68cfca6640b7c15e5b1e783473501c7faf4a645ecdd6e",
         crate::split_unity::helpers,
@@ -422,6 +437,9 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         if !matches!(
             file,
             "shader_split.py"
+                | "lspk.py"
+                | "mvgl.py"
+                | "ttdat.py"
                 | "unityfs.py"
                 | "c1_guard.py"
                 | "cb_extent.py"

@@ -274,7 +274,30 @@ During the Vulkan port, a local M4 Max comparison used the same optimized SPIRV-
 
 ### Metal render pass scan
 
-In PR #22 the median CPU time for a synthetic set of 128 clipped draws rose from 1,259 to 1,397 ns compared with PR #21. That 11% increase came from ten alternating pairs during other builds. The new Rust scanner reads consecutive compact and full draw records directly, including indexed draws. It charges the command budget separately for each scissor and draw. It returns control at the first unhandled record so linked lists, callbacks and state changes retain their original order.
+The renderer checks shader eligibility once per program binding during depth lookahead. It also reuses attachment decisions when a draw only narrows the channel mask. A wider mask or a change to other relevant draw state forces a fresh decision. Runs of pool changes and viewport commands stay in the linear scan. Each record still counts against the command budget.
+
+To compare the current renderer with the pinned engine and [PR #25](https://github.com/mstits/FEONX2APPLE/pull/25), run this after setup with that merge commit available locally.
+
+```sh
+FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_next_compute.sh
+```
+
+The harness compares 13,603 synthetic cases before timing. It links the earlier Rust scanner to its original pass wrappers and uses the same CPU fixtures for all three implementations. Each timing round checks the output checksum for every workload. The table shows median thread CPU time in nanoseconds per scan on an M4 Max over 200 rounds during other builds. It excludes startup, GPU execution and presentation.
+
+| Command pattern | Pinned engine | PR #25 | Current | Reduction vs PR #25 |
+| --- | ---: | ---: | ---: | ---: |
+| Clipped draws | 1722.09 | 754.33 | 667.07 | 11.57% |
+| Indexed draws | 1645.23 | 731.77 | 636.77 | 12.98% |
+| Full draw records | 1648.67 | 757.42 | 644.57 | 14.90% |
+| Channel mask changes | 3960.27 | 2044.10 | 957.61 | 53.15% |
+| Color state changes | 3904.50 | 2204.22 | 1560.04 | 29.22% |
+| Pool changes | 857.54 | 484.15 | 406.78 | 15.98% |
+| Repeated draws | 1046.99 | 690.93 | 612.25 | 11.39% |
+| Pool changes between draws | 2190.89 | 939.50 | 785.26 | 16.42% |
+| Viewport changes | 2334.11 | 1455.20 | 1171.75 | 19.48% |
+| Nested commands | 1929.49 | 1476.78 | 1403.21 | 4.98% |
+
+The separate historical comparison below keeps the earlier pass wrappers fixed to isolate scanner changes. The median for 128 clipped draws previously rose from 1,259 ns in PR #21 to 1,397 ns in PR #22 during other builds.
 
 Run on an idle M4 Max after setup with the PR #22 and #23 merge commits available in local Git history.
 
@@ -282,7 +305,7 @@ Run on an idle M4 Max after setup with the PR #22 and #23 merge commits availabl
 FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_pass.sh
 ```
 
-The test checks 8,227 scenarios before timing. It rotates the pinned renderer, the scanners from PRs #21, #22 and #23, and the current implementation in balanced forward and reverse order. It reports unavailable baselines. Each of 200 rounds checks output checksums and measures thread CPU time for 25,000 clipped draw sets and 2,000 sets for each of nine other command patterns. Process startup and GPU work are outside the measurement.
+The test checks 9,507 scenarios before timing. It rotates the pinned renderer, the scanners from PRs #21, #22 and #23, and the current implementation in balanced forward and reverse order. It reports unavailable baselines. Each of 200 rounds checks output checksums and measures thread CPU time for 25,000 clipped draw sets and 2,000 sets for each of nine other command patterns. Process startup and GPU work are outside the measurement.
 
 ### Commands and texture sampling
 
