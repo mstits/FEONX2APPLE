@@ -15,6 +15,7 @@ fn transform(input: &[u8], wire: &[u8]) -> Result<(Value, Vec<u8>)> {
         "effects" => crate::split_effects::run,
         "falcom" => crate::split_falcom::run,
         "godot" => crate::split_godot::run,
+        "indexed" => crate::split_indexed::run,
         "loose" => crate::split_loose::run,
         "lzx" => crate::split_lzx::run,
         "mt" => crate::split_mt::run,

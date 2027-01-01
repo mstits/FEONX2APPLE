@@ -229,6 +229,8 @@ fn package() -> Result<()> {
         "dm/mac/Launcher.swift",
         "dm/ios/Sources/Launcher.swift",
         "dm/mac/pack_app.py",
+        "dm/tools/gen_arm32_bridges.py",
+        "dm/gfx/tools/host_msl.py",
         "dm/mac/launcher.c",
         "dm/host/gen/obj",
         "dm/host/gen/dav1d",

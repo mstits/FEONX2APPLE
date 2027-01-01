@@ -11,7 +11,7 @@ src="$nvn/nvn_mtl.m"
 stage="$dir/dm/gfx/nvn/nvn_mtl.m"
 mkdir -p "$(dirname "$stage")"
 cp "$src" "$stage"
-for part in formats metal_ops metal_driver; do
+for part in formats metal_ops metal_driver_pr25; do
     "${FEO_INSTALL:-target/release/feo-install}" adapt "$part" "$dir"
 done
 grep -q '^} feo_m8_link = ' "$stage"

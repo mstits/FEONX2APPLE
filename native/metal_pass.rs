@@ -79,7 +79,7 @@ impl Stream<'_> {
         &mut self,
         remaining: &mut usize,
         state: &mut S,
-        ignore: impl Fn(&Record) -> bool,
+        mut ignore: impl FnMut(&mut S, &Record) -> bool,
         scissor: impl Fn(&mut S, &Record),
         mut draw: impl FnMut(&S, &Record) -> bool,
     ) -> bool {
@@ -95,7 +95,7 @@ impl Stream<'_> {
 
         let mut last_draw = ARRAYS;
         let mut position = self.cursor.next;
-        while *remaining != 0 {
+        'records: while *remaining != 0 {
             // Replay keeps headers readable through the end record. Charge
             // each record separately, even if the budget ends on a scissor.
             let Some(mut cmd) = (unsafe { Record::at(position) }) else {
@@ -130,16 +130,31 @@ impl Stream<'_> {
             // A pool or depth-range change can also follow a scissor.
             if cmd.tag != last_draw {
                 if matches!(cmd.tag, TEXTURES | SAMPLERS | DEPTH) {
-                    position = position.wrapping_add(16);
-                    *remaining -= 1;
-                    continue;
-                }
-                if ignore(&cmd) {
+                    // Stream runs of identical state records and reuse the
+                    // following header if it is the expected draw. Stop at
+                    // any other tag so links follow the normal cursor path.
+                    loop {
+                        position = position.wrapping_add(16);
+                        *remaining -= 1;
+                        if *remaining == 0 {
+                            break 'records;
+                        }
+                        let Some(next) = (unsafe { Record::at(position) }) else {
+                            break 'records;
+                        };
+                        if next.tag == last_draw {
+                            cmd = next;
+                            break;
+                        }
+                        if next.tag != cmd.tag {
+                            continue 'records;
+                        }
+                    }
+                } else if ignore(state, &cmd) {
                     position = cmd.following();
                     *remaining -= 1;
                     continue;
-                }
-                if !matches!(cmd.tag, ARRAYS | ELEMENTS | FULL_ARRAYS | FULL_ELEMENTS) {
+                } else if !matches!(cmd.tag, ARRAYS | ELEMENTS | FULL_ARRAYS | FULL_ELEMENTS) {
                     break;
                 }
                 last_draw = cmd.tag;
@@ -284,6 +299,13 @@ struct Area {
 }
 
 impl Area {
+    fn set_viewport(&mut self, cmd: &Record) {
+        if cmd.word::<i32>(0) == 0 && cmd.word::<i32>(4) >= 1 {
+            self.viewport = cmd.word(8);
+            self.has_viewport = 1;
+        }
+    }
+
     #[inline(always)]
     fn far(&self, target: Extent, use_viewport: bool) -> Extent {
         let crop =
@@ -329,19 +351,30 @@ extern "C" fn feo_pass_area(
     let mut updated = false;
     let mut remaining = 32768;
     while remaining != 0 {
-        if !unbound && area.has_viewport == 0 {
+        if !unbound {
             let mut far = *extent;
             let fits = stream.direct(
                 &mut remaining,
                 area,
                 // Polygon mode (kind 4) can affect a subsequent viewport.
-                |cmd| cmd.op() == BIND_STATE && cmd.word::<i32>(0) != 4,
+                |area, cmd| match cmd.op() {
+                    BIND_STATE => cmd.word::<i32>(0) != 4,
+                    VIEWPORTS => {
+                        area.set_viewport(cmd);
+                        true
+                    }
+                    _ => false,
+                },
                 |area, cmd| {
                     area.scissor = cmd.word(0);
                     area.has_scissor = 1;
                 },
-                |area, _| {
-                    let next = area.far(target, false);
+                |area, cmd| {
+                    let crop = area.has_viewport != 0
+                        && area.mode == 2
+                        && area.wide_lines == 0
+                        && (4..=8).contains(&cmd.word::<i32>(0));
+                    let next = area.far(target, crop);
                     far.width = far.width.max(next.width);
                     far.height = far.height.max(next.height);
                     !far.too_large(target)
@@ -364,12 +397,7 @@ extern "C" fn feo_pass_area(
                 area.scissor = cmd.word(0);
                 area.has_scissor = 1;
             }
-            VIEWPORTS => {
-                if cmd.word::<i32>(0) == 0 && cmd.word::<i32>(4) >= 1 {
-                    area.viewport = cmd.word(8);
-                    area.has_viewport = 1;
-                }
-            }
+            VIEWPORTS => area.set_viewport(&cmd),
             BIND_STATE => {
                 if cmd.word::<i32>(0) == 4 {
                     area.mode = (cmd.word::<u8>(4) >> 3 & 3) as i32;
@@ -426,18 +454,26 @@ extern "C" fn feo_pass_depth(
 ) -> *const c_void {
     let mut draws = 0;
     let mut unbound = false;
+    // During lookahead only a program bind changes the shader stages.
+    // Check split eligibility lazily at the first draw after each bind.
+    let mut checked = false;
+    let mut eligible = |checked: &mut bool| {
+        draws += 1;
+        if draws > 32 || (!*checked && splits(programs) != 0) {
+            return false;
+        }
+        *checked = true;
+        true
+    };
     let mut remaining = 512;
     while remaining != 0 {
         if !unbound {
             let valid = stream.direct(
                 &mut remaining,
                 &mut (),
-                |cmd| matches!(cmd.op(), VIEWPORTS | BIND_STATE),
+                |_, cmd| matches!(cmd.op(), VIEWPORTS | BIND_STATE),
                 |_, _| (),
-                |_, _| {
-                    draws += 1;
-                    draws <= 32 && splits(programs) == 0
-                },
+                |_, _| eligible(&mut checked),
             );
             if !valid || remaining == 0 {
                 break;
@@ -448,10 +484,12 @@ extern "C" fn feo_pass_depth(
             break;
         };
         match cmd.op() {
-            BIND_PROGRAM => bind(programs, cmd.data()),
+            BIND_PROGRAM => {
+                bind(programs, cmd.data());
+                checked = false;
+            }
             DRAW | DRAW_IDX | MULTI_DRAW => {
-                draws += 1;
-                if draws > 32 || splits(programs) != 0 {
+                if !eligible(&mut checked) {
                     break;
                 }
             }
@@ -521,6 +559,10 @@ struct DrawState {
     discard: i32,
 }
 
+fn update<T: Copy + Eq>(field: &mut T, value: T) -> bool {
+    std::mem::replace(field, value) != value
+}
+
 type Used = extern "C" fn(&DrawState, u32, *mut c_void) -> u32;
 
 #[unsafe(no_mangle)]
@@ -539,6 +581,9 @@ extern "C" fn feo_pass_unused(
     let mut unbound = false;
     let mut draws = 0;
     let mut dirty = false;
+    // The used mask is cumulative. While other draw state is unchanged,
+    // selecting a subset of already evaluated channels cannot add a target.
+    let mut checked_channels = state.channels;
     let mut remaining = 16384;
     while remaining != 0 {
         // Scissor and viewport changes cannot invalidate the attachment
@@ -547,7 +592,16 @@ extern "C" fn feo_pass_unused(
             let valid = stream.direct(
                 &mut remaining,
                 &mut (),
-                |cmd| cmd.op() == VIEWPORTS,
+                |_, cmd| {
+                    if cmd.op() == BIND_STATE && cmd.word::<i32>(0) == 2 {
+                        let channels = cmd.word::<u32>(4);
+                        if channels & !checked_channels == 0 {
+                            state.channels = channels;
+                            return true;
+                        }
+                    }
+                    cmd.op() == VIEWPORTS
+                },
                 |_, _| (),
                 |_, cmd| {
                     draws += 1;
@@ -571,23 +625,18 @@ extern "C" fn feo_pass_unused(
                 bind(state.programs.as_mut_ptr(), cmd.data());
                 dirty = true;
             }
+            // Repeated state packets cannot change which attachments the
+            // draw uses. Preserve any earlier dirty bit until the next draw.
             BIND_STATE => {
-                match cmd.word::<i32>(0) {
-                    1 => state.color = cmd.word(4),
-                    2 => state.channels = cmd.word(4),
-                    5 => state.depth_stencil = cmd.word(4),
-                    _ => continue,
+                dirty |= match cmd.word::<i32>(0) {
+                    1 => update(&mut state.color, cmd.word(4)),
+                    2 => update(&mut state.channels, cmd.word(4)),
+                    5 => update(&mut state.depth_stencil, cmd.word(4)),
+                    _ => false,
                 }
-                dirty = true;
             }
-            DEPTH_BOUNDS => {
-                state.bounds = cmd.word(0);
-                dirty = true;
-            }
-            RAST_DISCARD => {
-                state.discard = cmd.word(0);
-                dirty = true;
-            }
+            DEPTH_BOUNDS => dirty |= update(&mut state.bounds, cmd.word(0)),
+            RAST_DISCARD => dirty |= update(&mut state.discard, cmd.word(0)),
             DRAW | DRAW_IDX | MULTI_DRAW => {
                 draws += 1;
                 if draws > 1024 || cmd.mesh_tasks() {
@@ -598,6 +647,7 @@ extern "C" fn feo_pass_unused(
                     if used == load {
                         return 0;
                     }
+                    checked_channels = state.channels;
                     dirty = false;
                 }
             }

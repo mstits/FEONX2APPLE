@@ -1432,6 +1432,7 @@ _Static_assert(sizeof(s2_report)==40 && sizeof(s2_cal)==32 && sizeof(s2_dev)==12
     // The movie host previously included stb_vorbis directly.
     text.push_str(r#"
 $(OBJ_DIR)/host/haptics_guard.m.o: HOST_CFLAGS += -fobjc-arc-exceptions
+$(OBJ_DIR)/gfx/nvn/nvn_mtl.m.o: HOST_CFLAGS += -Werror
 gen/vorbis/stb_vorbis.o: ../third_party/stb_vorbis/stb_vorbis.c Makefile ../mac/min_os.mk
 	@mkdir -p $(dir $@)
 	$(CCACHE) clang $(HOST_CFLAGS) -Wno-tautological-compare -Wno-unused-function -DSTB_VORBIS_NO_PULLDATA_API -c $< -o $@

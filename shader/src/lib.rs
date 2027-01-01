@@ -55,6 +55,7 @@ mod split_decomp;
 mod split_effects;
 mod split_falcom;
 mod split_godot;
+mod split_indexed;
 mod split_loose;
 mod split_lzx;
 mod split_mt;
