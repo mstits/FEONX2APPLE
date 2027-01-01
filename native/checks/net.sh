@@ -8,13 +8,14 @@ cpu=${FEO_CPU:-native}
 cc=${CC:-clang}
 host=$PWD/engine/dm/host
 src=$PWD/native/net.rs
-fixture=$PWD/native/checks/net.c
 san=
 feature=
 set --
 case ${FEO_SANITIZER:-} in
     "") ;;
     address)
+        # Use LLVM Clang matching Rust nightly as described in native/README.md.
+        # The Mach-O service table must stay contiguous without redzones.
         san=-fsanitize=address
         set -- +nightly -Zsanitizer=address
         feature='#![feature(sanitize)]'
@@ -26,38 +27,28 @@ case ${FEO_SANITIZER:-} in
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
 
-# Namespace the C exports. Replace weak defaults with the fixture's scheduler
-# and SSL lifecycle counters. The original declarations type every guest call.
+# Namespace the pinned exports, put their handlers in a separate Mach-O
+# section and let Rust supply the scheduler and lifecycle callbacks.
 {
     sed -nE 's/^[a-z0-9_]+ (dm_(sk|nifm)_[a-z_]+)\(.*/#define \1 ref_\1/p' "$host/hle_net.h"
     echo '#define dm_net_teardown ref_dm_net_teardown'
     echo '#define dm_net_wake_teardown ref_dm_net_wake_teardown'
 } >"$work/prefix.h"
-{
-    cat "$work/prefix.h"
-    sed -E '/^__attribute__\(\(weak\)\)/s/^__attribute__\(\(weak\)\) (.*) \{.*$/\1;/' "$host/hle_net.c"
-    awk '{print "#undef", $2}' "$work/prefix.h"
-    cat "$host/hle_net.h"
-    echo 'void dm_net_teardown(void); void dm_net_wake_teardown(void);'
-} >"$work/reference.h"
-awk '/^(HLE_FORCE|SKF|SSF)\(/ {
-    sub(/^HLE_FORCE\("[^"]+", *"[^"]+", *[^,]+, */, "")
-    sub(/^(SKF|SSF)\("[^"]+", */, "")
-    sub(/,.*/, "")
-    print "SERVICE(" n++ ", " $0 ")"
-} END {if(n!=85)exit 1}' "$host/hle_net.c" >"$work/services.h"
+sed 's/"swforce"/"swref"/g' "$host/hle.h" >"$work/hle.h"
+sed -E '/^__attribute__\(\(weak\)\)/s/^__attribute__\(\(weak\)\) (.*) \{.*$/\1;/' \
+    "$host/hle_net.c" >"$work/hle_net.c"
+"$cc" -mcpu="$cpu" -O2 $san -Wall -Werror -Wno-unused-function -I"$host" \
+    -include "$work/prefix.h" -c "$work/hle_net.c" -o "$work/reference.o"
+"$cc" -mcpu="$cpu" -O2 $san -Wall -Werror -Wno-unused-function -I"$host" \
+    -c "$host/hle_bigstack.c" -o "$work/stack.o"
 
-for source in "$host/hle_bigstack.c" "$fixture"; do
-    "$cc" -mcpu="$cpu" -O2 $san -Wall -Werror -Wno-unused-function -I"$host" -I"$work" \
-        -c "$source" -o "$work/$(basename "$source").o"
-done
-rustc "$@" --edition 2024 -Dwarnings -Ctarget-cpu="$cpu" -O -Cpanic=abort - \
-    -Clink-arg="$work/hle_bigstack.c.o" -Clink-arg="$work/net.c.o" \
-    -Clink-arg=-Wl,-u,_feo_net_services -o "$work/check" <<RS
+rustc "$@" --edition=2024 -Dwarnings -Ctarget-cpu="$cpu" -O -Cpanic=abort \
+    --crate-type=staticlib -Ccodegen-units=1 - -o "$work/net.a" <<RS
 $feature
 #[path="$PWD/native/force.rs"] mod force;
 #[path="$src"] mod net;
-unsafe extern "C" { fn compare_services(); }
-fn main() { unsafe { compare_services() }; }
 RS
+rustc "$@" --edition=2024 -Dwarnings -Ctarget-cpu="$cpu" -O -Cpanic=abort \
+    native/checks/net.rs -Clink-arg="$work/stack.o" -Clink-arg="$work/reference.o" \
+    -Clink-arg="$work/net.a" -Clink-arg=-Wl,-dead_strip,-u,_feo_net_services -o "$work/check"
 "$work/check"

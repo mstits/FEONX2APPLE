@@ -39,12 +39,23 @@ echo '}' >>"$work/mock.sed"
 sed -f "$work/mock.sed" "$src" >"$work/candidate.rs"
 test "$(grep -c 'link_name = "fixture_' "$work/candidate.rs")" = 22
 sed -nE 's/^.*[ ,](h_ldn_[A-Za-z0-9_]+), .*/\1/p' "$host/hle_ldn.c" |
+    tee "$work/services.txt" |
     awk '{print "SERVICE(" n++ ", " $0 ")"} END {if(n!=29)exit 1}' >"$work/services.h"
 for source in "$host/hle_bigstack.c" "$fixture"; do
     "$cc" -mcpu="$cpu" -O2 $san -Wall -Werror -Wno-unused-function -DDM_GAME_PROFILE_IMPL \
         -I"$host" -I"$work" -c "$source" -o "$work/$(basename "$source").o"
 done
-rustc "$@" --edition 2024 -Dwarnings -Ctarget-cpu="$cpu" -O -Cpanic=abort - \
+# Reject a missed remapping before executing the test.
+nm -u "$work/ldn.c.o" >"$work/imports"
+# The pin's control-file reader uses the real close() for synthetic.bin.
+for call in $calls; do
+    [ "$call" != close ] || continue
+    if grep -Eq "(^|[[:space:]])_${call}($|[$])" "$work/imports"; then
+        echo "unmocked reference import: $call" >&2
+        exit 1
+    fi
+done
+LDN_SERVICES="$work/services.txt" rustc "$@" --edition 2024 -Dwarnings -Ctarget-cpu="$cpu" -O -Cpanic=abort - \
     -Clink-arg="$work/hle_bigstack.c.o" -Clink-arg="$work/ldn.c.o" \
     -Clink-arg=-Wl,-u,_feo_ldn_services -o "$work/check" <<RS
 $feature
@@ -53,8 +64,8 @@ $feature
 #[path="$PWD/native/profile.rs"] mod profile;
 #[path="$PWD/native/game_profile.rs"] mod game_profile;
 #[path="$work/candidate.rs"] mod ldn;
-unsafe extern "C" {fn compare_services();}
-fn main() {unsafe {compare_services()};}
+#[path="$PWD/native/checks/ldn.rs"] mod scenario;
+fn main() {scenario::run();}
 RS
 # LocalCommunicationId[0] at offset 0x30b0 in the synthetic control file.
 printf "LOCAL_ID" | dd of="$work/synthetic.bin" bs=1 seek=12464 2>/dev/null

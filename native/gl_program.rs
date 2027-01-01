@@ -76,6 +76,51 @@ fn copy_name<const N: usize>(dst: &mut [u8; N], src: &[u8; N]) {
     dst[len] = 0;
 }
 
+// Objective-C retains the encoder and all Metal objects. An encoder error
+// leaves the program's first-stage tables available for queries and cleanup.
+// Allow an Objective-C exception to propagate through this callback frame.
+type Encoder = unsafe extern "C-unwind" fn(*mut c_void, usize, i32) -> i32;
+
+#[unsafe(no_mangle)]
+unsafe extern "C-unwind" fn feo_gl_program_build(
+    view: *mut Program,
+    buffers: *mut *mut u8,
+    context: *mut c_void,
+    encoder: Encoder,
+    alloc: Allocate,
+    reason: *mut *const c_char,
+) -> i32 {
+    let p = unsafe { &mut *view };
+    let stages = p.stages.map(|stage| unsafe { &*stage });
+    // Each declaration can introduce at most one linked uniform. The
+    // shader parser bounds the row counts and zalloc supplies zeroed rows.
+    let capacity = stages
+        .iter()
+        .fold(1usize, |n, s| n + s.nu as usize + s.nt as usize);
+    p.uniforms = unsafe { alloc(capacity * size_of::<Uniform>()).cast() };
+    for (stage, info) in stages.into_iter().enumerate() {
+        if info.nargs != 0 && unsafe { encoder(context, stage, info.arg_slot) } == 0 {
+            unsafe { reason.write(info.key.as_ptr().cast()) };
+            return 1;
+        }
+        let Ok(size) = usize::try_from(info.ub_size) else {
+            unsafe { reason.write(info.key.as_ptr().cast()) };
+            return 2;
+        };
+        unsafe {
+            buffers.add(stage).write(alloc(size + 16).cast());
+            p.nu = feo_gl_program_merge(p.uniforms, p.nu, info, stage);
+        }
+    }
+    let conflict = unsafe { feo_gl_program_link(view, alloc) };
+    if conflict.is_null() {
+        0
+    } else {
+        unsafe { reason.write(conflict) };
+        3
+    }
+}
+
 // p->u is zero initialized and has room for every declaration across both
 // stages. Merging the stages separately preserves the vertex-only partial
 // state when creating the second Metal argument encoder fails.

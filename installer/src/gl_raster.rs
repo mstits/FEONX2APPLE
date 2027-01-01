@@ -153,67 +153,8 @@ GL(glGetFloatv, void, GLenum p, GLfloat *v) {
 
 "#;
 
-const FRAMEBUFFER: &str = r#"typedef struct {
-    int kind, format, level, face;
-    uint32_t target, width, height, depth;
-    int levels, storage_levels;
-    uint32_t defined, samples;
-    uint8_t made, allocated, pending, color;
-} feo_gl_attachment;
-_Static_assert(sizeof(feo_gl_attachment) == 52 && __builtin_offsetof(feo_gl_attachment, made) == 48 &&
-               MAXLV == 16 && F_L8 == 5 && F_LA8 == 7 && F_D16 == 17 && F_D32F == 18 && F_D32FS8 == 19 && F_S8 == 20,
-               "GL framebuffer metadata ABI");
-extern GLenum feo_gl_raster_framebuffer(const feo_gl_attachment *, int);
-static feo_gl_attachment fb_snapshot(const att_t *a) {
-    feo_gl_attachment d = {.kind = a->kind, .level = a->level, .face = a->face, .format = -1};
-    if (a->kind == 1 && a->tex) {
-        const tex_t *t = a->tex;
-        d.target = t->target; d.width = t->w; d.height = t->h; d.depth = t->d;
-        d.levels = t->levels; d.storage_levels = t->slevels; d.defined = t->defined;
-        d.made = t->made != 0; d.allocated = t->tex != nil; d.format = t->fmt;
-        if ((unsigned)a->face < 6) d.pending = t->pend[a->face][0].w != 0;
-        d.samples = t->tex ? (uint32_t)t->tex.sampleCount : 1;
-    } else if (a->kind == 2 && a->rb) {
-        const rb_t *r = a->rb;
-        d.width = r->w; d.height = r->h; d.format = r->fmt;
-        d.allocated = r->tex != nil; d.samples = (uint32_t)r->tex.sampleCount;
-    }
-    d.color = (unsigned)d.format < F_N && g_fmt[d.format].kind == K_COL;
-    return d;
-}
-static GLenum fb_check_status(GLuint fb) {
-    if (!fb) return GL_FRAMEBUFFER_COMPLETE;
-    const fb_t *f = fb_of(fb);
-    if (!f) return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
-    feo_gl_attachment slots[NGL_COLORS + 2];
-    for (int i = 0; i < NGL_COLORS; i++) slots[i] = fb_snapshot(&f->col[i]);
-    slots[NGL_COLORS] = fb_snapshot(&f->depth);
-    slots[NGL_COLORS + 1] = fb_snapshot(&f->stencil);
-    return feo_gl_raster_framebuffer(slots, att_same(f->depth, f->stencil));
-}
-"#;
-
-const DRAW_BUFFERS: &str = r#"extern int feo_gl_raster_color_index(GLuint, GLenum);
-extern GLenum feo_gl_raster_draw_buffers(GLuint, GLsizei, const GLenum *, uint8_t *);
-static int color_index(GLuint fb, GLenum buffer) { return feo_gl_raster_color_index(fb, buffer); }
-GLB(glDrawBuffers, void, GLsizei n, const GLenum *b) {
-    uint8_t draw[NGL_COLORS] = {0};
-    GLenum e = feo_gl_raster_draw_buffers(S.fb, n, b, draw);
-    if (e) { gl_error(e); return; }
-"#;
-
 pub(crate) fn apply(text: &mut String) -> Result<()> {
     for (start, end, replacement) in [
-        (
-            "// Validate one framebuffer attachment",
-            "GL(glCheckFramebufferStatus,",
-            FRAMEBUFFER,
-        ),
-        (
-            "static int color_index(",
-            "    fb_t *f = fb_of(S.fb);",
-            DRAW_BUFFERS,
-        ),
         ("GL(glClearColor,", "GLB(glClearBufferfv,", RASTER),
         (
             "static uint8_t *cap_of(",

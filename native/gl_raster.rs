@@ -502,27 +502,28 @@ unsafe extern "C" fn feo_gl_raster_float(s: &State, p: u32, out: *mut f32) -> i3
     }
 }
 
-// Metadata of one framebuffer attachment. The bridge snapshots Metal sample
+// Metadata of one framebuffer attachment. The framebuffer module reads sample
 // counts and the pending base level of the requested cube face. No object is
 // retained and framebuffer checks never force allocation of a pending texture.
 #[repr(C)]
-struct Attachment {
-    kind: i32,
-    format: i32,
-    level: i32,
-    face: i32,
-    target: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-    levels: i32,
-    storage_levels: i32,
-    defined: u32,
-    samples: u32,
-    made: u8,
-    allocated: u8,
-    pending: u8,
-    color: u8,
+#[derive(Default)]
+pub(crate) struct Attachment {
+    pub(crate) kind: i32,
+    pub(crate) format: i32,
+    pub(crate) level: i32,
+    pub(crate) face: i32,
+    pub(crate) target: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) levels: i32,
+    pub(crate) storage_levels: i32,
+    pub(crate) defined: u32,
+    pub(crate) samples: u32,
+    pub(crate) made: u8,
+    pub(crate) allocated: u8,
+    pub(crate) pending: u8,
+    pub(crate) color: u8,
 }
 
 const _: () = {
@@ -592,7 +593,10 @@ impl Attachment {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn feo_gl_raster_framebuffer(attachments: &[Attachment; COLORS + 2], same: i32) -> u32 {
+pub(crate) extern "C" fn feo_gl_raster_framebuffer(
+    attachments: &[Attachment; COLORS + 2],
+    same: i32,
+) -> u32 {
     let mut samples = None;
     for (slot, a) in attachments.iter().enumerate() {
         if a.kind == 0 {
@@ -623,7 +627,7 @@ extern "C" fn feo_gl_raster_framebuffer(attachments: &[Attachment; COLORS + 2], 
 
 // Draw table entries are one-based. Zero denotes GL_NONE.
 #[unsafe(no_mangle)]
-extern "C" fn feo_gl_raster_color_index(fb: u32, buffer: u32) -> i32 {
+pub(crate) extern "C" fn feo_gl_raster_color_index(fb: u32, buffer: u32) -> i32 {
     match (fb, buffer) {
         (_, 0) => 0,
         (0, FRONT | BACK | 0x400 | 0x402) => 1,
@@ -634,7 +638,7 @@ extern "C" fn feo_gl_raster_color_index(fb: u32, buffer: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_gl_raster_draw_buffers(
+pub(crate) unsafe extern "C" fn feo_gl_raster_draw_buffers(
     fb: u32,
     n: i32,
     buffers: *const u32,

@@ -73,26 +73,28 @@ pub extern "C" fn mock_queue()->Id {active().unwrap().queue.0}
 #[unsafe(no_mangle)]
 pub extern "C" fn erm_hid_grp()->Id {active().unwrap().writes.0}
 END
-cp native/haptics_core.rs "$work/"
+cp native/haptics_core.rs native/haptics.rs native/metal_library.rs native/checks/haptics_mocks.rs "$work/"
+cp native/checks/haptics_apple.rs "$work/trials.rs"
 export FEO_MSL_TABLE="$work/table.rs"
 echo 'const COMPILER: &str = ""; static SHADERS: [Shader; 1] = [Shader::new(c"dummy", c"", b"")];' > "$FEO_MSL_TABLE"
-{
-    echo '#[path="native/metal_library.rs"] mod metal_library;'
-    echo '#[path="native/haptics.rs"] mod haptics;'
-    echo "#[path=\"$work/adapter.rs\"] mod haptics_apple;"
-} | rustc "$@" --edition=2024 --cfg feo_host_msl -Dwarnings -O \
-    --crate-type=staticlib -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 - -o "$work/adapter.a"
+build_trials() {
+    rustc "$@" --edition=2024 --cfg feo_host_msl -Dwarnings -O \
+        --crate-type=staticlib -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 "$work/trials.rs"
+}
+build_trials "$@" --cfg reference -o "$work/reference.a"
+build_trials "$@" -o "$work/rust.a"
 for side in reference rust; do
     if [ "$side" = reference ]; then
         set -- -DREFERENCE "$host/hle_haptics.c"
     else
-        set -- native/haptics_guard.m "$work/adapter.a"
+        set -- native/haptics_guard.m
     fi
     "$cc" -mcpu="$cpu" -O2 $san -Wall -Wextra -Werror -fobjc-arc -fobjc-arc-exceptions -fblocks \
-        -I"$host" -I"$work" native/checks/haptics_apple.m "$@" \
+        -I"$host" -I"$work" native/checks/haptics_apple.m "$@" "$work/$side.a" \
         -framework Foundation -framework CoreFoundation -framework AppKit \
         -framework GameController -framework CoreHaptics -Wl,-dead_strip -o "$work/$side"
-    if nm -u "$work/$side" | grep -E ' _(IOHIDDevice|IOService|IORegistryEntry|IOIterator|IOObjectRelease)'; then
+    nm -u "$work/$side" > "$work/imports"
+    if grep -E '(^|[[:space:]])_(IOHID|IOService|IORegistry|IOIterator|IOObject)' "$work/imports"; then
         echo 'Found a live IOKit entry point' >&2
         exit 1
     fi

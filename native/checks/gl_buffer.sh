@@ -15,6 +15,7 @@ cp "$original" "$staged"
 install=${FEO_INSTALL:-target/release/feo-install}
 "$install" adapt gl_state "$work"
 grep -q '^extern GLenum feo_gl_buffer_run(' "$staged"
+grep -q '^extern void [*]feo_gl_names_io(' "$staged"
 grep -q '^extern feo_wait_plan feo_gl_buffer_sync_plan(' "$staged"
 "$cc" -fsyntax-only -mcpu="$cpu" -Wall -Werror -Wno-unused-function -fobjc-arc \
     -Iengine/dm/host -I"$gl" "$staged"
@@ -30,14 +31,20 @@ rustc "$@" --edition 2024 -O -Dwarnings -Cpanic=abort -Ctarget-cpu="$cpu" \
 sed -n '/^typedef uint32_t GLenum,/p
         /^\/\/ ---------- GL enums/,/^#define NUNITS/p
         /^#define NUBO/p
-        /^#define NAMES(/,/^}/p
+        /^#define NAMES(/p
         /^typedef struct { __strong id<MTLBuffer> mb; size_t size;/,/^}/p
         /^typedef struct { uint8_t on, size, norm, bind;/,/^typedef struct .* } vao_t;/p' "$original" >"$work/types.inc"
 build() {
+    # Only the pinned handlers still allocate names in C.
+    if [ "$1" = "$original" ]; then
+        sed -n '/^static uint32_t name_new(/,/^}/p' "$original" >"$work/calls.inc"
+    else
+        : >"$work/calls.inc"
+    fi
     sed -n '/^\/\/ ---------- Buffers and vertex arrays/,/^GL(glFlushMappedNamedBufferRange,/p
         /^GL(glFlushMappedNamedBufferRange,/,/^}/ {
             /^GL(glFlushMappedNamedBufferRange,/!p
-        }' "$1" >"$work/calls.inc"
+        }' "$1" >>"$work/calls.inc"
     sed -n '/^\/\/ ---------- Sync objects/,/^GL(glGenVertexArrays,/ {
             /^GL(glGenVertexArrays,/!p
         }' "$1" >"$work/sync.inc"

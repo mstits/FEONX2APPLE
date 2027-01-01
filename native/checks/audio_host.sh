@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/feo-audio-host.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+trap 'rm -r "$work"' EXIT
 host=engine/dm/host
 cpu=${FEO_CPU:-native}
 cc=${CC:-clang}
@@ -20,11 +20,18 @@ awk '/^HLE_FORCE\(/ {
     split(decl,fields,"\"")
     sub(/^HLE_FORCE\("[^"]+", *"[^"]+", */, "", decl)
     sub(/\) *\{.*/, "", decl)
-    split(decl,parts,/, */)
-    sub(/^[^,]+, *[^,]+, */, "", decl)
-    printf "#define %s ((%s (*)(%s))lookup(\"%s\",\"%s\"))\n", parts[2], parts[1], decl, fields[2], fields[4]
-}' "$host/hle_audio.c" > "$work/calls.h"
-test "$(wc -l < "$work/calls.h")" -eq 80
+    n=split(decl,parts,/, */)
+    printf "service!(%s, c\"%s\", c\"%s\", [%s]", parts[2], fields[2], fields[4], parts[1]
+    for (i=3; i<=n; i++) {
+        if (!match(parts[i], /[a-zA-Z_][a-zA-Z0-9_]*$/)) exit 1
+        printf ", %s: [%s]", substr(parts[i],RSTART), substr(parts[i],1,RSTART-1)
+    }
+    print ");"
+}' "$host/hle_audio.c" > "$work/calls.rs"
+test "$(wc -l < "$work/calls.rs")" -eq 80
+export FEO_AUDIO_CALLS="$work/calls.rs"
+"$cc" -O2 -mcpu="$cpu" -Wall -Werror -Wno-unused-function $san -I"$host" \
+    -DDM_LOG_IMPL -DDM_ARM32_IMPL -c "$host/hle_audio.c" -o "$work/pin.o"
 {
     if [ -n "$san" ]; then
         echo '#![feature(sanitize)]'
@@ -41,19 +48,27 @@ test "$(wc -l < "$work/calls.h")" -eq 80
     echo '#[path = "native/audio.rs"] mod audio;'
 } | rustc "$@" --edition 2024 -O -Cpanic=abort -Ctarget-cpu="$cpu" -Dwarnings \
     --crate-type=staticlib -Ccodegen-units=1 - -o "$work/audio.a"
-set -- $san
 for side in reference rust; do
     if [ "$side" = rust ]; then
+        set -- "$@" --cfg feo_audio_rust -Clink-arg="$work/audio.a" -Clink-arg=-Wl,-u,_FEO_AUDIO_HOST
+    else
+        set -- -Clink-arg="$work/pin.o"
         if [ -n "$san" ]; then
-            rt=$(rustc +nightly --print target-libdir)
-            # The C fixture was checked above by Apple Clang ASan. Its
-            # runtime ABI differs from the one required by nightly Rust.
-            set -- "$rt/librustc-nightly_rt.asan.dylib" "-Wl,-rpath,$rt"
+            # Apple Clang and nightly use distinct ASan runtimes. Keep
+            # Apple's runtime on the pin, instrument the Rust client with
+            # the Rust host below. Upstream LLVM can instrument both here.
+            if "$cc" --version | grep -q 'Apple clang'; then
+                rt=$("$cc" --print-resource-dir)/lib/darwin
+                set -- "$@" -Clink-arg="$rt/libclang_rt.asan_osx_dynamic.dylib" -Clink-arg="-Wl,-rpath,$rt"
+            else
+                set -- +nightly -Zsanitizer=address "$@"
+            fi
         fi
-        set -- "$@" -DRUST "$work/audio.a" -Wl,-u,_FEO_AUDIO_HOST
     fi
-    "$cc" -O2 -mcpu="$cpu" -Wall -Werror -Wno-unused-function -I"$work" -I"$host" \
-        native/checks/audio_host.c "$@" -framework CoreFoundation -Wl,-dead_strip -o "$work/$side"
+    rustc "$@" --edition 2024 -O -Cpanic=abort -Ctarget-cpu="$cpu" -Dwarnings \
+        native/checks/audio_host.rs -l framework=CoreFoundation -Clink-arg=-Wl,-dead_strip -o "$work/$side"
+    set --
+    if [ -n "$san" ]; then set -- +nightly -Zsanitizer=address; fi
     nm -u "$work/$side" > "$work/imports"
     if grep -Eq '_(AudioObject|AudioUnit|AudioOutputUnit|AudioComponent|AudioFormat|dm_audio_input_)' "$work/imports"; then
         echo 'Unexpected audio import' >&2
@@ -62,6 +77,8 @@ for side in reference rust; do
     mkdir "$work/$side-dumps"
     env -i PATH=/usr/bin:/bin HOME="$work" TMPDIR="$work" DM_AUDIO=0 DM_AUDIO_MUTE=1 \
         "$work/$side" "$work/$side-dumps/pcm" > "$work/$side.out"
+    test "$(wc -l < "$work/$side.out")" -eq 2641
+    test -s "$work/$side-dumps/pcm.renders"
 done
 cmp "$work/reference.out" "$work/rust.out" || { diff -u "$work/reference.out" "$work/rust.out" | head -65; exit 1; }
 test -s "$work/reference-dumps/pcm"

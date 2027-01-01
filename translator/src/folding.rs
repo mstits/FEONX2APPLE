@@ -61,7 +61,7 @@ fn boolean(value: bool) -> i32 {
 
 // Widen exactly, preserving negative zero and quieting signaling NaNs as
 // (float)BitConverter.UInt16BitsToHalf does.
-fn half(bits: u16) -> i32 {
+pub(crate) fn half(bits: u16) -> i32 {
     let sign = (u32::from(bits) & 0x8000) << 16;
     let mantissa = u32::from(bits & 1023);
     let value = match bits >> 10 & 31 {

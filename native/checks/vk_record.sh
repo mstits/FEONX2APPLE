@@ -23,6 +23,10 @@ entries() {
 entries "$original" >"$work/original.names"
 entries "$stage/hle_vk.m" >"$work/adapted.names"
 cmp "$work/original.names" "$work/adapted.names"
+if grep -Eq '^VKB?\(' "$stage/hle_vk.m"; then
+    echo 'Unexpected Objective-C Vulkan handler' >&2
+    exit 1
+fi
 
 set --
 case ${FEO_SANITIZER:-} in

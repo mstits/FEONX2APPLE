@@ -43,9 +43,10 @@ sed -n '/^typedef struct .*} teximg_args;/,/^static void teximg_impl(/ {
         /^typedef struct .*} teximg_args;/d
         /^static void teximg_impl(/!p
         }
-        /^typedef struct .*} feo_gl_upload_plan;/,/^static void compressed_impl(/ {
-        /^static void compressed_impl(/!p
-        }' "$staged" >"$work/staged.inc"
+        /^extern GLenum feo_gl_upload_storage(/p
+        /^extern GLenum feo_gl_texture_clear(/,/^GLB(glClearTexImage,/ { /^GLB(glClearTexImage,/!p; }
+        /^extern GLenum feo_gl_texture_upload3(/p
+        /^extern GLenum feo_gl_texture_compressed(/p' "$staged" >"$work/staged.inc"
 extract "$staged" >>"$work/staged.inc"
 set --
 case ${FEO_SANITIZER:-} in
@@ -53,8 +54,12 @@ case ${FEO_SANITIZER:-} in
     address) san=-fsanitize=address; set -- +nightly -Zsanitizer=address -Coverflow-checks=yes ;;
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
+cat > "$work/port.rs" <<EOF
+#[path="$PWD/native/gl_upload.rs"] mod gl_upload;
+#[path="$PWD/native/gl_texture.rs"] mod gl_texture;
+EOF
 rustc "$@" --edition 2024 -O -Dwarnings -Cpanic=abort -Ctarget-cpu="$cpu" \
-    --crate-type=staticlib native/gl_upload.rs -o "$work/gl_upload.a"
+    --crate-type=staticlib "$work/port.rs" -o "$work/gl_upload.a"
 "$cc" -O2 -Wall -Wextra -Werror -mcpu="$cpu" -fobjc-arc $san -I"$work" \
     native/checks/gl_upload.m "$work/gl_upload.a" -Wl,-dead_strip -framework Foundation -o "$work/check"
 "$work/check"

@@ -141,6 +141,78 @@ fn no_python(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+// The export manifest describes the original pin. Measure the files actually
+// left after specialization and count only host units that the linker used.
+// Count newline bytes like wc -l so these totals compare with prior releases.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Sources {
+    files: usize,
+    lines: usize,
+}
+
+impl Sources {
+    fn add(&mut self, source: &Path) -> Result<()> {
+        self.files += 1;
+        self.lines += fs::read(source)?.iter().filter(|&&b| b == b'\n').count();
+        Ok(())
+    }
+}
+
+fn source_inventory(runtime: &Path, units: &HashSet<&str>) -> Result<[Sources; 3]> {
+    let dm = runtime.join("dm");
+    let mut folders = vec![runtime.to_owned()];
+    let mut native = Sources::default();
+    let mut managed = Sources::default();
+    let mut python = Sources::default();
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                match path.extension().and_then(|s| s.to_str()) {
+                    Some("cs") => managed.add(&path)?,
+                    Some("py") => python.add(&path)?,
+                    Some("swift") => bail!("Unexpected Swift file in the installed Mac runtime"),
+                    Some("c" | "cpp" | "cc" | "cxx" | "m" | "mm") => {
+                        if let Ok(name) = path.strip_prefix(&dm)
+                            && units.contains(format!("{}.o", name.display()).as_str())
+                        {
+                            native.add(&path)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok([native, managed, python])
+}
+
+#[test]
+fn source_counts_follow_staged_files_and_linked_objects() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::create_dir_all(root.join("dm/host"))?;
+    fs::write(root.join(".engine-files"), "omitted.cs\n")?;
+    for name in ["host/demo.m", "host/other.c", "worker.cs", "compile.py"] {
+        fs::write(root.join("dm").join(name), "one\n\n")?;
+    }
+    std::os::unix::fs::symlink(root.join("dm"), root.join("alias"))?;
+    let units = HashSet::from(["host/demo.m.o", "host/entry.S.o"]);
+    let tally = source_inventory(root, &units)?;
+    for group in tally {
+        assert_eq!(group, Sources { files: 1, lines: 2 });
+    }
+    fs::remove_file(root.join("dm/worker.cs"))?;
+    assert_eq!(source_inventory(root, &units)?[1], Sources::default());
+    fs::write(root.join("dm/new.swift"), "")?;
+    assert!(source_inventory(root, &units).is_err());
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires an installed Rust host and game runner, Xcode, and codesign"]
 fn package() -> Result<()> {
@@ -209,6 +281,14 @@ fn package() -> Result<()> {
             names.len(),
             names.join(", ")
         );
+    }
+    let [native, managed, python] = source_inventory(&runtime, &units)?;
+    for (label, count) in [
+        ("Linked C-family sources", native),
+        ("Staged C# sources", managed),
+        ("Staged Python sources", python),
+    ] {
+        println!("{label}  {} files, {} lines", count.files, count.lines);
     }
     let archive = fs::read_to_string(runtime.join(".feo-library"))?;
     let archive = archive.trim();

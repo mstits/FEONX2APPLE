@@ -302,3 +302,7 @@ unsafe extern "C" fn feo_op_select(
     }
     result
 }
+
+#[cfg(feo_host_msl)]
+#[path = "metal_pass.rs"]
+mod pass;

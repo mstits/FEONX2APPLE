@@ -11,15 +11,33 @@ cc=${CC:-clang}
 set --
 case ${FEO_SANITIZER:-} in
     "") san= ;;
-    address) san=-fsanitize=address; set -- +nightly -Zsanitizer=address ;;
+    address)
+        # Set CC to the Clang matching nightly Rust (for example, llvm@22).
+        san=-fsanitize=address
+        rt=$("$cc" --print-resource-dir)/lib/darwin
+        set -- +nightly -Zsanitizer=address -Zexternal-clangrt -Clinker="$cc" \
+            -Clink-arg="$rt/libclang_rt.asan_osx_dynamic.dylib" -Clink-arg="-Wl,-rpath,$rt"
+        ;;
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
 compile() {
     "$cc" -I"$host" -O2 -mcpu="$cpu" -Wall -Werror -Wno-unused-function "$@"
 }
+build() {
+    rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 -O -Dwarnings
+}
+# Check the scheduler's Darwin ABI assumptions against the active SDK.
+# dm.h also supplies the engine's weak defaults when linking the Rust port.
+sdk_headers() {
+    compile -x c -include "$host/dm.h" -include mach/mach.h -include pthread/qos.h \
+        -include signal.h -include sys/ucontext.h -include time.h "$@" /dev/null
+}
+sdk_headers -Xclang -fdump-record-layouts-complete -c -o "$work/dm.o" >"$work/layout"
+sdk_headers -E -P -dD >"$work/headers"
+rustc --edition 2024 -Dwarnings native/checks/thread_abi.rs -o "$work/abi"
+"$work/abi" "$work/layout" "$work/headers"
 compile $san -Dnanosleep=fixture_sleep -c "$host/hle_thread.c" -o "$work/ref.o"
-compile $san native/checks/thread.c "$work/ref.o" -o "$work/reference"
-compile -c native/checks/thread.c -o "$work/test.o"
+build "$@" native/checks/thread.rs -Clink-arg="$work/ref.o" -o "$work/reference"
 # Keep Darwin's nanosleep unchanged in the fixture and libc.
 sed '/fn nanosleep(/i\
     #[link_name = "fixture_sleep"]
@@ -30,15 +48,14 @@ sed '/fn nanosleep(/i\
 ' native/thread.rs >"$work/thread.rs"
 cp native/thread_diag.rs native/thread_yield.rs "$work"
 cat >"$work/test.rs" <<RS
-#![no_main]
 #[allow(dead_code)]
 #[path="$PWD/native/profile.rs"] mod profile;
 #[allow(dead_code)]
 #[path="$PWD/native/service.rs"] mod service;
 mod thread;
 RS
-rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 -O -Dwarnings \
-    "$work/test.rs" -Clink-arg="$work/test.o" -o "$work/port"
+build "$@" --crate-type=lib --crate-name thread_scheduler --emit=obj "$work/test.rs" -o "$work/impl.o"
+build "$@" native/checks/thread.rs -Clink-arg="$work/impl.o" -Clink-arg="$work/dm.o" -o "$work/port"
 cd "$work"
 for mode in 0 1; do
     for side in reference port; do

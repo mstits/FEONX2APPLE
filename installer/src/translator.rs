@@ -191,7 +191,36 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     crate::ryu_tensor::apply(tree)?;
     crate::ryu_resource_plan::apply(tree)?;
     crate::ryu_helpers::apply(tree)?;
+    crate::ryu_tensor_lower::apply(tree)?;
+    crate::ryu_gmem_access::apply(tree)?;
+    crate::ryu_handle_lower::apply(tree)?;
+    crate::ryu_opt_copy::apply(tree)?;
+    crate::ryu_ray_hit::apply(tree)?;
+    crate::ryu_emit_amp_mem::apply(tree)?;
+    crate::ryu_emit_amp_alu::apply(tree)?;
+    crate::ryu_emit_memory::apply(tree)?;
+    crate::ryu_emit_texture::apply(tree)?;
+    crate::ryu_emit_float::apply(tree)?;
+    crate::ryu_emit_integer::apply(tree)?;
+    crate::ryu_emit_convert::apply(tree)?;
+    crate::ryu_emit_compare::apply(tree)?;
+    crate::ryu_emit_move::apply(tree)?;
+    crate::ryu_emit_batch::apply(tree)?;
     crate::ryu_maxwell_fields::apply(tree)?;
+    crate::ryu_decode_table::apply(tree)?;
+    crate::ryu_shader_context::apply(tree)?;
+    crate::ryu_resource_bindings::apply(tree)?;
+    crate::ryu_basic_blocks::apply(tree)?;
+    crate::ryu_scopes::apply(tree)?;
+    crate::ryu_backend::apply(tree)?;
+    crate::ryu_common::apply(tree)?;
+    // The typed wrappers must see the final adapted call sites. Keep these
+    // after every shader pass and before stamping the source inventory.
+    crate::ryu_spv_operands::apply(tree)?;
+    crate::ryu_spv_hash::apply(tree)?;
+    crate::ryu_spv_grammar::apply(tree)?;
+    crate::ryu_spv_extended::apply(tree)?;
+    crate::ryu_spv_enums::apply(tree)?;
     let additions = format!(
         r#"  <!-- FEONX Rust input digest {} -->
   <ItemGroup>

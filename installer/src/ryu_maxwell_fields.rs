@@ -1,340 +1,402 @@
 // SPDX-License-Identifier: MIT
-//! Compile the pinned Maxwell field declarations into plan words for the
-//! Rust batch decoder. The emitter views carry types and offsets only.
-//! Apply after the Maxwell CFG, matcher and lookup-table adapters.
+//! Complete the switch from per-opcode managed views to the Rust emission
+//! batch. Keep the public emitter names, diagnostics and predication paths.
 use crate::pinned;
 use anyhow::{Context, Result, ensure};
-use std::{collections::HashMap, fmt::Write, fs, path::Path};
+use std::{fs, path::Path};
 
-const PHYSICAL: u32 = 1 << 31;
-const ROWS: usize = 295;
+const CONDITIONS: &str = r#"        public static void Cset(EmitterContext context) => SetCondition(context, false);
+        public static void Csetp(EmitterContext context) => SetCondition(context, true);
 
-struct Field<'a> {
-    ty: &'a str,
-    name: &'a str,
-    bytes: usize,
-    pieces: Vec<u32>,
-}
-
-// Bits 0..5 select the source, 6..10 the width minus one, and 11..17
-// the destination bit. A split selector contributes two pieces.
-fn piece(source: u32, mask: u64) -> Result<u32> {
-    let shift = mask.trailing_zeros();
-    let width = mask.count_ones();
-    ensure!(
-        width > 0
-            && shift + width <= 32
-            && source + shift + width <= 64
-            && mask >> shift == (1_u64 << width) - 1,
-        "Invalid Maxwell extraction"
-    );
-    Ok((source + shift) | ((width - 1) << 6) | (shift << 11))
-}
-
-fn parse(line: &str) -> Result<Field<'_>> {
-    let (decl, expr) = line
-        .strip_prefix("public ")
-        .and_then(|s| s.strip_suffix(';'))
-        .and_then(|s| s.split_once(" => "))
-        .context("Missing Maxwell property")?;
-    let (ty, name) = decl
-        .split_once(' ')
-        .context("Missing Maxwell property name")?;
-    let mut pieces = Vec::with_capacity(2);
-    let mut bits = 1;
-    match expr {
-        "!P && Imm11 == 0 && SrcA != RegisterConsts.RegisterZeroIndex" => pieces.push(PHYSICAL),
-        "(int)(_opcode >> 20)" => {
-            pieces.push(piece(20, u32::MAX as u64)?);
-            bits = 32;
+        private static void SetCondition(EmitterContext context, bool predicates)
+        {
+            var p = context.Plan;
+            var value = GetCondition(context);
+            var other = predicates ? context.BitwiseNot(value) : null;
+            var src = GetPredicate(context, p[1], p[2] != 0);
+            value = GetPredLogicalOp(context, (BoolOp)p[3], value, src);
+            if (predicates)
+            {
+                other = GetPredLogicalOp(context, (BoolOp)p[3], other, src);
+                context.Copy(Register(p[4], RegisterType.Predicate), value);
+                context.Copy(Register(p[5], RegisterType.Predicate), other);
+            }
+            else
+            {
+                var dest = GetDest(p[4]);
+                context.Copy(dest, p[5] != 0 ? context.ConditionalSelect(value, ConstF(1), Const(0)) : value);
+            }
         }
-        _ if ty == "bool" => {
-            let hex = expr
-                .strip_prefix("(_opcode & 0x")
-                .and_then(|s| s.strip_suffix(") != 0"))
-                .context("Unknown Maxwell flag")?;
-            let mask = u64::from_str_radix(hex, 16)?;
-            ensure!(mask.is_power_of_two(), "Invalid Maxwell flag");
-            pieces.push(piece(mask.trailing_zeros(), 1)?);
-        }
-        _ => {
-            for term in expr.split(" | ") {
-                let (_, tail) = term
-                    .split_once("_opcode")
-                    .context("Missing Maxwell bit source")?;
-                let (src, hex) = tail.split_once(" & 0x").context("Missing Maxwell mask")?;
-                let shift = if src.is_empty() {
-                    0
-                } else {
-                    src.strip_prefix(" >> ")
-                        .and_then(|s| s.strip_suffix(')'))
-                        .context("Unknown Maxwell shift")?
-                        .parse::<u32>()?
+
+        private static Operand GetCondition(EmitterContext context)
+        {
+            int code = context.Plan[0];
+            return Read(context, ref code);
+
+            static Operand Read(EmitterContext c, ref int code)
+            {
+                int token = code & 15;
+                code >>= 4;
+                return token switch
+                {
+                    1 => GetNF(),
+                    2 => GetZF(),
+                    3 => GetCF(),
+                    4 => GetVF(),
+                    5 => Const(IrConsts.True),
+                    6 => Const(IrConsts.False),
+                    7 => c.BitwiseAnd(Read(c, ref code), Read(c, ref code)),
+                    8 => c.BitwiseOr(Read(c, ref code), Read(c, ref code)),
+                    9 => c.BitwiseExclusiveOr(Read(c, ref code), Read(c, ref code)),
+                    10 => c.BitwiseNot(Read(c, ref code)),
+                    _ => throw new System.InvalidOperationException("Invalid Maxwell condition."),
                 };
-                let mask = u64::from_str_radix(hex.trim_end_matches(')'), 16)?;
-                pieces.push(piece(shift, mask)?);
-                bits = bits.max(64 - mask.leading_zeros());
             }
         }
     }
-    let bytes = match bits {
-        1..=8 => 1,
-        9..=16 => 2,
-        _ => 4,
-    };
-    Ok(Field {
-        ty,
-        name,
-        bytes,
-        pieces,
-    })
 }
+"#;
 
-fn layout(out: &mut String, name: &str, body: &str) -> Result<Vec<u32>> {
-    let mut fields = Vec::new();
-    for line in body
-        .lines()
-        .map(str::trim)
-        .filter(|s| s.starts_with("public "))
-    {
-        if !line.ends_with("=> _opcode = opcode;") {
-            fields.push(parse(line)?);
+const MATH: &str = r#"        public static void RroR(EmitterContext c) => EmitRro(c, GetSrcReg(c, c.Plan[1]));
+        public static void RroI(EmitterContext c) => EmitRro(c, GetSrcImm(c, c.Plan[1]));
+        public static void RroC(EmitterContext c) => EmitRro(c, GetSrcCbuf(c, c.Plan[2], c.Plan[1]));
+
+        private static void EmitRro(EmitterContext c, Operand src)
+        {
+            var p = c.Plan;
+            var result = c.FPAbsNeg(src, p[3] != 0, p[4] != 0);
+            c.Copy(GetDest(p[0]), result);
+        }
+
+        public static void Mufu(EmitterContext c)
+        {
+            var p = c.Plan;
+            var x = c.FPAbsNeg(GetSrcReg(c, p[1]), p[2] != 0, p[3] != 0);
+            var op = (MufuOp)p[4];
+            var value = op switch
+            {
+                MufuOp.Cos => c.FPCosine(x),
+                MufuOp.Sin => c.FPSine(x),
+                MufuOp.Ex2 => c.FPExponentB2(x),
+                MufuOp.Lg2 => c.FPLogarithmB2(x),
+                MufuOp.Rcp => c.FPReciprocal(x),
+                MufuOp.Rsq => c.FPReciprocalSquareRoot(x),
+                MufuOp.Rcp64h => c.UnpackDouble2x32High(c.FPReciprocal(c.PackDouble2x32(OperandHelper.Const(0), x), Instruction.FP64)),
+                MufuOp.Rsq64h => c.UnpackDouble2x32High(c.FPReciprocalSquareRoot(c.PackDouble2x32(OperandHelper.Const(0), x), Instruction.FP64)),
+                MufuOp.Sqrt => c.FPSquareRoot(x),
+                _ => null,
+            };
+            if (value == null) c.TranslatorContext.GpuAccessor.Log($"Invalid MUFU operation \"{op}\".");
+            c.Copy(GetDest(p[0]), c.FPSaturate(value ?? x, p[5] != 0));
         }
     }
-    if fields.is_empty() {
-        writeln!(
-            out,
-            "    [StructLayout(LayoutKind.Sequential, Size = 16)]\n    readonly struct Inst{name} {{ }}\n"
-        )?;
-        return Ok(vec![]);
-    }
-
-    // Store wide values first to naturally align each view. Only the
-    // largest layouts need packed flags. The final two bytes hold the row ID.
-    fields.sort_by_key(|f| (f.ty == "bool", std::cmp::Reverse(f.bytes)));
-    let packed = fields.iter().map(|f| f.bytes).sum::<usize>() > 14;
-    let mut bit = 0;
-    let mut plan = Vec::new();
-    writeln!(
-        out,
-        "    readonly struct Inst{name}(MaxwellFields fields)\n    {{"
-    )?;
-    for f in fields {
-        let flag = packed && f.ty == "bool";
-        let width = if flag { 1 } else { f.bytes * 8 };
-        ensure!(bit + width <= 112, "Oversized Maxwell view {name}");
-        let offset = bit / 8;
-        let accessor = match (f.ty, f.bytes) {
-            ("bool", _) if flag => format!("(fields.B{offset} & {}) != 0", 1 << (bit % 8)),
-            ("bool", _) => format!("fields.B{offset} != 0"),
-            ("int", 4) => format!("fields.I{offset}"),
-            ("int", 2) => format!("fields.H{offset}"),
-            ("int", 1) => format!("fields.B{offset}"),
-            (ty, 1) => format!("({ty})fields.B{offset}"),
-            (ty, 2) => format!("({ty})fields.H{offset}"),
-            _ => anyhow::bail!("Unexpected Maxwell field width"),
-        };
-        writeln!(out, "        public {} {} => {accessor};", f.ty, f.name)?;
-        plan.extend(f.pieces.into_iter().map(|p| p + ((bit as u32) << 11)));
-        bit += width;
-    }
-    writeln!(out, "    }}\n")?;
-    Ok(plan)
 }
+"#;
 
-fn render(source: &str, table: &str) -> Result<String> {
-    // InstConditional is also constructed directly by the predicate and
-    // branch helpers. Keep it and the numeric enum declarations untouched.
-    let at = source
-        .find("    readonly struct InstAl2p")
-        .context("Missing Maxwell declarations")?;
-    let mut out = format!("using System.Runtime.InteropServices;\n{}", &source[..at]);
-    out.push_str("    [StructLayout(LayoutKind.Explicit, Size = 16)]\n    readonly struct MaxwellFields\n    {\n");
-    out.push_str("        [FieldOffset(0)] public readonly ulong AmpereHi;\n        [FieldOffset(14)] public readonly ushort Row;\n        public MaxwellFields(ulong high) { this = default; AmpereHi = high; }\n");
-    for (ty, prefix, step) in [("byte", "B", 1), ("ushort", "H", 2), ("int", "I", 4)] {
-        for i in (0..16).step_by(step) {
-            writeln!(
-                out,
-                "        [FieldOffset({i})] public readonly {ty} {prefix}{i};"
-            )?;
+const WARP: &str = r#"        public static void Fswzadd(EmitterContext c)
+        {
+            var p = c.Plan;
+            var a = GetSrcReg(c, p[1]);
+            var b = GetSrcReg(c, p[2]);
+            var dest = GetDest(p[0]);
+            c.Copy(dest, c.FPSwizzleAdd(a, b, p[3]));
+            InstEmitAluHelper.SetFPZnFlags(c, dest, p[4] != 0);
+        }
+
+        public static void Shfl(EmitterContext c)
+        {
+            var p = c.Plan;
+            var pred = Register(p[5], RegisterType.Predicate);
+            var a = GetSrcReg(c, p[1]);
+            var b = p[2] < 0 ? Const(~p[2]) : GetSrcReg(c, p[2]);
+            var mask = p[3] < 0 ? Const(~p[3]) : GetSrcReg(c, p[3]);
+            var (result, valid) = (ShflMode)p[4] switch
+            {
+                ShflMode.Idx => c.Shuffle(a, b, mask),
+                ShflMode.Up => c.ShuffleUp(a, b, mask),
+                ShflMode.Down => c.ShuffleDown(a, b, mask),
+                _ => c.ShuffleXor(a, b, mask),
+            };
+            c.Copy(GetDest(p[0]), result);
+            c.Copy(pred, valid);
+        }
+
+        public static void Vote(EmitterContext c)
+        {
+            var p = c.Plan;
+            var pred = GetPredicate(c, p[1], p[2] != 0);
+            var mode = (VoteMode)p[3];
+            var result = EmitVote(c, mode, pred);
+            if (result != null) c.Copy(Register(p[4], RegisterType.Predicate), result);
+            else c.TranslatorContext.GpuAccessor.Log($"Invalid vote operation: {mode}.");
+            if (p[0] != RegisterConsts.RegisterZeroIndex) c.Copy(GetDest(p[0]), EmitBallot(c, pred));
+        }
+
+"#;
+
+const BARRIERS: &str = r#"        public static void Bar(EmitterContext context)
+        {
+            var mode = (BarOp)context.Plan[0];
+            if (mode == BarOp.Sync) context.Barrier();
+            else context.TranslatorContext.GpuAccessor.Log($"Invalid barrier mode: {mode}.");
+        }
+
+        public static void Depbar(EmitterContext context) { }
+
+        public static void Membar(EmitterContext context)
+        {
+            if (context.Plan[0] != 0) context.GroupMemoryBarrier();
+            else context.MemoryBarrier();
         }
     }
-    out.push_str("    }\n\n");
-    let mut plans = HashMap::new();
-    for decl in source[at..].split("    readonly struct Inst").skip(1) {
-        let (name, body) = decl.split_once('\n').context("Missing Maxwell view")?;
-        let words = layout(&mut out, name, body)?;
-        ensure!(
-            plans.insert(name, words).is_none(),
-            "Duplicate Maxwell view"
-        );
-    }
-    ensure!(plans.len() == 291, "Unexpected Maxwell view count");
-    let mut offsets = vec![0_u32; ROWS + 1];
-    let mut data = Vec::new();
+}
+"#;
+
+fn discard_views(text: &str, expected: usize) -> Result<String> {
     let mut count = 0;
-    for line in table
-        .lines()
-        .map(str::trim)
-        .filter(|s| s.starts_with("new(InstName."))
-    {
-        ensure!(count < ROWS, "Unexpected Maxwell dispatch row");
-        offsets[count] = (offsets.len() + data.len()) as u32;
-        count += 1;
-        if line == "new(InstName.Invalid, null)," {
+    let mut output = String::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("context.GetOp<Inst") {
+            count += 1;
             continue;
         }
-        let (_, method) = line
-            .split_once("InstEmit.")
-            .context("Missing Maxwell emitter")?;
-        let method = method
-            .split([',', ')'])
-            .next()
-            .context("Missing Maxwell row")?;
-        let view = match method {
-            "TexsF16" => "Texs",
-            "TldsF16" => "Tlds",
-            "Tld4sF16" => "Tld4s",
-            other => other,
-        };
-        data.extend_from_slice(
-            plans
-                .get(view)
-                .with_context(|| format!("Missing Maxwell layout {view}"))?,
-        );
-    }
-    ensure!(count == ROWS, "Missing Maxwell rows");
-    offsets[ROWS] = (offsets.len() + data.len()) as u32;
-    offsets.extend(data);
-    out.push_str("    static class MaxwellLayout\n    {\n        internal static ReadOnlySpan<uint> Plan => [\n");
-    for line in offsets.chunks(16) {
-        out.push_str("            ");
-        for word in line {
-            write!(out, "{word}u,")?;
+        if line.is_empty() && output.ends_with("{\n") {
+            continue;
         }
-        out.push('\n');
+        output.push_str(line);
+        output.push('\n');
     }
-    out.push_str("        ];\n    }\n}\n");
-    Ok(out)
+    ensure!(
+        count == expected,
+        "Unexpected number of discarded decode views"
+    );
+    Ok(output)
 }
 
-const DECL: &str = r#"        [DllImport("feo_ryu", EntryPoint = "feo_ryu_maxwell_fields")]
-        private static extern int MaxwellOperands(
-            ref byte code, int bytes, ulong start, ref ushort slots, int slotCount,
-            ref uint plan, int planLength, ref ulong graph, int graphLength,
-            ref ulong output, int capacity);
-
-"#;
-
-const BATCH: &str = r#"            ReadOnlySpan<uint> plan = MaxwellLayout.Plan;
-            Span<ulong> storage = stackalloc ulong[256];
-            while (true)
-            {
-                int count = MaxwellOperands(ref MemoryMarshal.GetReference(code), code.Length, startAddress,
-                    ref MemoryMarshal.GetReference(slots), slots.Length,
-                    ref MemoryMarshal.GetReference(plan), plan.Length,
-                    ref MemoryMarshal.GetReference(graph), graph.Length,
-                    ref MemoryMarshal.GetReference(storage), storage.Length / 2);
-                if (count < 0) throw new InvalidOperationException("Invalid Maxwell operand batch.");
-                if (count <= storage.Length / 2) { storage = storage[..(count * 2)]; break; }
-                storage = new ulong[checked(count * 2)];
-            }
-            var fields = MemoryMarshal.Cast<ulong, MaxwellFields>(storage);
-            int fieldIndex = 0;
-"#;
-
-fn replace(src: &mut String, old: &str, new: &str) -> Result<()> {
+// Exact signatures in the pinned source. The batch planners now construct
+// these operations directly. Keep similarly named Ampere overloads intact.
+fn retire(source: &mut String, signature: &str, expected: usize) -> Result<()> {
+    let mut ranges = Vec::new();
+    for (start, _) in source.match_indices("        public static ") {
+        let declaration = &source[start..];
+        if !declaration.lines().next().unwrap().contains(signature) {
+            continue;
+        }
+        let close = "\n        }\n";
+        let end = declaration
+            .find(close)
+            .context("Unterminated emitter helper")?
+            + close.len();
+        ensure!(
+            !declaration[..end].contains("\n        public static "),
+            "Overlapping emitter methods"
+        );
+        let comment = "        // nxnative: Ampere MUFU.TANH\n";
+        let begin = if source[..start].ends_with(comment) {
+            start - comment.len()
+        } else {
+            start
+        };
+        let blank = usize::from(declaration[end..].starts_with('\n'));
+        ranges.push(begin..start + end + blank);
+    }
     ensure!(
-        src.matches(old).count() == 1,
-        "Unexpected Maxwell adapter anchor {old}"
+        ranges.len() == expected,
+        "Unexpected overloads for {signature}"
     );
-    *src = src.replacen(old, new, 1);
+    for range in ranges.into_iter().rev() {
+        source.replace_range(range, "");
+    }
     Ok(())
 }
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
-    let dir = tree.join("dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader");
-    let dec = dir.join("Decoders");
-    let file = dec.join("InstDecoders.cs");
+    let root = tree.join("dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader");
+    let dec = root.join("Decoders");
+    let emit = root.join("Instructions");
+    let fields = dec.join("InstDecoders.cs");
+    let op = dec.join("InstOp.cs");
     let src = pinned(
-        &file,
+        &fields,
         "cda2bfea0bfb6e4e76b42b9db3331ed558628d3dfab1babfe29594a4524b18a8",
     )?;
-    let table = dec.join("InstTable.cs");
-    let mut rows = pinned(
-        &table,
-        "c7ce8221e232a12a1030ce75e3201e14599fbd8d831fa2a95c4929e1bf961d8e",
-    )?;
-    let op = dec.join("InstOp.cs");
-    let mut inst = pinned(
+    let inst = pinned(
         &op,
         "fbdc111a58fb7ebb48c430b28cdd54bc10e9243e057e26456713268ff7bca13e",
     )?;
-    let decoder = dec.join("Decoder.cs");
-    let mut bridge = pinned(
-        &decoder,
+    pinned(
+        &dec.join("Decoder.cs"),
         "637eaa802a01769829688570808b58f7e104d5ea8f32831624ae9c3e6a8ba9b4",
     )?;
-    let context = dir.join("Translation/EmitterContext.cs");
-    let mut emitter = pinned(
-        &context,
-        "f48bf1c6a568fd3f00f64dab95bffd214a2695b9f40e6203e67f63efd2403fcf",
+    let decls = src
+        .split_once("    readonly struct InstAl2p")
+        .context("Missing Maxwell declarations")?
+        .0;
+    ensure!(
+        src.matches("    readonly struct Inst").count() == 292,
+        "Unexpected Maxwell views"
+    );
+    let inst = inst
+        .replace(
+            "public readonly bool IsAmpere;",
+            "public readonly ushort Row;\n        public readonly bool IsAmpere;",
+        )
+        .replace(
+            "ulong rawOpCode, InstName name",
+            "ulong rawOpCode, ushort row, InstName name",
+        )
+        .replace(
+            "RawOpCodeHi = 0;",
+            "RawOpCodeHi = 0;\n            Row = row;",
+        );
+    let mut patches = Vec::new();
+    for (file, pin, method, body) in [
+        (
+            "ConditionCode",
+            "03fcbb96a26e8b4c209d89f82d96b7779e93e31cf677607a88f4be6481c7f1e4",
+            "Cset",
+            CONDITIONS,
+        ),
+        (
+            "Warp",
+            "1e7a5705759842f895915d90d26d26f0fccab202f12dfd5c30246815dc3758fe",
+            "Fswzadd",
+            WARP,
+        ),
+        (
+            "Multifunction",
+            "dac23a91a76af85d172b6efa095ec59a7978fd310b8de60b465e5c4b2b6895cc",
+            "RroR",
+            MATH,
+        ),
+        (
+            "Barrier",
+            "fa25a3abc08088fa652e713091d420a5050c73616f52141e9e7af19de9103d55",
+            "Bar",
+            BARRIERS,
+        ),
+    ] {
+        let path = emit.join(format!("InstEmit{file}.cs"));
+        let text = pinned(&path, pin)?;
+        let start = text
+            .find(&format!("        public static void {method}("))
+            .context("Missing Maxwell instruction emitter")?;
+        let end = if file == "Warp" {
+            text.find("        private static Operand EmitVote(")
+                .context("Missing shared Ampere vote")?
+        } else {
+            text.len()
+        };
+        patches.push((path, format!("{}{}{}", &text[..start], body, &text[end..])));
+    }
+    // GetOp<T>() was a pure reinterpretation. Preserve every unimplemented
+    // instruction's original log plus RAM and SAM operations unchanged.
+    for (name, pin, count) in [
+        (
+            "InstEmit",
+            "e9c5d58ef79b0956b85e9f5355c663736d7bd6aab28c352b47cc65bbc91a8f94",
+            42,
+        ),
+        (
+            "InstEmitNop",
+            "f806f9b3c9ef4a7feee828e00c3efe4a86984ebbc4e9a9a2e616dd4dd1a03ba7",
+            1,
+        ),
+        (
+            "InstEmitFlowControl",
+            "a05a637abf3d7c41adfcfdb84bae8d3e9d58c51e04d8e82af18d56f21d49c401",
+            10,
+        ),
+    ] {
+        let path = emit.join(format!("{name}.cs"));
+        let mut text = discard_views(&pinned(&path, pin)?, count)?;
+        if name == "InstEmitFlowControl" {
+            text = text
+                .replace("            InstBrx op = context.GetOp<InstBrx>();\n", "")
+                .replace("Register(op.SrcA,", "Register(context.Plan[0],")
+                .replace(
+                    "            InstExit op = context.GetOp<InstExit>();\n\n",
+                    "",
+                )
+                .replace("op.Ccc == Ccc.T", "context.Plan[0] == 5")
+                .replace(
+                    "GetCondition(context, op.Ccc, IrConsts.False)",
+                    "GetCondition(context)",
+                )
+                .replace("GetCondition(context, opCond.Ccc)", "GetCondition(context)");
+        }
+        patches.push((path, text));
+    }
+    let helper = emit.join("InstEmitHelper.cs");
+    let mut text = pinned(
+        &helper,
+        "2c7b3c3b0651d2232c9f1f2f126ca923ae5b898d0ac623c3a0d2c7a2f1503d02",
     )?;
-    let views = render(&src, &rows)?;
-    replace(
-        &mut rows,
-        "Rows[Index[(int)(opCode >> (64 - 14))]]",
-        "Rows[fields.Row]",
+    retire(&mut text, " GetHalfSrc(", 4)?;
+    for name in [
+        " FPAbsNeg(",
+        " GetHalfUnpacked(",
+        " GetHalfPacked(",
+        " GetHalfDest(",
+        " Imm16ToSInt(",
+        " Imm20ToFloat(",
+        " Imm20ToSInt(",
+        " Imm24ToSInt(",
+    ] {
+        retire(&mut text, name, 1)?;
+    }
+    patches.push((helper, text));
+    let helper = emit.join("InstEmitAluHelper.cs");
+    let mut text = pinned(
+        &helper,
+        "727ac1727eb8fa9b576433c1eee206bd1f0e0a6fc908565ffdceef324d71308d",
     )?;
-    replace(
-        &mut rows,
-        "GetOp(ulong address, ulong opCode)",
-        "GetOp(ulong address, ulong opCode, MaxwellFields fields)",
+    for name in [
+        " GetIntMin(ISrcDstFmt",
+        " GetIntMax(ISrcDstFmt",
+        " Extend(",
+        " NegateLong(",
+    ] {
+        retire(&mut text, name, 1)?;
+    }
+    patches.push((helper, text));
+    let insts = root.join("Translation/EmitterContextInsts.cs");
+    let mut text = pinned(
+        &insts,
+        "65164c9653884e4edf59fcdd5239b75ba80b059503c51e1aef4d0214c91e7fc9",
     )?;
-    replace(
-        &mut rows,
-        "new InstOp(address, opCode, row.Name",
-        "new InstOp(address, opCode, fields, row.Name",
-    )?;
-    replace(
-        &mut inst,
-        "public readonly ulong RawOpCodeHi;",
-        "public readonly MaxwellFields Fields;\n        public ulong RawOpCodeHi => IsAmpere ? Fields.AmpereHi : 0;",
-    )?;
-    replace(
-        &mut inst,
-        "ulong rawOpCode, InstName name",
-        "ulong rawOpCode, MaxwellFields fields, InstName name",
-    )?;
-    replace(&mut inst, "RawOpCodeHi = 0;", "Fields = fields;")?;
-    replace(
-        &mut inst,
-        "RawOpCodeHi = rawOpCodeHi;",
-        "Fields = new MaxwellFields(rawOpCodeHi);",
-    )?;
-    let start = "        public static DecodedProgram Decode(";
-    replace(&mut bridge, start, &format!("{DECL}{start}"))?;
-    let anchor = "            Context context = new(gpuAccessor);";
-    replace(&mut bridge, anchor, &format!("{BATCH}{anchor}"))?;
-    replace(
-        &mut bridge,
-        "InstTable.GetOp(pc, raw)",
-        "InstTable.GetOp(pc, raw, fields[fieldIndex++])",
-    )?;
-    replace(
-        &mut bridge,
-        "if (pos != graph.Length)",
-        "if (pos != graph.Length || fieldIndex != fields.Length)",
-    )?;
-    replace(
-        &mut emitter,
-        "Debug.Assert(Unsafe.SizeOf<T>() == sizeof(ulong));\n            ulong op = CurrOp.RawOpCode;\n            return Unsafe.As<ulong, T>(ref op);",
-        "Debug.Assert(!CurrOp.IsAmpere);\n            return Unsafe.BitCast<MaxwellFields, T>(CurrOp.Fields);",
-    )?;
-    fs::write(file, views)?;
-    fs::write(table, rows)?;
+    for name in [
+        " AtomicAdd(",
+        " AtomicMaxS32(",
+        " AtomicMaxU32(",
+        " AtomicMinS32(",
+        " AtomicMinU32(",
+        " AtomicSwap(",
+    ] {
+        retire(&mut text, name, 2)?;
+    }
+    for name in [
+        " BitCount(",
+        " BitfieldReverse(",
+        " FindLSB(",
+        " FindMSBS32(",
+        " FindMSBU32(",
+        " FPModulo(",
+        " FPHyperbolicTangent(",
+        " ICompareGreaterOrEqual(",
+        " ICompareLessOrEqual(",
+        " ICompareLessOrEqualUnsigned(",
+        " IMinimumS32(",
+        " MultiplyHighS32(",
+        " MultiplyHighU32(",
+    ] {
+        retire(&mut text, name, 1)?;
+    }
+    patches.push((insts, text));
+    for (path, text) in patches {
+        fs::write(path, text)?;
+    }
+    fs::write(fields, format!("{}\n}}\n", decls.trim_end()))?;
     fs::write(op, inst)?;
-    fs::write(decoder, bridge)?;
-    fs::write(context, emitter)?;
     Ok(())
 }

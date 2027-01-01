@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MIT
+//! Generate aligned, canonical command lists and position expressions.
+//! The two driver builds consume identical records except for local pointers.
+#[path = "../metal_commands.rs"]
+mod metal_commands;
+
+use std::{ffi::c_void, io::Write, ptr, time::Instant};
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Op {
+    code: u8,
+    reg: u8,
+    off: u16,
+    value: f32,
+}
+
+impl Op {
+    fn new(code: u8, reg: u8, value: f32) -> Self {
+        Self {
+            code,
+            reg,
+            off: 4,
+            value,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Expr {
+    attr: u8,
+    remap: u8,
+    n: [u8; 4],
+    ops: [[Op; 16]; 4],
+}
+
+impl Expr {
+    fn position(mode: u32) -> Self {
+        let mut e = Self::default();
+        for i in 0..4 {
+            let op = Op::new(2, i as u8, 0.);
+            let constant = Op::new(1, 0, 1.);
+            let ubo = Op::new(3, 1, 0.);
+            let zero = Op::new(1, 0, 0.);
+            let ops: &[Op] = match mode {
+                1 => &[op, Op::new(4, 0, 0.), Op::new(4, 0, 0.)],
+                2 => &[op, ubo, Op::new(5, 0, 0.), ubo, Op::new(6, 0, 0.)],
+                3 => &[op, constant, Op::new(7, 0, 0.)],
+                4 => &[op, constant, zero, Op::new(8, 0, 0.)],
+                5 if i == 2 => &[ubo],
+                _ => &[op],
+            };
+            e.n[i] = ops.len() as u8;
+            e.ops[i][..ops.len()].copy_from_slice(ops);
+        }
+        e
+    }
+}
+
+unsafe extern "C" {
+    fn pass_program() -> *const c_void;
+    fn pass_target(rt: *mut u64, n: i32, depth: i32);
+    fn pass_test(
+        params: *const u32,
+        vertices: *const f32,
+        indices: *const u32,
+        expr: *const Expr,
+        binding: *const u32,
+        commands: *const u64,
+        rest: *const u64,
+        output: *mut u64,
+    );
+}
+
+struct Random(u64);
+impl Random {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 15) as u32
+    }
+}
+
+#[derive(Default)]
+struct List(Vec<u64>);
+
+impl List {
+    fn record(&mut self, op: u32, payload: &[u64]) {
+        let size = 8 + size_of_val(payload) as u64;
+        self.0.push(op as u64 | size << 32);
+        self.0.extend_from_slice(payload);
+    }
+    fn end(&mut self) {
+        self.record(0, &[]);
+    }
+    fn rt(&mut self, n: i32, depth: bool) {
+        self.record(8, &[0; 30]);
+        let offset = self.0.len() - 30;
+        unsafe {
+            pass_target(self.0[offset..].as_mut_ptr(), n, depth.into());
+        }
+    }
+    fn scissor(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        self.record(12, &[pair(x as u32, y as u32), pair(w, h)]);
+    }
+    fn viewport(&mut self, rect: [f32; 4]) {
+        let [x, y, w, h] = rect.map(f32::to_bits);
+        self.record(11, &[pair(0, 1), pair(x, y), pair(w, h), 0]);
+    }
+    fn draw(&mut self, prim: u32) {
+        self.record(25, &[prim as u64, pair(3, 1), 0]);
+    }
+    fn mixed(&mut self, r: &mut Random, n: u32) {
+        for _ in 0..n {
+            let bits = r.next();
+            let val = r.next() as u64;
+            match bits % 28 {
+                0 => self.rt((bits >> 9 & 3) as i32, bits & 0x100 != 0),
+                1 => self.scissor(-9, 3, (val % 160) as u32, bits % 200),
+                2 => self.viewport([bits as i32 as f32 % 128., 2., (val % 129) as f32, -1.]),
+                3 => self.record(14, &[unsafe { pass_program() } as u64, val & 31]),
+                4..=7 => self.record(15, &[pair(bits % 6, val as u32), val]),
+                8 => self.record(55, &[0, 0, 0, 0, pair(8, 4)]),
+                9 => self.record(26, &[4, 0, 0, 0]),
+                10 => self.record(64, &[val & 1, 0]),
+                11 => self.record(45, &[val & 1]),
+                12 => self.record(6, &[0, 0, val % 5000]),
+                13 => self.record(7, &[0, 0, 0]),
+                14 => self.record(28, &[val & 15]),
+                15 => self.record(27, &[pair(1, 1), val & 1, 0, 0]),
+                16 => self.record([31, 36, 39][val as usize % 3], &[1, val & 1, 0]),
+                17 => self.record(
+                    [9, 10, 44, 38, 54, 34, 60, 61, 63, 51][val as usize % 10],
+                    &[],
+                ),
+                18 => self.record(
+                    [2, 4, 5, 29, 30, 32, 37, 41, 42, 43, 62, 65][val as usize % 12],
+                    &[],
+                ),
+                _ => self.draw(1 + bits % 10),
+            }
+        }
+    }
+}
+
+fn pair(x: u32, y: u32) -> u64 {
+    x as u64 | (y as u64) << 32
+}
+
+struct Case {
+    p: [u32; 35],
+    vertices: [[f32; 4]; 6],
+    indices: [u32; 6],
+    expr: Expr,
+    binding: [u32; 7],
+}
+
+impl Case {
+    fn new(seed: u32) -> Self {
+        let mut p = [0u32; 35];
+        p[0] = 0x8000007f;
+        p[3..7].copy_from_slice(&[0., 0., 128., 128.].map(f32::to_bits));
+        p[7..11].copy_from_slice(&[0, 0, 128, 128]);
+        p[13] = 3;
+        p[14] = u32::MAX;
+        p[15] = 0x2e;
+        p[16] = 96;
+        p[20] = 0.25f32.to_bits();
+        p[21] = 7;
+        p[22] = 1;
+        p[23] = u32::MAX;
+        p[24] = 1;
+        p[25] = 70;
+        p[27] = 4;
+        p[28] = 3;
+        p[30] = (seed / 2) % 3;
+        p[31] = seed & 1;
+        p[32] = 0x3ff;
+        let mut vertices = [[0.; 4]; 6];
+        let corners = [
+            [-1., -1., 0., 1.],
+            [1., -1., 0., 1.],
+            [-1., 1., 0., 1.],
+            [1., 1., 0., 1.],
+        ];
+        match (seed / 6) % 3 {
+            0 => vertices[..3].copy_from_slice(&[corners[0], [3., -1., 0., 1.], [-1., 3., 0., 1.]]),
+            1 => {
+                p[27] = 5;
+                p[28] = 4;
+                vertices[..4].copy_from_slice(&corners);
+            }
+            _ => {
+                p[28] = 6;
+                vertices = [0, 1, 2, 2, 1, 3].map(|i| corners[i]);
+            }
+        }
+        let mut indices = [0; 6];
+        for i in 0..6 {
+            let bytes = 1 << p[30];
+            indices[i * bytes / 4] |= (i as u32) << (8 * ((i * bytes) % 4));
+        }
+        Self {
+            p,
+            vertices,
+            indices,
+            expr: Expr::position((seed / 18) % 6),
+            binding: [0; 7],
+        }
+    }
+
+    fn run(&self, list: &List, rest: Option<&List>) -> [u64; 11] {
+        let mut out = [0; 11];
+        let tail = rest.map(|l| l.0.as_ptr() as u64);
+        unsafe {
+            pass_test(
+                self.p.as_ptr(),
+                self.vertices.as_ptr().cast(),
+                self.indices.as_ptr(),
+                &self.expr,
+                self.binding.as_ptr(),
+                list.0.as_ptr(),
+                tail.as_ref().map_or(ptr::null(), ptr::from_ref),
+                out.as_mut_ptr(),
+            );
+        }
+        out
+    }
+}
+
+fn main() {
+    if let Some(name) = std::env::args().nth(1) {
+        let mut list = List::default();
+        for i in 0..128 {
+            list.scissor(i % 16, 0, 32, 32);
+            list.draw(4);
+        }
+        list.end();
+        let mut c = Case::new(4);
+        c.p[0] |= 1 << 22;
+        c.p[9] = 32;
+        c.p[10] = 32;
+        let mut sum = 0u64;
+        let start = Instant::now();
+        for _ in 0..10000 {
+            sum += c.run(&list, None).into_iter().sum::<u64>();
+        }
+        println!(
+            "Metal pass {name} {:.2} ns/scan set sum={sum}",
+            start.elapsed().as_nanos() as f64 / 10000.
+        );
+        return;
+    }
+    let mut output = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut emit = |out: [u64; 11]| writeln!(output, "{out:?}").unwrap();
+    for seed in 0..512 {
+        let mut rng = Random(0x9e3779b97f4a7c15 ^ seed as u64);
+        let mut c = Case::new(seed);
+        let mut nested = List::default();
+        nested.scissor(0, 0, 20, 32);
+        nested.draw(4);
+        nested.end();
+        let mut list = List::default();
+        list.record(3, &[nested.0.as_ptr() as u64]);
+        list.rt(1 + (seed % 3) as i32, true);
+        list.draw(4);
+        list.end();
+        let valid = c.run(&list, None);
+        assert_eq!(valid[3], 1, "depth {seed}");
+        assert_eq!(valid[5], 7, "geometry {seed}");
+        emit(valid);
+        c.p[0] |= 1 << 22;
+        c.p[9] = 24;
+        c.p[10] = 24;
+        let area = c.run(&list, None);
+        assert_eq!(&area[..3], &[1, 24, 32]);
+        emit(area);
+
+        // Mutate winding, clip depth, viewport and fetch conditions.
+        c.p[0] = (c.p[0] & !(1 << 22)) | (rng.next() & 0x401c0200);
+        c.p[2] = seed % 4;
+        c.expr.remap = (seed & 1) as u8;
+        match seed % 17 {
+            0 => c.p[16] = 31,
+            1 => c.p[0] |= 1 << 12,
+            2 => c.p[0] |= 1 << 13,
+            3 => c.p[0] |= 1 << 14,
+            4 => c.vertices[0][0] = f32::NAN,
+            5 => c.vertices[1][3] = 0.,
+            6 => c.vertices[1][2] = 2.,
+            7 => c.vertices[2] = c.vertices[1],
+            8 => c.p[29] = u32::MAX,
+            9 => c.p[15] = 0x11,
+            10 => {
+                c.p[0] |= 1 << 29;
+                c.p[17] = 1;
+            }
+            11 => c.p[11] = 256,
+            12 => c.p[11] = 4,
+            13 => {
+                c.p[0] |= 1 << 21;
+                c.p[5] = 127f32.to_bits();
+            }
+            14 => c.vertices[0][0] = -0.999999,
+            15 => c.vertices[1][0] = 2.9999,
+            _ => c.vertices[0][1] = 1.,
+        }
+        emit(c.run(&list, None));
+
+        // Static full-screen triangles cover independent pixel formats.
+        let mut c = Case::new(0);
+        c.p[18] = 1 + (seed % 8) * 2;
+        c.p[19] = seed / 8 % 4;
+        c.p[25] = seed % 256;
+        c.p[14] = rng.next();
+        c.p[23] = rng.next();
+        c.p[12] = seed % 8;
+        c.p[26] = seed & 1;
+        c.p[0] |= (3 << 23) | (rng.next() & 0x40180200);
+        c.p[20] = [0., 0.5, -1., 1.5, f32::NAN][seed as usize % 5].to_bits();
+        emit(c.run(&list, None));
+
+        let mut commands = List::default();
+        let mut rest = List::default();
+        c.p[0] = rng.next() | 1 << 22;
+        c.p[1] = (seed % 119 == 0) as u32;
+        c.p[9] = rng.next() % 48;
+        c.p[10] = rng.next() % 48;
+        c.p[13] = rng.next() & 15;
+        c.p[21] = rng.next() & 255;
+        c.p[22] = seed % 2;
+        c.p[32] = rng.next() & 0x3ff;
+        c.p[33] = rng.next();
+        c.p[34] = seed % 5;
+        c.binding[0] = (1 + seed % 47) | ((seed / 47 % 2) << 8);
+        c.binding[1] = rng.next() % 48;
+        commands.mixed(&mut rng, seed % 64);
+        if seed % 4 == 0 {
+            commands.rt(0, false);
+        }
+        commands.end();
+        rest.mixed(&mut rng, 16);
+        rest.end();
+        emit(c.run(&commands, Some(&rest)));
+
+        // Exercise every replay opcode with a readable canonical payload.
+        let mut ops = List::default();
+        let op = seed % 67;
+        match op {
+            1 | 3 => ops.record(op, &[nested.0.as_ptr() as u64]),
+            8 => ops.rt((seed % 4) as i32, seed & 1 != 0),
+            14 => ops.record(op, &[0, 3]),
+            _ => ops.record(op, &[0; 8]),
+        }
+        ops.draw(if seed % 5 == 0 { 64 } else { 4 });
+        ops.end();
+        emit(Case::new(seed).run(&ops, None));
+    }
+
+    for count in [32, 33, 127, 128, 511, 512, 1024, 1025, 16383, 16384, 32768] {
+        let mut ops = List::default();
+        for _ in 0..count {
+            if count <= 1025 {
+                ops.draw(4);
+            } else {
+                ops.record(29, &[]);
+            }
+        }
+        ops.rt(3, true);
+        ops.draw(4);
+        ops.end();
+        let mut c = Case::new(0);
+        c.p[0] |= 1 << 22;
+        c.p[10] = 16;
+        emit(c.run(&ops, None));
+    }
+}

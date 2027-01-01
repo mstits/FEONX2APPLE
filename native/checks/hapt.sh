@@ -1,29 +1,4 @@
 #!/bin/sh
-# All engine, player and haptic-value calls use synthetic objects.
+# Run the guarded-call comparison with throwing constructors and ARC checks.
 set -eu
-cd "$(dirname "$0")/../.."
-cpu=${FEO_CPU:-native}
-work=$(mktemp -d)
-trap 'rm -r "$work"' EXIT
-printf '%s\n' 'static SHADERS: &[Shader] = &[];' 'const COMPILER: &str = "";' >"$work/table.rs"
-export FEO_MSL_TABLE="$work/table.rs"
-cp native/haptics_core.rs native/haptics.rs native/metal_library.rs "$work/"
-cp native/checks/haptics_core.rs "$work/fixture.rs"
-check() {
-    san=$1
-    shift
-    clang -mcpu="$cpu" -O2 $san -fobjc-arc -fobjc-arc-exceptions -Wall -Werror \
-        -Iengine/dm/host -c native/checks/hapt.m -o "$work/mock.o"
-    rustc "$@" --edition=2024 --cfg feo_host_msl -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings \
-        "$work/fixture.rs" -Clink-arg="$work/mock.o" -lframework=GameController \
-        -lframework=CoreHaptics -lframework=IOKit -lframework=Cocoa -o "$work/check"
-    if ! "$work/check" 2>"$work/output"; then tail -25 "$work/output" >&2; exit 1; fi
-}
-case ${FEO_SANITIZER:-} in
-    "") check "" ;;
-    address)
-        runtime=$(clang --print-resource-dir)/lib/darwin
-        check -fsanitize=address -Clink-arg="$runtime/libclang_rt.asan_osx_dynamic.dylib" -Clink-arg="-Wl,-rpath,$runtime"
-        check "" +nightly -Zsanitizer=address ;;
-    *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
-esac
+exec "$(dirname "$0")/haptics_core.sh" faults

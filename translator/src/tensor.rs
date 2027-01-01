@@ -24,15 +24,15 @@ const UNKNOWN_ROWS: i32 = -1;
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Row {
-    first: i32,
-    end: i32,
-    dest: [i32; 2],
-    uses: [i32; 2],
-    lanes: i32,
+    pub(crate) first: i32,
+    pub(crate) end: i32,
+    pub(crate) dest: [i32; 2],
+    pub(crate) uses: [i32; 2],
+    pub(crate) lanes: i32,
     // Input matrix indices become byte offsets for a direct load.
-    offsets: [i32; 4],
-    flags: i32,
-    stride: i32,
+    pub(crate) offsets: [i32; 4],
+    pub(crate) flags: i32,
+    pub(crate) stride: i32,
 }
 
 impl Row {

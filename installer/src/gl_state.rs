@@ -1,4 +1,4 @@
-//! Keep context lifetime, GL dispatch/error logging and Metal storage in hle_gl.
+//! Keep Metal storage, ARC callbacks and GL dispatch guards in hle_gl.
 //! Rust operates on the pixel-store portion of the active context and the
 //! format geometry from the renderer's Metal table, once per upload or clear.
 use crate::pinned;
@@ -142,6 +142,13 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
     crate::gl_sampler::apply(&mut text)?;
     crate::gl_transfer::apply(&mut text)?;
     crate::gl_upload::apply(&mut text)?;
+    crate::gl_texture::apply(&mut text)?;
+    crate::gl_names::apply(&mut text)?;
+    crate::gl_framebuffer::apply(&mut text)?;
+    crate::gl_capture::apply(&mut text)?;
+    crate::gl_egl::apply(&mut text)?;
+    crate::gl_query::apply(&mut text)?;
+    crate::gl_lookup::apply(&mut text)?;
     fs::write(path, text)?;
     Ok(())
 }

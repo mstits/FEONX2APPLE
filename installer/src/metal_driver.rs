@@ -4,6 +4,8 @@ use crate::pinned;
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 
+#[path = "metal_driver_archive.rs"]
+mod archive;
 #[path = "metal_driver_bindings.rs"]
 mod bindings;
 #[path = "metal_driver_commands.rs"]
@@ -16,6 +18,10 @@ mod indices;
 mod learning;
 #[path = "metal_driver_mdx.rs"]
 mod mdx;
+#[path = "metal_driver_pack.rs"]
+mod pack;
+#[path = "metal_driver_pass.rs"]
+mod pass;
 #[path = "metal_driver_pending.rs"]
 mod pending;
 #[path = "metal_driver_pool.rs"]
@@ -24,8 +30,14 @@ mod pool;
 mod reports;
 #[path = "metal_driver_shader_map.rs"]
 mod shader_map;
+#[path = "metal_driver_spans.rs"]
+mod spans;
 #[path = "metal_driver_sparse.rs"]
 mod sparse;
+#[path = "metal_driver_state.rs"]
+mod state;
+#[path = "metal_driver_vertex.rs"]
+mod vertex;
 #[path = "metal_driver_write.rs"]
 mod write;
 
@@ -58,6 +70,12 @@ pub fn apply(tree: &Path) -> Result<()> {
     learning::apply(&mut src)?;
     shader_map::apply(&mut src)?;
     sparse::apply(&mut src)?;
+    archive::apply(&mut src)?;
+    pack::apply(&mut src)?;
+    pass::apply(&mut src)?;
+    spans::apply(&mut src)?;
+    state::apply(&mut src)?;
+    vertex::apply(&mut src)?;
 
     Ok(fs::write(path, src)?)
 }

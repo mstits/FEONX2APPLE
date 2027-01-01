@@ -15,20 +15,8 @@ case ${FEO_SANITIZER:-} in
         set -- +nightly -Zsanitizer=address -Coverflow-checks=yes -Cdebug-assertions=yes ;;
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
-fixture() {
-    "$cc" -mcpu="$cpu" -O2 $san -Wall -Werror -Wno-unused-function -I"$host" \
-        native/checks/loader_sdk.c "$@"
-}
-fixture -DREFERENCE -Wl,-dead_strip -o "$work/reference"
-fixture -c -o "$work/fixture.o"
-rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Dwarnings -O - \
-    -Clink-arg="$work/fixture.o" -Clink-arg=-Wl,-dead_strip -o "$work/candidate" <<'RS'
-#[allow(dead_code)]
-#[path = "native/profile.rs"] mod profile;
-#[path = "native/loader.rs"] mod loader;
-unsafe extern "C" { fn loader_sdk_compare() -> i32; }
-fn main() { assert_eq!(unsafe { loader_sdk_compare() }, 0); }
-RS
+. native/checks/loader_fixture.sh
+loader_fixture loader_sdk "$@"
 (
     cd "$work"
     for side in reference candidate; do

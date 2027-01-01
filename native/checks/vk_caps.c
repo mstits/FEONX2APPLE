@@ -101,7 +101,7 @@ void dm_log(const char *fmt, ...) {
 
 // Exercise the adapter's declarations, Vulkan PFN checks and big-stack body.
 #define DM_REGISTER(...)
-#define VKB(name, ret, ...) static ret h_##name(__VA_ARGS__)
+void dm_bigstack_enter(void) { abort(); } // Invoke the registered handler directly below.
 #include "installed.inc"
 
 static void *chain(Node nodes[NODES], unsigned seed) {

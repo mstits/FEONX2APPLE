@@ -1,342 +1,198 @@
 // SPDX-License-Identifier: MIT
-//! Decode the pinned Maxwell instruction fields into 16-byte emitter views.
-//! Adapted from Ryujinx.Graphics.Shader/Decoders/{InstDecoders,InstTable}.cs.
-//! Copyright (c) Ryujinx Team and Contributors, Copyright (c) 2026 seedds.
+//! Maxwell branch conditions, warp, barrier and range reduction planning.
+//! Adapted from Ryujinx.Graphics.Shader/Instructions/InstEmit*.cs and
+//! Decoders/InstDecoders.cs. Copyright (c) Ryujinx Team and Contributors.
+//!
+//! The instruction family planners read raw operands directly. The former
+//! intermediate 16-byte decode record is no longer needed.
 
-use std::mem::MaybeUninit;
+// Prefix expressions, low nibble first. Preserve left-to-right creation of
+// temporary operands even when e.g. a native flag test could be simplified.
+const NF: i32 = 1;
+const ZF: i32 = 2;
+const CF: i32 = 3;
+const VF: i32 = 4;
+const TRUE: i32 = 5;
+const FALSE: i32 = 6;
+const AND: i32 = 7;
+const OR: i32 = 8;
+const XOR: i32 = 9;
+const NOT: i32 = 10;
 
-const SLOTS: usize = 1 << 14;
-const ROWS: usize = 295; // Invalid plus the instruction declarations.
-const PHYSICAL: u32 = 1 << 31;
-
-struct Decoder<'a> {
-    code: &'a [u8],
-    start: u64,
-    slots: &'a [u16; SLOTS],
-    plan: &'a [u32],
+const fn inv(a: i32) -> i32 {
+    NOT | a << 4
+}
+const fn expr(op: i32, a: i32, b: i32) -> i32 {
+    // Prefix subtrees use a whole number of four-bit tokens.
+    let shift = 4 + (32 - a.leading_zeros()).next_multiple_of(4);
+    op | (a << 4) | (b << shift)
 }
 
-impl Decoder<'_> {
-    // Each extraction describes a contiguous piece of a field. Combining
-    // pieces also handles split immediates, selector bits and format enums.
-    fn fields(&self, pc: u64) -> Option<[u64; 2]> {
-        let data = self.code.get(self.start.wrapping_add(pc) as usize..)?;
-        let raw = u64::from_le_bytes(*data.first_chunk()?);
-        let row = self.slots[(raw >> 50) as usize] as usize;
-        if row >= ROWS {
-            return None;
-        }
-        let begin = *self.plan.get(row)? as usize;
-        let end = *self.plan.get(row + 1)? as usize;
-        let mut out = 0_u128;
-        for &piece in self.plan.get(begin..end)? {
-            let source = piece & 63;
-            let width = ((piece >> 6) & 31) + 1;
-            let dest = (piece >> 11) & 127;
-            let value = if piece & PHYSICAL != 0 {
-                // ALD / AST with zero byte offset, !P and a register index.
-                u64::from((raw >> 20) & 0xfff == 0 && (raw >> 8) as u8 != 255)
+fn condition(cc: i32, exit: bool) -> i32 {
+    match cc {
+        0 => FALSE,
+        1 => expr(XOR, expr(AND, NF, inv(ZF)), VF),
+        2 => expr(AND, inv(NF), ZF),
+        3 => expr(XOR, NF, expr(OR, ZF, VF)),
+        4 => inv(expr(OR, expr(XOR, NF, VF), ZF)),
+        5 => inv(ZF),
+        6 => inv(expr(XOR, NF, VF)),
+        7 => inv(expr(AND, NF, ZF)),
+        8 => expr(AND, NF, ZF),
+        9 => expr(XOR, NF, VF),
+        10 => ZF,
+        11 => expr(OR, expr(XOR, NF, VF), ZF),
+        12 => expr(XOR, inv(NF), expr(OR, VF, ZF)),
+        13 => expr(OR, NF, inv(ZF)),
+        14 => expr(XOR, expr(OR, inv(NF), ZF), VF),
+        15 => TRUE,
+        16 => inv(VF),
+        17 => inv(CF),
+        18 => inv(NF),
+        19 => expr(OR, ZF, inv(CF)),
+        20 => expr(AND, CF, inv(ZF)),
+        21 => NF,
+        22 => CF,
+        23 => VF,
+        30 => expr(OR, NF, ZF),
+        31 => inv(expr(OR, NF, ZF)),
+        _ if exit => FALSE,
+        _ => TRUE,
+    }
+}
+
+pub(crate) fn plan(row: u32, lo: u64, out: &mut Vec<i32>) {
+    let bits = |pos: u32, mask: i32| (lo >> pos) as i32 & mask;
+    let dest = bits(0, 255);
+    let a = bits(8, 255);
+    let b = bits(20, 255);
+    match row {
+        9 => out.push(bits(32, 7)), // BAR
+        18 | 19 | 26 | 50 | 260 => out.push(condition(dest & 31, row == 50)),
+        20 => out.push(a), // BRX
+        27 | 28 => {
+            // CSET, CSETP
+            out.extend([
+                condition(a & 31, false),
+                bits(39, 7),
+                bits(42, 1),
+                bits(45, 3),
+            ]);
+            if row == 27 {
+                out.extend([dest, bits(44, 1)]);
             } else {
-                (raw >> source) & ((1_u64 << width) - 1)
-            };
-            out |= (value as u128) << dest;
-        }
-        // Reuse the lookup for managed delegate selection. The field plan
-        // occupies the first 14 bytes, leaving a u16 for the exact row.
-        Some([
-            out as u64,
-            ((out >> 64) as u64 & 0xffff_ffff_ffff) | ((row as u64) << 48),
-        ])
-    }
-
-    // decode_cfg writes split fragments in scan order. Consume that exact
-    // sequence, including repeated PCs across functions, without decoding
-    // unused code or allocating an array indexed by the highest address.
-    fn batch(&self, graph: &[u64], output: &mut [MaybeUninit<[u64; 2]>]) -> Option<i32> {
-        let mut graph = Graph(graph);
-        graph.pop()?; // C1 extent
-        let notes = graph.pop()?;
-        graph.skip(notes.checked_mul(2)?)?;
-        let functions = graph.pop()?;
-        graph.skip(functions)?;
-        let mut written = 0_usize;
-        for _ in 0..functions {
-            graph.list()?; // callers
-            let blocks = graph.list()?; // sorted addresses
-            for _ in 0..blocks {
-                graph.skip(2)?; // block ID and end
-                let mut pc = graph.pop()? as u64;
-                let count = graph.pop()?;
-                let end = written.checked_add(count)?;
-                if let Some(out) = output.get_mut(written..end) {
-                    for item in out {
-                        if pc & 31 == 0 {
-                            pc = pc.wrapping_add(8);
-                        }
-                        item.write(self.fields(pc)?);
-                        pc = pc.wrapping_add(8);
-                    }
-                }
-                written = end;
-                graph.list()?; // predecessors
-                graph.list()?; // successors
+                out.extend([bits(3, 7), dest & 7]);
             }
-            let links = graph.pop()?;
-            graph.skip(links.checked_mul(2)?)?;
         }
-        if !graph.0.is_empty() {
-            return None;
+        89 => out.extend([dest, a, b, bits(28, 255), bits(47, 1)]), // FSWZADD
+        182 => out.push(i32::from(a & 3 == 0)),                     // MEMBAR.CTA
+        187 => out.extend([dest, a, bits(46, 1), bits(48, 1), b & 15, bits(50, 1)]), // MUFU
+        217..=219 => {
+            // RRO's split floating immediate occupies bits 31..12.
+            let src = match row {
+                217 => b,
+                218 => (bits(56, 1) << 31) | (bits(20, 0x7ffff) << 12),
+                _ => bits(20, 0x3fff),
+            };
+            out.extend([dest, src, bits(34, 31), bits(49, 1), bits(45, 1)]);
         }
-        i32::try_from(written).ok()
-    }
-}
-
-struct Graph<'a>(&'a [u64]);
-
-impl Graph<'_> {
-    fn pop(&mut self) -> Option<usize> {
-        let (&value, rest) = self.0.split_first()?;
-        self.0 = rest;
-        Some(value as usize)
-    }
-
-    fn skip(&mut self, count: usize) -> Option<()> {
-        self.0 = self.0.get(count..)?;
-        Some(())
-    }
-
-    fn list(&mut self) -> Option<usize> {
-        let count = self.pop()?;
-        self.skip(count)?;
-        Some(count)
-    }
-}
-
-unsafe fn input<'a, T>(p: *const T, len: i32) -> Option<&'a [T]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if p.is_null() || !p.is_aligned() || len < 0 {
-        return None;
-    }
-    // SAFETY: The nonempty input is pinned by the caller. All elements
-    // are at most eight bytes, so positive i32 lengths fit on arm64.
-    Some(unsafe { std::slice::from_raw_parts(p, len as usize) })
-}
-
-/// Return the required record count or -1 for an invalid batch. A short
-/// output may contain a prefix and must be discarded before retrying.
-///
-/// # Safety
-/// The four input spans must be pinned for this call. The output span
-/// must be disjoint and writable for capacity records of two u64s each.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn feo_ryu_maxwell_fields(
-    code: *const u8,
-    code_len: i32,
-    start: u64,
-    slots: *const u16,
-    slot_count: i32,
-    plan: *const u32,
-    plan_len: i32,
-    graph: *const u64,
-    graph_len: i32,
-    output: *mut [u64; 2],
-    capacity: i32,
-) -> i32 {
-    if slot_count != SLOTS as i32
-        || plan_len <= ROWS as i32
-        || capacity < 0
-        || (capacity != 0 && (output.is_null() || !output.is_aligned()))
-    {
-        return -1;
-    }
-    (|| {
-        // SAFETY: Caller pins the four read-only buffers and a separate
-        // writable output span. Null pointers are allowed for empty spans.
-        let (code, slots, plan, graph, output) = unsafe {
-            (
-                input(code, code_len)?,
-                input(slots, slot_count)?.try_into().ok()?,
-                input(plan, plan_len)?,
-                input(graph, graph_len)?,
-                if capacity == 0 {
-                    &mut []
-                } else {
-                    std::slice::from_raw_parts_mut(
-                        output.cast::<MaybeUninit<[u64; 2]>>(),
-                        capacity as usize,
-                    )
-                },
-            )
-        };
-        Decoder {
-            code,
-            start,
-            slots,
-            plan,
+        232 => {
+            // SHFL immediates use complemented values to distinguish them
+            // from register numbers, including constant zero vs register 0.
+            let src_b = if bits(28, 1) != 0 { !(b & 31) } else { b };
+            let src_c = if bits(29, 1) != 0 {
+                !bits(34, 0x1fff)
+            } else {
+                bits(39, 255)
+            };
+            out.extend([dest, a, src_b, src_c, bits(30, 3), bits(48, 7)]);
         }
-        .batch(graph, output)
-    })()
-    .unwrap_or(-1)
+        285 => out.extend([dest, bits(39, 7), bits(42, 1), bits(48, 3), bits(45, 7)]), // VOTE
+        _ => {}
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ptr::{null, null_mut};
 
-    const ROW_BITS: u64 = ((ROWS - 1) as u64) << 48;
-    const GRAPH: [u64; 14] = [0, 0, 1, 0, 0, 1, 0, 0, 32, 8, 3, 0, 0, 0];
-
-    fn piece(src: u32, width: u32, dst: u32) -> u32 {
-        src | ((width - 1) << 6) | (dst << 11)
-    }
-
-    fn plan(pieces: &[u32]) -> Vec<u32> {
-        let mut words = vec![ROWS as u32 + 1; ROWS + 1];
-        words[ROWS] += pieces.len() as u32;
-        words.extend_from_slice(pieces);
-        words
-    }
-
-    fn call(code: &[u64], pieces: &[u32], graph: &[u64], out: &mut [[u64; 2]]) -> i32 {
-        let slots = [(ROWS - 1) as u16; SLOTS];
-        let plan = plan(pieces);
-        // SAFETY: The test owns all disjoint spans through the call.
-        unsafe {
-            feo_ryu_maxwell_fields(
-                code.as_ptr().cast(),
-                size_of_val(code) as i32,
-                0,
-                slots.as_ptr(),
-                SLOTS as i32,
-                plan.as_ptr(),
-                plan.len() as i32,
-                graph.as_ptr(),
-                graph.len() as i32,
-                out.as_mut_ptr(),
-                out.len() as i32,
-            )
+    fn eval(code: &mut i32, flags: &[bool; 4]) -> bool {
+        let op = *code & 15;
+        *code >>= 4;
+        match op {
+            NF..=VF => flags[(op - 1) as usize],
+            TRUE => true,
+            FALSE => false,
+            AND => eval(code, flags) & eval(code, flags),
+            OR => eval(code, flags) | eval(code, flags),
+            XOR => eval(code, flags) ^ eval(code, flags),
+            NOT => !eval(code, flags),
+            _ => panic!("Invalid condition code"),
         }
     }
 
     #[test]
-    fn split_immediates_predicates_and_full_width_destinations() {
-        let plan = [
-            piece(20, 19, 0),
-            piece(56, 1, 19),
-            piece(16, 3, 24),
-            piece(19, 1, 31),
-            piece(20, 32, 32),
-            piece(39, 8, 64),
-            piece(48, 1, 111),
-        ];
-        let mut out = [[0; 2]; 3];
-        for i in 0_u64..512 {
-            let x = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            let words = [0, x, !x, x.rotate_left(13)];
-            assert_eq!(call(&words, &plan, &GRAPH, &mut out), 3);
-            for (value, &word) in out.iter().zip(&words[1..]) {
-                let immediate = ((word >> 20) & 0x7ffff) | ((word >> 37) & 0x80000);
-                let pred = ((word >> 16) & 7) << 24;
-                let pred_inv = ((word >> 19) & 1) << 31;
-                assert_eq!(
-                    value[0],
-                    immediate | pred | pred_inv | (word << 12 & 0xffff_ffff_0000_0000)
-                );
-                assert_eq!(
-                    value[1],
-                    (word >> 39 & 255) | ((word >> 48 & 1) << 47) | ROW_BITS
-                );
+    fn condition_programs_preserve_the_flag_truth_tables() {
+        for f in 0..16 {
+            let flags = [f & 1 != 0, f & 2 != 0, f & 4 != 0, f & 8 != 0];
+            let [n, z, c, v] = flags;
+            for exit in [false, true] {
+                let expected = [
+                    false,
+                    (n & !z) ^ v,
+                    !n & z,
+                    n ^ (z | v),
+                    !((n ^ v) | z),
+                    !z,
+                    !(n ^ v),
+                    !(n & z),
+                    n & z,
+                    n ^ v,
+                    z,
+                    (n ^ v) | z,
+                    !n ^ (v | z),
+                    n | !z,
+                    (!n | z) ^ v,
+                    true,
+                    !v,
+                    !c,
+                    !n,
+                    z | !c,
+                    c & !z,
+                    n,
+                    c,
+                    v,
+                    !exit,
+                    !exit,
+                    !exit,
+                    !exit,
+                    !exit,
+                    !exit,
+                    n | z,
+                    !(n | z),
+                ];
+                for (i, want) in expected.into_iter().enumerate() {
+                    let mut code = condition(i as i32, exit);
+                    assert_eq!(eval(&mut code, &flags), want);
+                    assert_eq!(code, 0);
+                }
             }
         }
     }
 
     #[test]
-    fn physical_addressing_excludes_patch_offset_and_zero_register() {
-        for index in 0_u64..=255 {
-            let address = index << 8;
-            let code = [0, address, address | 1 << 20, address | 1 << 31];
-            let mut out = [[u64::MAX; 2]; 3];
-            assert_eq!(call(&code, &[PHYSICAL], &GRAPH, &mut out), 3);
-            assert_eq!(
-                out,
-                [
-                    [u64::from(index != 255), ROW_BITS],
-                    [0, ROW_BITS],
-                    [0, ROW_BITS]
-                ]
-            );
-        }
-    }
-
-    #[test]
-    fn graph_order_skips_scheduling_and_retains_repeated_pcs() {
-        let graph = [
-            40, 1, 36, 1, 2, 0, 24, // C1 miss, two functions
-            0, 2, 0, 24, // callers and sorted addresses
-            1, 48, 24, 2, 1, 0, 0, // PC 24, skip scheduling at 32, PC 40
-            0, 24, 8, 2, 0, 1, 1, // PC 8 and 16
-            1, 8, 1, // one synchronization link
-            1, 0, 1, 24, 0, 48, 24, 2, 0, 0, 0, // second function shares PCs
-        ];
-        let code = [0, 10, 20, 30, 0xffff, 50];
-        let mut out = [[999; 2]; 7];
-        for capacity in 0..=7 {
-            assert_eq!(
-                call(&code, &[piece(0, 8, 0)], &graph, &mut out[..capacity]),
-                6
-            );
-            assert_eq!(out[6], [999; 2]);
-        }
-        assert_eq!(out[..6], [30, 50, 10, 20, 30, 50].map(|x| [x, ROW_BITS]));
-        for len in 0..graph.len() {
-            assert_eq!(call(&code, &[], &graph[..len], &mut out), -1);
-        }
-    }
-
-    #[test]
-    fn malformed_lengths_plans_and_images() {
-        let mut out = [[0; 2]; 3];
-        assert_eq!(call(&[0; 3], &[], &GRAPH, &mut out), -1);
-        let mut graph = GRAPH;
-        graph[1] = u64::MAX;
-        assert_eq!(call(&[], &[], &graph, &mut out), -1);
-        let mut slots = [0; SLOTS];
-        let mut plan = plan(&[]);
-        let code = [0; 32];
-        plan[1] = u32::MAX;
-        let check = |slots: &[u16]| {
-            let decoder = Decoder {
-                code: &code,
-                start: 0,
-                slots: slots.try_into().unwrap(),
-                plan: &plan,
-            };
-            assert!(decoder.fields(8).is_none());
-        };
-        check(&slots);
-        slots[0] = ROWS as u16;
-        check(&slots);
-        for (len, cap) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            // SAFETY: The ABI rejects a null pointer for nonempty spans.
-            let status = unsafe {
-                feo_ryu_maxwell_fields(
-                    null(),
-                    len,
-                    0,
-                    slots.as_ptr(),
-                    SLOTS as i32,
-                    plan.as_ptr(),
-                    plan.len() as i32,
-                    GRAPH.as_ptr(),
-                    GRAPH.len() as i32,
-                    null_mut(),
-                    cap,
-                )
-            };
-            assert_eq!(status, -1);
+    fn immediate_and_register_sources_keep_their_sign_and_identity() {
+        for reg in 0..256 {
+            let raw = (reg as u64) << 20 | (reg as u64) << 39;
+            let mut words = vec![];
+            plan(232, raw, &mut words);
+            assert_eq!(&words[2..4], &[reg, reg]);
+            words.clear();
+            plan(232, raw | (3 << 28), &mut words);
+            assert_eq!(&words[2..4], &[!(reg & 31), !(reg << 5)]);
+            words.clear();
+            plan(218, raw | (1 << 56), &mut words);
+            assert_eq!(words[1], i32::MIN | (reg << 12));
         }
     }
 }

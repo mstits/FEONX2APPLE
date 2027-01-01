@@ -291,7 +291,7 @@ struct Work {
     found: Candidates,
 }
 
-fn analyze(input: &[u32], count: usize) -> Option<Vec<u32>> {
+pub(super) fn analyze(input: &[u32], count: usize) -> Option<Vec<u32>> {
     let (roots, nodes) = input.split_at_checked(count.checked_mul(2)?)?;
     let mut graph = Graph::parse(nodes)?;
     let mut result = vec![0; count * 3];

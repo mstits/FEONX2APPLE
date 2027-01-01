@@ -4,25 +4,21 @@ use std::{fs, path::Path};
 
 const FRONT: &str = "bbc4b89ca06157854a6a40b1ca9deb46c78f76c4d47c731d9d1aab475a43f2c7";
 const SETTINGS: &str = "a12e6d59ef27868772dd5f5e01c1c8ef9756b688828d74603c060aeb2003c721";
+const PROMPT: &str = "a43a62f5d3569ca389ea0c52777140cd6b76859bb33bdbbd9f839e91474f6804";
 
 // Rust owns startup, notification handlers and live menus. Keep the AppKit
-// run loop in Objective-C, along with the pinned panel and picker.
+// run loop in Objective-C, along with the pinned panel.
 pub fn apply(tree: &Path) -> Result<()> {
     let host = tree.join("dm/host");
     let path = host.join("front_mac.m");
     let settings = host.join("front_mac_live_settings_mac.inc");
+    let prompt = host.join("home_quit_mac.h");
     let src = pinned(&path, FRONT)?;
-    let live = pinned(&settings, SETTINGS)?;
-    // Keep the unrelated picker exactly as shipped. The menu, frame counter
-    // and HUD logic on either side of it are provided by the Rust host.
-    let picker = live
-        .find("static NSString *dm_mac_amiibo_dir(")
-        .context("Mac picker")?;
-    let end = live[picker..]
-        .find("static void dm_mac_menu_finalize(")
-        .context("Mac menu setup")?;
+    pinned(&settings, SETTINGS)?;
+    pinned(&prompt, PROMPT)?;
     let src = render(&src)?;
-    fs::write(settings, &live[picker..picker + end])?;
+    fs::write(settings, "extern void feo_front_catalog(NSMenu *bar);\n")?;
+    fs::write(prompt, PROMPT_API)?;
     fs::write(path, src)?;
     Ok(())
 }
@@ -42,6 +38,26 @@ fn splice(src: &mut String, start: &str, end: &str, body: &str) -> Result<()> {
 
 fn render(source: &str) -> Result<String> {
     let mut src = source.to_owned();
+    // Window, keyboard and display setup no longer need their C helpers.
+    // Keep the original localization and modal facilities for the panel.
+    splice(
+        &mut src,
+        "#import <ImageIO/ImageIO.h>",
+        "#include \"dm.h\"",
+        "",
+    )?;
+    splice(
+        &mut src,
+        "#include \"front_role.h\"",
+        "#include \"front.h\"",
+        "#include <mach/task_policy.h>\n#import \"mac_menu_l10n.h\"\n#include \"front_mac_live_settings_mac.inc\"\nextern void dm_mac_hud_env_init(void);\n",
+    )?;
+    splice(
+        &mut src,
+        "#include \"controllers_mac.h\"",
+        "#include <errno.h>",
+        "#include \"home_quit_mac.h\"\n#include \"modal_alert_mac.h\"\n",
+    )?;
     splice(
         &mut src,
         "static CAMetalLayer *g_layer;",
@@ -54,45 +70,30 @@ fn render(source: &str) -> Result<String> {
         "@implementation DmCheatsPanel",
         "",
     )?;
-    // Retain the existing optional menus as a single block. Rust installs
-    // them between Quit and Window just as in the original setup.
+    splice(
+        &mut src,
+        "// The Amiibo menu (hle_sdk16.c)",
+        "static DmCheatsMenuDelegate *g_cheats_menu;",
+        "",
+    )?;
+    // Preserve the surrounding menu setup. Only the optional picker moves.
+    splice(
+        &mut src,
+        "        if (dm_game_imports(\"_ZN2nn3nfp\")) {",
+        "        if (getenv(\"DM_CHEATS_WINDOW\")",
+        "        feo_front_catalog(bar);\n",
+    )?;
     splice(
         &mut src,
         "static void mac_power_observe(",
         "        // Cheats (hle_cheats.c): the rows rebuild",
         APPKIT,
     )?;
-    splice(
-        &mut src,
-        "        [[bar addItemWithTitle:@\"Window\"",
-        "#include \"front_mac_live_settings_mac.inc\"",
-        "}\n\n",
-    )?;
-    splice(
-        &mut src,
-        "static void dm_mac_hdr_save_choice(",
-        "static NSString *dm_mac_amiibo_dir(void);",
-        "extern void dm_mac_hud_env_init(void);\n",
-    )?;
-
-    for (from, to) in [
-        ("#import \"front_hdr_apple.h\"", ""),
-        ("#include \"front_role.h\"", "#include <mach/task_policy.h>"),
-        ("#import \"front_text_apple.h\"", ""),
-        ("#import \"front_mac_prefs.h\"", ""),
-        ("#include \"user_select_mac.h\"", ""),
-        (
-            "#include \"err_dialog_mac.h\"",
-            "#include \"modal_alert_mac.h\"",
-        ),
-        ("#import \"front_mac_settings.h\"", ""),
-        (" static void dm_mac_menu_finalize(NSMenu *bar);", ""),
-        ("#include \"front_mac_input.h\"", ""),
-        ("#include \"input_preferences_mac.h\"", ""),
-    ] {
-        anyhow::ensure!(src.contains(from), "Missing Mac front end binding {from}");
-        src = src.replace(from, to);
-    }
+    let end = src
+        .find("        [[bar addItemWithTitle:@\"Window\"")
+        .context("Mac window menu")?;
+    src.truncate(end);
+    src.push_str("}\n");
     Ok(src)
 }
 
@@ -120,25 +121,27 @@ void feo_front_publish_window(NSWindow *win) {
     feo_front_set_window(win);
 }
 
-// These header-only AppKit factories return borrowed objects under ARC.
-NSView *feo_hq_card_view(NSRect r, NSString *title, NSString *note, NSString *yes, NSString *no,
-                         NSString *a, NSString *b, int on) {
-    return hq_card_view(r, title, note, yes, no, a, b, on);
-}
-NSView *feo_hq_menu_view_click(NSRect r, NSString *title, NSArray *labels, NSInteger sel,
-                              NSString *symbol, void (^row)(NSInteger)) {
-    return hq_menu_view_click(r, title, labels, sel, symbol, row);
-}
-NSView *feo_hq_hold_view(NSRect r, NSString *label, CAShapeLayer **ring) {
-    return hq_hold_view(r, label, ring);
-}
-void feo_hq_hold_set(CAShapeLayer *ring, double fill) { hq_hold_set(ring, fill); }
-NSTextField *feo_hq_label(NSString *text, CGFloat size, NSFontWeight weight, NSColor *color, int wrap) {
-    return hq_label(text, size, weight, color, wrap);
-}
-NSImageView *feo_hq_glyph(NSString *symbol, NSString *fallback, CGFloat size, NSColor *color) {
-    return hq_glyph(symbol, fallback, size, color);
-}
+_Static_assert(sizeof(struct stat) == 144 && offsetof(struct stat, st_mode) == 4 &&
+               offsetof(struct stat, st_size) == 96, "Mac picker metadata");
+_Static_assert(NSDirectoryEnumerationSkipsHiddenFiles == 4 && NSModalResponseOK == 1, "Mac picker policy");
+"#;
+
+// The Mac runtime has only one consumer of this header. The production
+// implementations and the six original bridge entry points now live in Rust.
+const PROMPT_API: &str = r#"#pragma once
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+_Static_assert(sizeof(CATransform3D) == 128 && sizeof(NSEdgeInsets) == 32, "Home prompt geometry");
+_Static_assert((NSViewWidthSizable | NSViewHeightSizable) == 18 && NSTextAlignmentCenter == 1 &&
+               NSUserInterfaceLayoutOrientationVertical == 1 && NSLayoutAttributeCenterX == 9 &&
+               NSLineBreakByTruncatingTail == 4 && NSLayoutConstraintOrientationHorizontal == 0 &&
+               NSLayoutPriorityDefaultLow == 250, "Home prompt layout");
+NSView *feo_hq_card_view(NSRect, NSString *, NSString *, NSString *, NSString *, NSString *, NSString *, int);
+NSView *feo_hq_menu_view_click(NSRect, NSString *, NSArray *, NSInteger, NSString *, void (^)(NSInteger));
+NSView *feo_hq_hold_view(NSRect, NSString *, CAShapeLayer **);
+void feo_hq_hold_set(CAShapeLayer *, double);
+NSTextField *feo_hq_label(NSString *, CGFloat, NSFontWeight, NSColor *, int);
+NSImageView *feo_hq_glyph(NSString *, NSString *, CGFloat, NSColor *);
 "#;
 
 // Keep Cocoa's autorelease pool, shared application and event loop together.

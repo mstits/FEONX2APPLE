@@ -18,13 +18,21 @@ compile() {
     "$cc" -O2 -mcpu="$cpu" -Wall -Werror -Wno-unused-function -I"$host/tests/memory_profile" \
         -I"$host" -DDM_GAME_MEM_ALIAS_ALIGN=0x200000 "$@"
 }
-compile $san -DREFERENCE native/checks/svc.c "$host/hle_svc.c" -framework CoreFoundation -o "$work/ref"
-compile -c native/checks/svc.c -o "$work/clients.o"
-rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings \
-    native/checks/svc.rs -Clink-arg="$work/clients.o" -lframework=CoreFoundation -o "$work/rust"
+build_client() {
+    rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings \
+        native/checks/svc.rs -lframework=CoreFoundation
+}
+# dm.h supplies its normal weak variadic logger on the Rust side. Dump
+# Clang's pinned record layouts so the client can check both module ABIs.
+compile $san -DDM_ARM32_IMPL -include dm.h -x c -Xclang -fdump-record-layouts-complete \
+    -c /dev/null -o "$work/logger.o" > "$work/layout"
+compile -include arm32.h -x c -dM -E /dev/null >> "$work/layout"
+compile $san -DREFERENCE -c "$host/hle_svc.c" -o "$work/ref.o"
+build_client "$@" --cfg svc_reference -Clink-arg="$work/ref.o" -o "$work/ref"
+build_client "$@" -Clink-arg="$work/logger.o" -o "$work/rust"
 if [ -z "$san" ]; then
-    compile -DREFERENCE -DDM_GAME_MEM_39BIT=1 native/checks/svc.c "$host/hle_svc.c" \
-        -framework CoreFoundation -o "$work/low"
+    compile -DREFERENCE -DDM_GAME_MEM_39BIT=1 -c "$host/hle_svc.c" -o "$work/low.o"
+    build_client "$@" --cfg svc_reference -Clink-arg="$work/low.o" -o "$work/low"
 fi
 cd "$work"
 compare() {
@@ -35,7 +43,7 @@ compare() {
         status=0
         env -i PATH=/usr/bin:/bin HOME="$work" TMPDIR="$work" DM_ALIAS_SIZE=0x10000000 \
             DM_STACK_SIZE=0x1400000 DM_GUEST_FILE_DIR="$work" DM_GUEST_FILE_CHUNK=64M \
-            "$@" "./$side" > "$side.out" 2>"$side.log" || status=$?
+            "$@" "./$side" "$work/layout" > "$side.out" 2>"$side.log" || status=$?
         if [ "$status" != "$expected" ]; then tail -16 "$side.log" >&2; exit 1; fi
     done
     diff -u "$reference.out" rust.out
@@ -43,6 +51,10 @@ compare() {
         test "$(grep -c '^trial ' rust.out)" = 256
         test "$(grep -c '^fragment ' rust.out)" = 384
         if [ "${1:-}" != TEST_ARM32=1 ]; then test "$(grep -c '^errors ' rust.out)" = 256; fi
+    elif [ "$expected" = 42 ]; then
+        printf 'crash\n' | cmp - rust.out
+    elif [ "$expected" = 71 ]; then
+        test ! -s rust.out
     fi
 }
 compare ref 0
