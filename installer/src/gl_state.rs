@@ -136,6 +136,12 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
     crate::gl_fixed::apply(&mut text)?;
     crate::gl_uniform::apply(&mut text)?;
     crate::gl_raster::apply(&mut text)?;
+    crate::gl_buffer::apply(&mut text)?;
+    crate::gl_encoder::apply(&mut text)?;
+    crate::gl_program::apply(&mut text)?;
+    crate::gl_sampler::apply(&mut text)?;
+    crate::gl_transfer::apply(&mut text)?;
+    crate::gl_upload::apply(&mut text)?;
     fs::write(path, text)?;
     Ok(())
 }

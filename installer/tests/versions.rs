@@ -1,16 +1,9 @@
 //! Compare the installed version planner against the pinned build driver.
-use anyhow::{Context, Result, ensure};
-use sha2::{Digest, Sha256};
-use std::{
-    env,
-    fmt::Write,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+mod support;
+use anyhow::{Result, ensure};
 
 const TRIALS: &str = r#"
-import json, sys, textwrap
+import json, subprocess, sys, textwrap
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -58,13 +51,36 @@ class Profile:
     def words(self, key, default=''): return self.settings.get(key, default.split())
     def table(self, name): return self.dir / name
 
-calls = 0
+calls, cli, symbols = 0, False, set()
 def audit(event, args):
-    global calls
-    if event == 'subprocess.Popen' and len(args[1]) > 1 and args[1][1] == 'versions':
-        assert Path(args[0]) == root / 'dm/mac/feo-pack'
-        calls += 1
+    if event == 'subprocess.Popen':
+        assert cli and Path(args[0]) == root / 'dm/mac/feo-pack' and args[1][1:] == ['versions']
+    if event == 'ctypes.dlsym' and args[1].startswith('feo_driver_build'):
+        assert Path(args[0]._name) == root / 'dm/mac/libfeo_module.dylib'
+        symbols.add(args[1])
+    if event == 'socket.connect': raise AssertionError(event)
 sys.addaudithook(audit)
+
+if installed:
+    native = driver._driver_plan
+    def direct(stage, **facts):
+        global calls, cli
+        assert stage == 'versions'
+        calls += 1
+        # Check a varied sample against the CLI. Only the test may start it.
+        if calls % 4: return native(stage, **facts)
+        cli = True
+        try:
+            check = subprocess.run([root/'dm/mac/feo-pack','versions'], input=json.dumps(facts),
+                                   capture_output=True, encoding='utf-8')
+        finally: cli = False
+        try: result = native(stage, **facts)
+        except driver.BuildError as error:
+            assert check.returncode and check.stderr.strip().removeprefix('Error: ') == str(error)
+            raise
+        assert not check.returncode and result == json.loads(check.stdout), check.stderr
+        return result
+    driver._driver_plan = direct
 
 def compare(case, func, *args):
     try:
@@ -100,59 +116,29 @@ for inputs in [(0,), (9, 10, 0), (10, 9), (65536, 10), (4294967295, 65536, 2, 0)
             compare(key + ['registered'], select, have, requested, g, False, alias, app)
             compare(key + ['provisional'], select, have, requested, g, True, None, app)
 if installed:
-    assert calls, 'No installed Rust version planner invoked'
+    assert calls == 1000, calls
+    assert {'feo_driver_build', 'feo_driver_build_free'} <= symbols
 "#;
-
-fn trials(python: &Path, tree: &Path, mode: &str) -> Result<String> {
-    let work = tempfile::tempdir()?;
-    let out = Command::new(python)
-        .current_dir(work.path())
-        .env_clear()
-        .env("HOME", work.path())
-        .env("TMPDIR", work.path())
-        .env("PATH", "/usr/bin:/bin")
-        .args(["-I", "-B", "-c", TRIALS])
-        .arg(tree)
-        .arg(mode)
-        .output()?;
-    ensure!(
-        out.status.success(),
-        "{mode} version trials failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok(String::from_utf8(out.stdout)?)
-}
 
 #[test]
 #[ignore = "requires the pinned engine and installed Rust version planner"]
 fn versions() -> Result<()> {
-    let base = PathBuf::from(env::var_os("HOME").context("Missing HOME")?)
-        .join("Library/Application Support/NX2AppleRust");
-    let runtime = base.join("runtime").canonicalize()?;
-    for (marker, name) in [
-        (".feo-script", "scripts/build_ipa_from_nsp.py"),
-        (".feo-pack", "dm/mac/feo-pack"),
-    ] {
-        let path = runtime.join(name);
-        ensure!(path.symlink_metadata()?.is_file(), "Invalid {name}");
-        let mut digest = String::with_capacity(64);
-        for byte in Sha256::digest(fs::read(path)?) {
-            write!(digest, "{byte:02x}")?;
-        }
+    let harness = support::Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
+    let trials = |mode| -> Result<String> {
+        let work = tempfile::tempdir()?;
+        let out = harness.command(work.path(), TRIALS, mode)?.output()?;
         ensure!(
-            fs::read_to_string(runtime.join(marker))?.trim() == digest,
-            "Changed {name}"
+            out.status.success(),
+            "{mode} version trials failed: {}",
+            String::from_utf8_lossy(&out.stderr)
         );
-    }
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../engine")
-        .canonicalize()?;
-    let python = base.join("python/bin/python3");
-    let expected = trials(&python, &engine, "reference")?;
-    let actual = trials(&python, &runtime, "installed")?;
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let expected = trials("reference")?;
+    let actual = trials("installed")?;
     let count = expected.lines().count();
     ensure!(
-        count >= 200 && actual.lines().count() == count,
+        count == 1000 && actual.lines().count() == count,
         "Incomplete version trials"
     );
     for (want, got) in expected.lines().zip(actual.lines()) {

@@ -1,6 +1,6 @@
 //! Choose profile storage and look up an existing registration in one pass.
 //! A provisional or derived output must never shadow a registered profile.
-use crate::regular::regular;
+use crate::{profile_programs::lines, regular::regular};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde::Serialize;
@@ -25,14 +25,6 @@ struct Request {
     output: Option<PathBuf>,
     roots: Vec<PathBuf>,
     prepare: bool,
-}
-
-// Match game.py splitlines, including CR-only profile tables. Empty
-// elements of a CRLF pair never contribute a title or build record.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split([
-        '\r', '\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-    ])
 }
 
 // Only materialize a Game in the driver for the matching registration. The

@@ -43,3 +43,22 @@ fi
 rustc "$@" --edition 2024 -O -Ctarget-cpu="$cpu" -Cpanic=abort -Dwarnings native/checks/texture.rs \
     -Clink-arg="$tmp/reference.o" -Clink-arg="$tmp/ref-layout.o" -o "$tmp/bench"
 "$tmp/bench"
+
+# Optional paired stand-in sampling against pinned C and the local pre-change
+# Rust revision. Only the benchmark needs this commit in the Git object store.
+if [ "${FEO_BENCH:-0}" = 1 ]; then
+    rev=627a56976c7cb0a8c984a812768d6c9a852896b0
+    mkdir "$tmp/old"
+    for part in layout texture metal; do
+        git --no-replace-objects cat-file blob "$rev:native/$part.rs" >"$tmp/$part.rs"
+        sed 's/nvn_/old_nvn_/g;s/feo_metal_plan/old_feo_metal_plan/g' \
+            "$tmp/$part.rs" >"$tmp/old/$part.rs"
+    done
+    printf '%s\n' 'mod layout; mod texture;' >"$tmp/old/baseline.rs"
+    rustc "$@" --edition 2024 -O -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 \
+        --crate-type lib --emit=obj "$tmp/old/baseline.rs" -o "$tmp/old.o"
+    rustc "$@" --edition 2024 -O -Ctarget-cpu="$cpu" -Cpanic=abort -Ccodegen-units=1 \
+        -Dwarnings native/checks/texture_bench.rs -Clink-arg="$tmp/old.o" \
+        -Clink-arg="$tmp/reference.o" -Clink-arg="$tmp/ref-layout.o" -o "$tmp/paired"
+    "$tmp/paired"
+fi

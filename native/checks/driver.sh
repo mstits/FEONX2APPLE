@@ -50,6 +50,8 @@ python="$base/python/bin/python3"
 # ([null, null]), or hashes a hit ([note, digest]). Count both measured
 # outcomes alongside the upstream Python spy on the newly installed package.
 # Assert the actual cache trace and the precomputed digest passed to output.
+# The loader fixture copies the chain into an isolated repo. Include its
+# installed Rust bridge and ABI inputs so the probe can run there too.
 sed -e '/^        real_pkg_key = nsp\.package_key$/a\
         real_plan, trace = nsp._driver_plan, []\
         def count_plan(stage, **facts):\
@@ -74,6 +76,11 @@ sed -e '/^        real_pkg_key = nsp\.package_key$/a\
                 ("cache", (True, k1)),\
                 ("cache", (False, None)), ("package", k1), ("output", k1),\
                 ("cache", None)])
+' \
+    -e '/^        repo = self\.tmp .* loader = repo \/ nsp\.PROFILE_LOADER$/a\
+        for dep in ("dm/gfx/tools/dmsh_abi.py", "dm/gfx/nvn/dmsh_abi.h", "dm/mac/libfeo_shader.dylib"):\
+            (repo / dep).parent.mkdir(parents=True, exist_ok=True)\
+            shutil.copyfile(REPO / dep, repo / dep)
 ' \
     "$work/test_nsp_incremental.py" >"$work/incremental_mac.py"
 grep -q '^            self.assertEqual(trace, \[$' "$work/incremental_mac.py"

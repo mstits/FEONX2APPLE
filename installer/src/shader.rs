@@ -16,7 +16,8 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::cache::adapt(script)?;
     crate::shader_finish::adapt(script)?;
     crate::shader_build::adapt(script)?;
-    crate::shader_wrap::adapt_build(script)
+    crate::shader_wrap::adapt_build(script)?;
+    crate::shader_compiler::adapt(script)
 }
 
 fn adapt_reflect(script: &mut String) -> Result<()> {
@@ -27,7 +28,8 @@ fn adapt_reflect(script: &mut String) -> Result<()> {
 
 fn adapt_rewrite(script: &mut String) -> Result<()> {
     crate::shader_rewrite::adapt(script)?;
-    crate::shader_storage::adapt(script)
+    crate::shader_storage::adapt(script)?;
+    crate::shader_discard::adapt(script)
 }
 
 const PASSES: &[Pass] = &[
@@ -89,7 +91,7 @@ const PASSES: &[Pass] = &[
     (
         "shader_split.py",
         "441aec2a38b7fbdd236cae4e8a38c92cd4b9881b4d9b70c2f1192789eba2def5",
-        crate::ryu_decode::adapt_split,
+        crate::shader_split::adapt,
     ),
     (
         "dmsh_alpha.py",
@@ -125,6 +127,41 @@ const PASSES: &[Pass] = &[
         "dmsh_wide.py",
         "8ed441e7c5e0f93969c968438feafde7a29e70a883f0d8d6ba962d80a8c85903",
         crate::shader_wide::adapt,
+    ),
+    (
+        "dmsh_chain.py",
+        "cfc3e69ab2ca69c7803720d6ef37ee621ae211690320a4d9990d97ed355be7af",
+        crate::shader_chain::adapt,
+    ),
+    (
+        "dmsh_ampere.py",
+        "1594fe3657e734f717bc8ce0e63c1d818ee079d8e2756df4c5ae02fc8a3bdfb9",
+        crate::shader_ampere::adapt,
+    ),
+    (
+        "dmsh_pvm.py",
+        "99c70fd754c0514c9583c2d449ead1b7f2bc1e713849d941a062c96c68fe1c8b",
+        crate::shader_pvm::adapt,
+    ),
+    (
+        "dmsh_tess.py",
+        "4c374d390963cc1e43108adb79b6fbdbf87083a8eb7077b2a292e056380bb4f4",
+        crate::shader_tess::adapt,
+    ),
+    (
+        "dmsh_mesh.py",
+        "870f348f6cfedc8194e5f316bdbd444f5e21e451d99e09e088e8b2c5277b70e0",
+        crate::shader_mesh::adapt,
+    ),
+    (
+        "dmsh_mtlcache.py",
+        "1c44715ecf7f813ce1c7649ce000ea18e53f3ad61dcb576d85b924f3a6e01a69",
+        crate::shader_mtlcache::adapt,
+    ),
+    (
+        "dmsh_pch.py",
+        "a8e7fc2420bfdd6f999c7549703c5f0e5cfed63abaf9c4736a488b4abaf6a825",
+        crate::shader_pch::adapt,
     ),
     (
         "dmsh_build.py",
@@ -280,21 +317,34 @@ del _feo_load_shader
 "#;
 
 fn revision() -> String {
-    hash(concat!(env!("FEO_SHADER_INPUTS"), env!("FEO_RYU_INPUTS")).as_bytes())
+    hash(
+        concat!(
+            env!("FEO_SHADER_INPUTS"),
+            env!("FEO_RYU_INPUTS"),
+            env!("FEO_LIVE_INPUTS")
+        )
+        .as_bytes(),
+    )
 }
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
     let tools = tree.join("dm/gfx/tools");
     crate::shader_dryrun::apply(&tools)?;
+    crate::shader_live::apply(&tools)?;
+    crate::shader_ios::apply(tree)?;
     let path = tools.join("dmsh_abi.py");
     let mut abi = pinned(
         &path,
         "7fef7aa1ea3a2295abb3cb35ebcaa70ea72bdd7c254c2d393d95626b50b352aa",
     )?;
     abi.push_str(BRIDGE);
+    crate::shader_vk::apply(&tools, &mut abi)?;
     crate::shader_groups::adapt_abi(&mut abi)?;
     crate::job_plan::adapt_abi(&mut abi)?;
+    crate::shader_ampere::adapt_abi(&mut abi)?;
+    crate::shader_mtlcache::adapt_abi(&mut abi)?;
     crate::shader_side::adapt_abi(&mut abi)?;
+    crate::shader_abi::adapt_abi(&mut abi)?;
     // code_form() ignores comments. Use a real assignment in the ABI
     // module shared by the per-shader fingerprint and the chain version.
     abi.push_str(&format!("_FEO_SHADER_REVISION = '{}'\n", revision()));
@@ -303,7 +353,10 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         let path = tools.join(file);
         let mut source = pinned(&path, digest)?;
         adapt(&mut source).with_context(|| format!("Adapting {file}"))?;
-        if !matches!(file, "shader_split.py" | "c1_guard.py" | "cb_extent.py") {
+        if !matches!(
+            file,
+            "shader_split.py" | "c1_guard.py" | "cb_extent.py" | "dmsh_chain.py"
+        ) {
             source.insert_str(0, "from dmsh_abi import _feo_shader\n");
         }
         fs::write(path, source)?;
@@ -328,8 +381,9 @@ if _feo_shader('atomic', '_split_args', source='a, f(1,2)') != ['a', 'f(1,2)']:
     raise ValueError('Invalid Metal pass result')
 loader = ctypes.CDLL(sys.argv[2])
 for entry in ('feo_module_open', 'feo_module_read', 'feo_module_close', 'feo_module_info', 'feo_module_pages',
-              'feo_module_output', 'feo_sp_adjust', 'feo_frame_plan', 'feo_driver_build', 'feo_driver_build_free',
+              'feo_module_output', 'feo_sp_adjust', 'feo_frame_plan', 'feo_driver_build', 'feo_driver_build_free', 'feo_driver_formats',
               'feo_driver_romfs', 'feo_driver_romfs_free', 'feo_progress_open', 'feo_progress_apply',
+              'feo_msl_trailer', 'feo_msl_trailer_free',
               'feo_progress_close', 'feo_capture_plan', 'feo_capture_free', 'feo_profile_lookup', 'feo_profile_free'):
     getattr(loader, entry)
 "#,

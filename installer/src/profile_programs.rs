@@ -14,21 +14,19 @@ def _feo_program_lookup(mode, app, *, key='', siblings=(), follow=False, base=No
             roots = list(map(str, gamemod.search_dirs()))
         else:
             # Embedded callers may supply profiles without a game.tsv.
-            for pid in dict.fromkeys([app, *(pid for _, pid in siblings if follow)]):
+            def load_row(pid):
                 try: g = gamemod.load(f'{pid:016X}')
-                except SystemExit: continue
-                if g is None: continue
+                except SystemExit: return
+                if g is None: return
                 names = [key] if mode == 'key' else ['programs', 'program_of']
                 rows[pid] = {k: v for k in names if isinstance(v := g.get(k, ''), str)}
+            load_row(app)
+            if follow and siblings:
+                other = _selection('sibling', row=rows.get(app, {}), siblings=siblings)
+                if other is not None and other != app: load_row(other)
     request = dict(app=app, key=key, roots=roots, rows=rows, siblings=siblings,
                    follow=follow, base=base, packed_with=packed_with)
-    try:
-        proc = subprocess.run([_FEO_PACK, 'profile-programs', mode], input=json.dumps(request),
-                              capture_output=True, encoding='utf-8', errors='replace')
-    except OSError as e: raise BuildError(str(e)) from e
-    if proc.returncode: raise BuildError(proc.stderr.strip().removeprefix('Error: ') or 'Program selection failed')
-    try: return json.loads(proc.stdout)
-    except ValueError as e: raise BuildError('Invalid profile lookup result') from e
+    return _selection('profile', mode=mode, query=request)
 
 
 def profile_key(app, key):
@@ -55,48 +53,19 @@ def profile_programs(app_or_g):
 "#;
 
 pub(crate) fn adapt(driver: &mut String) -> Result<()> {
-    for (start, end, body) in [
-        ("def profile_key(app, key):", "def scan_nup(", LOOKUP),
-        (
-            "        if program is None and want != app and (first := profile_program_of(app))",
-            "    except (pack_nup.Error, OSError) as e:",
-            r#"        index, own = _feo_program_lookup('nup', app, siblings=[(i, row[0]) for i, row in n.siblings.items()],
-                                         follow=program is None and want != app, packed_with=packed_with)
-        if index is not None: app, base, vers, dlc = pack_nup.scan(n, index)
-        own = set(own)
-        n.apart = {i for i, row in n.siblings.items() if row[0] in own}
-    except BuildError:
-        if n is not None: n.close()
-        raise
-"#,
-        ),
-        (
-            "            if program is None:\n                sel = max(progs)",
-            "            if package and package != 'v0':",
-            r#"            if program is not None and program not in progs: raise BuildError(f'{dump} holds no program {program}')
-            sel = max(progs) if program is None else program
-            index, under = _feo_program_lookup('dump', ids[sel], siblings=sorted(ids.items()),
-                                              follow=program is None and want != ids[sel], base=app, packed_with=packed_with)
-            if index is not None: sel = index
-            pid = ids[sel]
-"#,
-        ),
-        (
-            "                if packed_with == app or profile_program_of(pid) == app:",
-            " fam['under'] = progs[0] / 'romfs'",
-            "                if under:",
-        ),
-    ] {
-        ensure!(
-            driver.matches(start).count() == 1,
-            "Unexpected profile hook {start:?}"
-        );
-        let first = driver.find(start).unwrap();
-        let last = first
-            + driver[first..]
-                .find(end)
-                .context("Missing profile program boundary")?;
-        driver.replace_range(first..last, body);
-    }
+    let start = "def profile_key(app, key):";
+    let stop = "def scan_nup(";
+    ensure!(
+        driver.matches(start).count() == 1 && driver.matches(stop).count() == 1,
+        "Unexpected profile program hooks"
+    );
+    let first = driver
+        .find(start)
+        .context("Missing profile program lookup")?;
+    let end = first
+        + driver[first..]
+            .find(stop)
+            .context("Missing profile program boundary")?;
+    driver.replace_range(first..end, LOOKUP);
     Ok(())
 }

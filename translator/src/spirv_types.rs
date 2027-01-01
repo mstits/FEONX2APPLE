@@ -27,7 +27,7 @@ pub struct Tables {
     io: [[i32; 5]; 51],
 }
 
-const fn images() -> [[i32; 2]; 40] {
+pub(super) const fn images() -> [[i32; 2]; 40] {
     // Unknown, then R, RG and RGBA groups (8/16/32 bits) and packed formats.
     // SPIR-V encodes signed and unsigned integer formats in contiguous runs.
     let formats = [

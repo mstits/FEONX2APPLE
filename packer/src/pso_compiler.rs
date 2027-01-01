@@ -27,8 +27,16 @@ impl<'a> Pipe<'a> {
         Self { input, output }
     }
     pub(super) fn read<T: DeserializeOwned>(&mut self) -> Result<T> {
+        Self::message(&mut self.input.take(64 << 20))
+    }
+    // A full plan or manifest can exceed the small control-message limit.
+    // These frames come from the local driver and must still end at a line.
+    pub(super) fn read_document<T: DeserializeOwned>(&mut self) -> Result<T> {
+        Self::message(self.input)
+    }
+    fn message<T: DeserializeOwned>(input: &mut dyn BufRead) -> Result<T> {
         let mut line = Vec::new();
-        self.input.take(64 << 20).read_until(b'\n', &mut line)?;
+        input.read_until(b'\n', &mut line)?;
         ensure!(
             line.last() == Some(&b'\n'),
             "Incomplete or excessive Metal compiler message"
@@ -45,7 +53,7 @@ impl<'a> Pipe<'a> {
         self.send(value)?;
         self.read()
     }
-    fn say(&mut self, text: String) -> Result<()> {
+    pub(super) fn say(&mut self, text: String) -> Result<()> {
         self.call(("say", text))
     }
 }
@@ -249,7 +257,7 @@ impl Driver for Compiler<'_, '_> {
             }
         }
         pso_planner::write_script(script, &mut self.library)?;
-        self.pipe.call(("trial", indices.len()))
+        self.pipe.trial(("trial", indices.len()))
     }
 
     fn recover(&mut self, i: usize, why: &str) -> Result<bool> {
@@ -312,7 +320,7 @@ impl Driver for Compiler<'_, '_> {
     }
 
     fn merge(&mut self) -> Result<()> {
-        self.pipe.call(("merge",))
+        self.pipe.pieces(("merge",))
     }
 }
 
@@ -372,7 +380,7 @@ fn copy_new(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn log_tail(path: &Path) -> Result<String> {
+pub(super) fn log_tail(path: &Path) -> Result<String> {
     let log = fs::read_to_string(path)?
         .replace("\r\n", "\n")
         .replace('\r', "\n");

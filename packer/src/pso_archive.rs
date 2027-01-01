@@ -23,7 +23,7 @@ mod host {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 struct Limits {
     bytes: u64,
     objects: u64,
@@ -246,13 +246,43 @@ pub(super) fn validate_arch(arch: &str) -> Result<()> {
     Ok(())
 }
 
-struct Rules {
+#[derive(Deserialize)]
+pub(super) struct Rules {
     limits: Limits,
     most: u64,
     trim: String,
 }
 
 impl Rules {
+    pub(super) fn trimming(&self) -> bool {
+        !self.trim.is_empty()
+    }
+    pub(super) fn without_trim(&self) -> Self {
+        Self {
+            limits: self.limits,
+            most: self.most,
+            trim: String::new(),
+        }
+    }
+    pub(super) fn compact(&self, path: &Path) -> Result<()> {
+        compact(path, path, self.limits.maximum)
+    }
+    pub(super) fn commit(
+        &self,
+        work: &Path,
+        arch: &str,
+        count: u64,
+        key: Option<&str>,
+    ) -> Result<()> {
+        validate_arch(arch)?;
+        ensure!(count > 0, "Empty archive part set");
+        write_changed(&work.join(format!("parts.{arch}")), &self.record(count))?;
+        if let Some(key) = key {
+            write_changed(&work.join(format!("key.{arch}")), &format!("{key}\n"))?;
+        }
+        Ok(())
+    }
+
     fn pipelines(&self) -> u64 {
         if self.most == 0 {
             self.limits.pipelines
@@ -261,7 +291,7 @@ impl Rules {
         }
     }
 
-    fn record(&self, n: u64) -> String {
+    pub(super) fn record(&self, n: u64) -> String {
         let mut s = format!(
             "{n}\t{}\t{}\t{}",
             self.pipelines(),
@@ -276,7 +306,7 @@ impl Rules {
         s
     }
 
-    fn published(
+    pub(super) fn published(
         &self,
         out: &Path,
         work: &Path,
@@ -501,12 +531,7 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         Request::Record { count, commit } => {
             let line = rules.record(count);
             if let Some((work, arch, key)) = commit {
-                validate_arch(&arch)?;
-                ensure!(count > 0, "Empty archive part set");
-                write_changed(&work.join(format!("parts.{arch}")), &line)?;
-                if let Some(key) = key {
-                    write_changed(&work.join(format!("key.{arch}")), &format!("{key}\n"))?;
-                }
+                rules.commit(&work, &arch, count, key.as_deref())?;
             }
             json!(line)
         }

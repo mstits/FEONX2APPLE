@@ -5,9 +5,36 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     ffi::{CStr, CString, c_char},
+    fmt::Write as _,
     panic::catch_unwind,
     ptr,
 };
+
+// Match json.dumps(..., ensure_ascii=True) in persisted UE stamps,
+// the profile search path and mod scan arguments. Serde has already
+// escaped control characters. Python also escapes DEL and surrogate pairs.
+pub(crate) fn append_ascii(out: &mut String, value: &impl serde::Serialize) -> Result<()> {
+    for unit in serde_json::to_string(value)?.encode_utf16() {
+        if unit < 127 {
+            out.push(char::from(unit as u8));
+        } else {
+            write!(out, "\\u{unit:04x}")?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn path_list(paths: &[String]) -> Result<String> {
+    let mut out = String::from("[");
+    for (index, path) in paths.iter().enumerate() {
+        if index != 0 {
+            out.push_str(", ");
+        }
+        append_ascii(&mut out, path)?;
+    }
+    out.push(']');
+    Ok(out)
+}
 
 #[derive(Deserialize)]
 enum NoSplit {}
@@ -66,6 +93,14 @@ enum Request {
     Regions(Box<crate::driver_regions::Request>),
     Reports(Box<crate::driver_reports::Request>),
     Survey(Box<crate::driver_survey::Request>),
+    Addons(Box<crate::driver_addons::Request>),
+    Capture(Box<crate::driver_capture::Request>),
+    Mods(Box<crate::driver_mods::Request>),
+    Nvn(Box<crate::driver_nvn::Request>),
+    Selection(Box<crate::driver_selection::Request>),
+    Siblings(Box<crate::driver_siblings::Request>),
+    Ue(Box<crate::driver_ue::Request>),
+    Versions(Value),
     Library {
         job: Box<crate::driver_lib::Job<NoSplit>>,
         #[serde(default)]
@@ -365,6 +400,19 @@ fn plan(bytes: &[u8]) -> Result<Value> {
         Request::Regions(request) => request.plan(),
         Request::Reports(request) => request.plan(),
         Request::Survey(request) => request.plan(),
+        Request::Addons(request) => request.plan(),
+        Request::Capture(request) => request.plan(),
+        Request::Mods(request) => request.plan(),
+        Request::Nvn(request) => request.plan(),
+        Request::Selection(request) => request.plan(),
+        Request::Siblings(request) => request.plan(),
+        Request::Ue(request) => request.plan(),
+        Request::Versions(request) => {
+            // The bridge injects one additional field into the CLI payload.
+            let bound = crate::versions::LIMIT + br#""stage": "versions", "#.len() as u64;
+            ensure!(bytes.len() as u64 <= bound, "Oversized version request");
+            crate::versions::plan(request)
+        }
         Request::Library { job, mut counters } => {
             let value = counters.request(*job, |never| match never {})?;
             Ok(json!([value, counters]))
@@ -382,8 +430,12 @@ pub unsafe extern "C" fn feo_driver_build(request: *const c_char) -> *mut c_char
     }
     // SAFETY: ctypes holds the immutable bytes for the lifetime of the call.
     let bytes = unsafe { CStr::from_ptr(request) }.to_bytes();
+    reply(|| plan(bytes))
+}
+
+pub(crate) fn reply(build: impl FnOnce() -> Result<Value> + std::panic::UnwindSafe) -> *mut c_char {
     catch_unwind(|| {
-        let reply = match plan(bytes) {
+        let reply = match build() {
             Ok(value) => serde_json::to_vec(&(true, value)),
             Err(error) => serde_json::to_vec(&(false, error.to_string())),
         };
@@ -395,7 +447,7 @@ pub unsafe extern "C" fn feo_driver_build(request: *const c_char) -> *mut c_char
 }
 
 /// # Safety
-/// Pass only null or a live, unmodified result of feo_driver_build.
+/// Pass only null or a live, unmodified result of feo_driver_build or feo_driver_formats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn feo_driver_build_free(value: *mut c_char) {
     if !value.is_null() {

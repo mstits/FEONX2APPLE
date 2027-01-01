@@ -39,7 +39,7 @@ fn gl(name: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn visit(mode: &str, dir: &Path, mut emit: impl FnMut(String)) {
+pub(crate) fn visit(mode: &str, dir: &Path, mut emit: impl FnMut(String)) {
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return;
     }
@@ -72,7 +72,7 @@ fn visit(mode: &str, dir: &Path, mut emit: impl FnMut(String)) {
     }
 }
 
-fn scan(mode: &str, dir: &Path) -> Vec<String> {
+pub(crate) fn scan(mode: &str, dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     visit(mode, dir, |s| out.push(s));
     // Only the supplemental profile is a sorted list. Callers of the
@@ -89,7 +89,7 @@ fn text_lines(s: &str) -> impl Iterator<Item = &str> {
     ])
 }
 
-fn inspect(mode: &str, path: &Path) -> Result<Value> {
+pub(crate) fn inspect(mode: &str, path: &Path) -> Result<Value> {
     static REQUIRED: LazyLock<ByteRegex> =
         LazyLock::new(|| ByteRegex::new(r"/glslc_capture/([0-9a-f]{16}\.glslc)#").unwrap());
     static MISSING: LazyLock<ByteRegex> = LazyLock::new(|| {

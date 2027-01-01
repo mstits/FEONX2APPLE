@@ -1,5 +1,5 @@
 //! Keep the archive identity API shared by the offline builder and its batch workers.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 pub(crate) fn adapt(driver: &mut String) -> Result<()> {
     let begin = driver
@@ -35,16 +35,6 @@ def archive_key(configuration, libraries, arch, platform, osmin, toolchain):
 
 
 "#,
-    );
-    let old = "keys = {arch: archive_key(configuration, libraries, arch, a.platform, osmin, tv) for arch in archs}";
-    ensure!(
-        driver.matches(old).count() == 1,
-        "Missing archive identity call"
-    );
-    *driver = driver.replacen(
-        old,
-        "keys = _feo_archive_keys(configuration, libraries, archs, a.platform, osmin, tv)",
-        1,
     );
     Ok(())
 }

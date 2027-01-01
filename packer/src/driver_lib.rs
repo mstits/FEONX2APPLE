@@ -12,7 +12,7 @@ use std::{
     sync::LazyLock,
 };
 
-fn grouped(n: u64) -> String {
+pub(crate) fn grouped(n: u64) -> String {
     let mut s = n.to_string();
     for i in (1..s.len()).rev().skip(2).step_by(3) {
         s.insert(i, ',');
@@ -20,7 +20,7 @@ fn grouped(n: u64) -> String {
     s
 }
 
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     let (unit, divisor) = if n >= 1 << 30 {
         ("GB", 1 << 30)
     } else if n >= 1 << 20 {

@@ -30,7 +30,7 @@ enum Constant {
 pub(super) struct Request {
     action: String,
     pub(super) root: PathBuf,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     file: String,
     chain: String,
     pairs: Vec<[String; 2]>,
@@ -774,7 +774,25 @@ impl<W: Write> Write for AsciiJson<W> {
 pub(super) fn write_script(req: &Request, lib: &mut Library<'_>) -> Result<()> {
     let colors = color_attachments()?;
     let cfg = script(req, lib, Some(&colors))?;
-    publish_with(&req.path, |out| {
+    publish_script(&req.path, &cfg)
+}
+
+// The target controller needs both the file and its archive identity. Write
+// the full script directly, then return compact descriptors and one template.
+// No repeated attachment dictionaries have to cross the driver boundary.
+pub(super) fn prepare(req: &Request) -> Result<(Box<RawValue>, Box<RawValue>)> {
+    let mut lib = Library::open(&req.root)?;
+    let colors = color_attachments()?;
+    let mut cfg = script(req, &mut lib, Some(&colors))?;
+    publish_script(&req.path, &cfg)?;
+    for render in &mut cfg.pipeline_descriptors.render_pipeline_descriptors {
+        render.color_attachments = None;
+    }
+    Ok((serde_json::value::to_raw_value(&cfg)?, colors))
+}
+
+fn publish_script(path: &Path, cfg: &Script<'_>) -> Result<()> {
+    publish_with(path, |out| {
         let format = serde_json::ser::PrettyFormatter::with_indent(b" ");
         cfg.serialize(&mut serde_json::Serializer::with_formatter(
             AsciiJson(out),

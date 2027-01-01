@@ -179,6 +179,19 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     crate::ryu_float_patterns::apply(tree)?;
     crate::ryu_sample_mask::apply(tree)?;
     crate::ryu_spills::apply(tree)?;
+    crate::ryu_float_opts::apply(tree)?;
+    crate::ryu_gmem_plan::apply(tree)?;
+    crate::ryu_handles::apply(tree)?;
+    crate::ryu_goto::apply(tree)?;
+    crate::ryu_geometry_lower::apply(tree)?;
+    crate::ryu_texture_lower::apply(tree)?;
+    crate::ryu_ray_control::apply(tree)?;
+    crate::ryu_spv_resources::apply(tree)?;
+    crate::ryu_spv_ops::apply(tree)?;
+    crate::ryu_tensor::apply(tree)?;
+    crate::ryu_resource_plan::apply(tree)?;
+    crate::ryu_helpers::apply(tree)?;
+    crate::ryu_maxwell_fields::apply(tree)?;
     let additions = format!(
         r#"  <!-- FEONX Rust input digest {} -->
   <ItemGroup>

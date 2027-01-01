@@ -258,7 +258,7 @@ for i in range(320):
     print(json.dumps(events))
 assert completed >= 200, completed
 if installed:
-    assert stages == {'cli','main','target','titles','selected','extraction','profile','graphics','pipeline','driver_step'}, stages
+    assert stages == {'cli','main','selection','target','titles','selected','extraction','profile','graphics','pipeline','driver_step'}, stages
     lib = d._driver_library()
     assert not lib.feo_driver_build(None)
     lib.feo_driver_build_free(None)

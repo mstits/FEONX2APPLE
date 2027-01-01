@@ -17,38 +17,38 @@ const INT: u32 = 0x1404;
 const FLOAT: u32 = 0x1406;
 
 #[repr(C)]
-struct Uniform {
-    name: [u8; 48],
-    kind: u8,
-    count: u16,
-    offset: [i32; 2],
-    stride: [u16; 2],
-    slot: [i32; 2],
-    sampler: [i32; 2],
-    sampler_count: [u16; 2],
-    unit: i32,
-    units: *mut i32,
-    location: i32,
+pub(crate) struct Uniform {
+    pub(crate) name: [u8; 48],
+    pub(crate) kind: u8,
+    pub(crate) count: u16,
+    pub(crate) offset: [i32; 2],
+    pub(crate) stride: [u16; 2],
+    pub(crate) slot: [i32; 2],
+    pub(crate) sampler: [i32; 2],
+    pub(crate) sampler_count: [u16; 2],
+    pub(crate) unit: i32,
+    pub(crate) units: *mut i32,
+    pub(crate) location: i32,
 }
 
 #[repr(C)]
-struct Block {
-    name: [u8; 48],
-    slot: [i32; 2],
-    size: u32,
-    binding: i32,
+pub(crate) struct Block {
+    pub(crate) name: [u8; 48],
+    pub(crate) slot: [i32; 2],
+    pub(crate) size: u32,
+    pub(crate) binding: i32,
 }
 
 #[repr(C)]
-struct Member {
-    name: [u8; 96],
-    block: i32,
-    offset: u32,
-    count: u16,
-    stride: u16,
-    matrix_stride: u16,
-    kind: u8,
-    row_major: u8,
+pub(crate) struct Member {
+    pub(crate) name: [u8; 96],
+    pub(crate) block: i32,
+    pub(crate) offset: u32,
+    pub(crate) count: u16,
+    pub(crate) stride: u16,
+    pub(crate) matrix_stride: u16,
+    pub(crate) kind: u8,
+    pub(crate) row_major: u8,
 }
 
 // Pass only the plain data needed here. In particular, Rust never borrows
@@ -76,12 +76,16 @@ const _: () = {
     assert!(size_of::<Member>() == 112 && offset_of!(Member, count) == 104);
 };
 
-fn name(bytes: &[u8]) -> &[u8] {
+pub(crate) fn name(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())]
 }
 
-// The renderer can supply NULL for an empty or unlinked table.
-unsafe fn table<'a, T>(ptr: *const T, count: i32) -> &'a [T] {
+/// The renderer can supply NULL for an empty or unlinked table.
+///
+/// # Safety
+/// For a positive count, the renderer keeps that many initialized records
+/// alive and immutable for the duration of the returned borrow.
+pub(crate) unsafe fn table<'a, T>(ptr: *const T, count: i32) -> &'a [T] {
     if count <= 0 {
         &[]
     } else {
@@ -402,7 +406,7 @@ unsafe extern "C" fn feo_gl_uniform_block_property(
 }
 
 impl Uniform {
-    fn sampler(&self) -> bool {
+    pub(crate) fn sampler(&self) -> bool {
         matches!(self.kind, 22..=28)
     }
 

@@ -19,7 +19,7 @@ calls = []
 def audit(event,args):
     if event == 'subprocess.Popen':
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
-        assert args[1][1] in ('pso-export', 'pso-archive', 'pso-worker', 'pso-pairs', 'pso-identity'), args[1]
+        assert args[1][1] in ('pso-export', 'pso-archive', 'pso-targets'), args[1]
         calls.append(args[1][1])
 sys.addaudithook(audit)
 
@@ -142,7 +142,7 @@ for n in range(224):
     try:
         x=export(n,source,work,out)
         y=build(n,source,work,out)
-        assert calls.count('pso-export') >= 12 if installed else not calls
+        assert (calls.count('pso-export') == 11 + 2*(n%5==0) and calls.count('pso-targets') == 2) if installed else not calls
         print(n, digest(json.dumps(x,sort_keys=True).encode()), digest(json.dumps(y).encode()),flush=True)
     finally:
         shutil.rmtree(work);shutil.rmtree(out)

@@ -9,7 +9,7 @@ use crate::{
     pso_records::{self as records, Omitted, Row, Sparse},
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -18,24 +18,56 @@ use std::{
     time::Instant,
 };
 
-#[derive(Deserialize)]
-struct Job {
-    rows: Vec<Row>,
-    subset: bool,
-    keys: Vec<String>,
-    members: Option<String>,
+// The planner writes a schedule directly to this worker. Only cache misses
+// need to cross back to Python, as indices into the untouched export arrays.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Projection {
+    pub(super) rows: Vec<usize>,
+    pub(super) libraries: Vec<usize>,
+    pub(super) functions: Vec<usize>,
+    pub(super) specialized: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
+pub(super) struct Job {
+    pub(super) rows: Vec<Row>,
+    pub(super) subset: bool,
+    pub(super) compile: Option<Projection>,
+    pub(super) keys: Vec<String>,
+    pub(super) members: Option<String>,
+}
+
+impl Projection {
+    // Preserve first appearance of each descriptor kind and per-kind row
+    // order. Reconstruct the groups only on misses, without transferring a
+    // second copy of all indices between the planner and records worker.
+    fn groups<'a>(&self, rows: &'a [Row]) -> Result<Vec<(&'a str, Vec<usize>)>> {
+        ensure!(
+            self.rows.len() == rows.len(),
+            "Invalid prewarm row projection"
+        );
+        let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+        for (&i, (kind, _, _)) in self.rows.iter().zip(rows) {
+            if let Some((_, indices)) = groups.iter_mut().find(|(k, _)| *k == kind) {
+                indices.push(i);
+            } else {
+                groups.push((kind, vec![i]));
+            }
+        }
+        Ok(groups)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) struct Plan {
-    out: PathBuf,
-    export: PathBuf,
-    pw: PathBuf,
-    archs: Vec<String>,
-    platform: String,
-    trim: String,
-    maximum: u64,
-    jobs: Vec<Job>,
+    pub(super) out: PathBuf,
+    pub(super) export: PathBuf,
+    pub(super) pw: PathBuf,
+    pub(super) archs: Vec<String>,
+    pub(super) platform: String,
+    pub(super) trim: String,
+    pub(super) maximum: u64,
+    pub(super) jobs: Vec<Job>,
 }
 
 #[derive(Deserialize)]
@@ -115,13 +147,23 @@ impl Plan {
                     "{msg}: {} pipelines, compiling ...",
                     job.rows.len()
                 ));
-                pipe.send((
-                    "compile",
-                    std::mem::take(&mut ready.messages),
-                    arch,
-                    n,
-                    &cache,
-                ))?;
+                let messages = std::mem::take(&mut ready.messages);
+                if let Some(projection) = &job.compile {
+                    pipe.send((
+                        "compile",
+                        messages,
+                        arch,
+                        &cache,
+                        cache.with_extension("work"),
+                        format!("prewarm-{arch}-{stem}"),
+                        projection,
+                        projection.groups(&job.rows)?,
+                    ))?;
+                } else {
+                    // Standalone callers that constructed their own job table
+                    // already hold the descriptors indexed by batch number.
+                    pipe.send(("compile", messages, arch, n, &cache))?;
+                }
                 let start = Instant::now();
                 let Outcome {
                     omitted,
@@ -281,6 +323,12 @@ mod tests {
             jobs: vec![Job {
                 rows: vec![("mesh".into(), Some("a".into()), None)],
                 subset: false,
+                compile: Some(Projection {
+                    rows: vec![0],
+                    libraries: vec![],
+                    functions: vec![],
+                    specialized: vec![],
+                }),
                 keys: vec!["a".repeat(64)],
                 members: None,
             }],

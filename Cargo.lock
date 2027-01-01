@@ -215,6 +215,7 @@ name = "feo-shader"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "libc",
  "regex",
  "serde_json",

@@ -62,7 +62,10 @@ fn read_pairs(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn pair_inputs(files: &[PathBuf], digest_only: bool) -> Result<(u64, String, Vec<usize>, String)> {
+pub(super) fn pair_inputs(
+    files: &[PathBuf],
+    digest_only: bool,
+) -> Result<(u64, String, Vec<usize>, String)> {
     // Keep the original bytes for hashing. Remember each boundary so a
     // trailing cover section never masks the next file's first pair.
     let mut text = String::new();
@@ -100,11 +103,11 @@ fn pair_inputs(files: &[PathBuf], digest_only: bool) -> Result<(u64, String, Vec
 }
 
 #[derive(Default)]
-struct Shaders {
-    keys: Vec<String>,
+pub(super) struct Shaders {
+    pub(super) keys: Vec<String>,
     seen: HashSet<String>,
-    recorded: usize,
-    rows: String,
+    pub(super) recorded: usize,
+    pub(super) rows: String,
 }
 
 impl Shaders {
@@ -166,6 +169,37 @@ impl Shaders {
     }
 }
 
+type PairInputs = (u64, String, Vec<usize>, String);
+
+pub(super) fn inputs(
+    pairs: &[PathBuf],
+    maps: &[PathBuf],
+    manifests: &[PathBuf],
+    compute: bool,
+    prewarm: bool,
+    digest_only: bool,
+) -> Result<(PairInputs, Shaders)> {
+    // Lists and shader maps are independent. Keep one side on the
+    // caller and use at most one extra reader for the other.
+    let result = if pairs.is_empty() || (maps.is_empty() && manifests.is_empty()) {
+        (
+            pair_inputs(pairs, digest_only)?,
+            Shaders::read(manifests, maps, compute, prewarm)?,
+        )
+    } else {
+        std::thread::scope(|scope| -> Result<_> {
+            let worker = std::thread::Builder::new()
+                .spawn_scoped(scope, || pair_inputs(pairs, digest_only))?;
+            let shaders = Shaders::read(manifests, maps, compute, prewarm)?;
+            let pairs = worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("PSO reader panicked"))??;
+            Ok((pairs, shaders))
+        })?
+    };
+    Ok(result)
+}
+
 pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
     ensure!(
         args.is_empty(),
@@ -181,25 +215,8 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
             prewarm,
             digest_only,
         } => {
-            // Lists and shader maps are independent. Keep one side on the
-            // caller and use at most one extra reader for the other.
             let ((bytes, hash, lengths, rows), shaders) =
-                if pairs.is_empty() || (maps.is_empty() && manifests.is_empty()) {
-                    (
-                        pair_inputs(&pairs, digest_only)?,
-                        Shaders::read(&manifests, &maps, compute, prewarm)?,
-                    )
-                } else {
-                    std::thread::scope(|scope| -> Result<_> {
-                        let worker = std::thread::Builder::new()
-                            .spawn_scoped(scope, || pair_inputs(&pairs, digest_only))?;
-                        let shaders = Shaders::read(&manifests, &maps, compute, prewarm)?;
-                        let pairs = worker
-                            .join()
-                            .map_err(|_| anyhow::anyhow!("PSO reader panicked"))??;
-                        Ok((pairs, shaders))
-                    })?
-                };
+                inputs(&pairs, &maps, &manifests, compute, prewarm, digest_only)?;
             // Recorded shaders form the prefix of the ordered compute list.
             // Return its length rather than sending every recorded name twice.
             serde_json::to_writer(

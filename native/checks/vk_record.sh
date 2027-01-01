@@ -18,7 +18,7 @@ fi
 
 # Verify all names in registration order, including aliases and big-stack calls.
 entries() {
-    sed -En 's/^VK(_RUST|B|_ALIAS)?\((vk[A-Za-z0-9_]+),.*/\2/p' "$1"
+    sed -En 's/^(VKB?|VK_ALIAS)(_RUST)?\((vk[A-Za-z0-9_]+),.*/\1 \3/p' "$1"
 }
 entries "$original" >"$work/original.names"
 entries "$stage/hle_vk.m" >"$work/adapted.names"

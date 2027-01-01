@@ -8,16 +8,8 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
             "def input_version(",
             "\ndef pick_nsps(",
             r#"def _version_plan(have, requested, profile=None, provisional=None, reason_only=False):
-    cmd = [_FEO_PACK, 'versions']
-    request = dict(have=list(have), requested=requested, profile=profile,
-                   provisional=provisional, reason_only=reason_only)
-    try:
-        proc = subprocess.run(cmd, input=json.dumps(request), capture_output=True, encoding='utf-8', errors='replace')
-    except OSError as e: raise BuildError(str(e)) from e
-    if proc.returncode: raise BuildError(proc.stderr.strip().removeprefix('Error: ') or 'Version selection failed')
-    try: version, derived, versions = json.loads(proc.stdout)
-    except (TypeError, ValueError) as e: raise BuildError('Invalid version plan') from e
-    return version, derived, versions
+    return tuple(_driver_plan('versions', have=list(have), requested=requested, profile=profile,
+                              provisional=provisional, reason_only=reason_only))
 
 
 def input_version(have, requested):
@@ -72,5 +64,7 @@ def _feo_versions(have, requested, g, provisional, alias, app):
                 .context("Missing version boundary")?;
         driver.replace_range(begin..finish, body);
     }
+    let stamp = crate::hash(include_bytes!("../../packer/src/versions.rs"));
+    driver.push_str(&format!("\n# feo versions {stamp}\n"));
     Ok(())
 }

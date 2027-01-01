@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use support::Harness;
 
 const TRIALS: &str = r#"
-import json, os, sys
+import json, os, subprocess, sys
 from collections import Counter
 from pathlib import Path
 
@@ -20,6 +20,23 @@ def audit(event, args):
         assert args[1][1] == 'profile-programs'
         calls[args[1][2]] += 1
 sys.addaudithook(audit)
+
+# Exercise both consumers of the same request. The scanner must use the
+# direct bridge and the standalone packer must still understand each input.
+lookups = Counter()
+if installed:
+    original = d._driver_plan
+    def direct(stage, **facts):
+        result = original(stage, **facts)
+        if stage == 'selection' and facts['op'] == 'profile':
+            mode = facts['mode']
+            lookups[mode] += 1
+            proc = subprocess.run([root/'dm/mac/feo-pack','profile-programs',mode],
+                                  input=json.dumps(facts['query']), capture_output=True, text=True)
+            assert proc.returncode == 0, proc.stderr
+            assert json.loads(proc.stdout) == result, (mode, result, proc.stdout)
+        return result
+    d._driver_plan = direct
 
 stock = Path('stock')
 extra = Path('extra: ü')
@@ -97,6 +114,7 @@ for i in range(224):
     assert sorted(d.profile_programs(g)) == members
     print(json.dumps([nup,dump,values,members],default=str))
 if installed:
+    assert calls == lookups, (calls, lookups)
     for op in ('nup','dump','key','parent'): assert calls[op] == 224, calls
     assert calls['members'] >= 224
 "#;
@@ -115,7 +133,7 @@ fn check(harness: &Harness, mode: &str) -> Result<String> {
 #[test]
 #[ignore = "requires the pinned engine and installed Mac build driver"]
 fn profile_programs() -> Result<()> {
-    let harness = Harness::load(&[])?;
+    let harness = Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let reference = check(&harness, "reference")?;
     let installed = check(&harness, "installed")?;
     ensure!(

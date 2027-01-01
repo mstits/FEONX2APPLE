@@ -142,7 +142,7 @@ pub(crate) unsafe fn default_in(env: &CStr, fallback: Id, launcher_json_path: Id
     }
 }
 
-fn preferences_domain() -> Id {
+pub(crate) fn preferences_domain() -> Id {
     unsafe {
         let bundle = send!(class(c"NSBundle"), c"mainBundle"; Id);
         let identifier = send!(bundle, c"bundleIdentifier"; Id);
