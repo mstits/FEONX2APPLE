@@ -282,35 +282,41 @@ fn translated_compute() -> Result<()> {
     let mut checked = 0;
     let start = Instant::now();
     for (trial, key) in &cases {
-        let read = |suffix: &str| -> Result<Vec<u8>> {
-            let file = format!("{key}.{suffix}");
-            let bytes = fs::read(root.join("installed").join(&file))?;
-            ensure!(
-                bytes == fs::read(root.join("reference").join(&file))?,
-                "Changed {file}"
-            );
-            Ok(bytes)
-        };
-        let meta: Value = serde_json::from_slice(&read("res.json")?)?;
+        let file = format!("{key}.res.json");
+        let bytes = fs::read(root.join("installed").join(&file))?;
+        ensure!(
+            bytes == fs::read(root.join("reference").join(&file))?,
+            "Changed {file}"
+        );
+        let meta: Value = serde_json::from_slice(&bytes)?;
         ensure!(meta["key"] == *key && meta["stage"] == "cs" && meta["notes"] == json!([]));
         ensure!(meta["sbufs"][0]["slot"] == 0 && meta["cbufs"][0]["slot"] == 27);
-        let spv = read("spv")?;
+        let spv = fs::read(root.join(format!("installed/{key}.spv")))?;
         ensure!(spv.starts_with(&0x0723_0203u32.to_le_bytes()) && modules.insert(spv));
-        let msl = execute(
-            root,
-            &cross,
-            &[
-                &format!("installed/{key}.spv"),
-                "--msl",
-                "--msl-version",
-                "30200",
-                "--msl-argument-buffers",
-                "--msl-texture-buffer-native",
-                "--msl-pad-fragment-output",
-            ],
-        )?;
+        let translate = |dir: &str| {
+            execute(
+                root,
+                &cross,
+                &[
+                    &format!("{dir}/{key}.spv"),
+                    "--msl",
+                    "--msl-version",
+                    "30200",
+                    "--msl-argument-buffers",
+                    "--msl-texture-buffer-native",
+                    "--msl-pad-fragment-output",
+                ],
+            )
+        };
+        // Compare both dispatches with the CPU oracle, including untouched
+        // guard words and lanes clipped by the bounds check.
+        let old = translate("reference")?;
+        let expected = autoreleasepool(|_| dispatch(&device, &queue, trial, &old))
+            .with_context(|| format!("reference {key}"))?;
+        let msl = translate("installed")?;
         let actual = autoreleasepool(|_| dispatch(&device, &queue, trial, &msl))
             .with_context(|| key.clone())?;
+        ensure!(actual == expected, "GPU outputs differ for {key}");
         ensure!(sources.insert(msl));
         checked += actual.len();
         stores += trial.threads - trial.clipped;
@@ -320,7 +326,7 @@ fn translated_compute() -> Result<()> {
         }
     }
     println!(
-        "{ROUNDS} Maxwell and {ROUNDS} Ampere programs, {} matching SPIR-V and metadata pairs. \
+        "{ROUNDS} Maxwell and {ROUNDS} Ampere programs, {} matching GPU output and metadata pairs. \
         {} distinct Metal kernels dispatched, {stores} written words, {clipped} suppressed lanes, \
         {checked} total checked words in {:.3?}",
         modules.len(),

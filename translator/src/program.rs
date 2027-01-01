@@ -3,8 +3,8 @@
 //! (Copyright (c) 2026 nxnative contributors) and VertexCounterLowering
 //! (Copyright (c) 2026 MacNativeGames contributors, MIT).
 //!
-//! Managed arrays stay pinned for one call. Words have byte alignment so
-//! the decoder never needs an aligned allocation or a native copy.
+//! Words have byte alignment, so the decoder never needs an aligned
+//! allocation or a native copy.
 use std::slice;
 
 type Word = [u8; 4];
@@ -17,7 +17,7 @@ const BALLOT: u32 = 339;
 
 #[derive(Debug, PartialEq)]
 #[repr(i32)]
-enum Error {
+pub(crate) enum Error {
     Invalid = -1,
     Shape = -2,
     Predicate = -3,
@@ -47,7 +47,7 @@ fn next<'a>(rest: &mut &'a [Word]) -> Result<(u32, &'a [Word]), Error> {
     Ok((tag & 0xffff, inst))
 }
 
-fn uses_float64(module: &[Word]) -> Result<bool, Error> {
+pub(crate) fn uses_float64(module: &[Word]) -> Result<bool, Error> {
     let mut rest = body(module)?;
     while !rest.is_empty() {
         let (op, inst) = next(&mut rest)?;
@@ -61,7 +61,7 @@ fn uses_float64(module: &[Word]) -> Result<bool, Error> {
 // This pass is only called after the existing stage and code identity check.
 // A lane load and a ballot(true) become copies of 0 and uvec4(1, 0, 0, 0).
 // Save the three splice points and copy the unchanged spans in bulk.
-fn lower(module: &[Word], out: &mut [Word]) -> Result<usize, Error> {
+pub(crate) fn lower(module: &[Word], out: &mut [Word]) -> Result<usize, Error> {
     let mut rest = body(module)?;
     let bound = word(module[3]);
     let mut lane = 0;

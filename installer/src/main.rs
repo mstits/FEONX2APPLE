@@ -54,7 +54,6 @@ mod export;
 mod feedback;
 mod fingerprints;
 mod frame_plan;
-mod front;
 mod gl_buffer;
 mod gl_capture;
 mod gl_draw;
@@ -127,117 +126,9 @@ mod pso_warm;
 mod pso_worker;
 mod rewrite;
 mod rewrite_plan;
-mod ryu_alu_analysis;
-mod ryu_amp_alu_more;
-mod ryu_amp_control;
-mod ryu_amp_decode;
-mod ryu_amp_mem_more;
-mod ryu_amp_tensor_more;
-mod ryu_amp_ttu;
-mod ryu_ampere;
-mod ryu_ast_optimizer;
-mod ryu_attributes;
-mod ryu_backend;
-mod ryu_basic_blocks;
-mod ryu_bindless;
-mod ryu_bindless_lower;
-mod ryu_branches;
-mod ryu_cohort;
-mod ryu_common;
-mod ryu_compare_more;
-mod ryu_conversion_more;
 mod ryu_decode;
-mod ryu_decode_cfg;
-mod ryu_decode_graph;
-mod ryu_decode_table;
-mod ryu_decoder;
-mod ryu_decoder_prune;
-mod ryu_direct_cbe;
-mod ryu_driver_pass;
-mod ryu_emit_amp_alu;
-mod ryu_emit_amp_mem;
-mod ryu_emit_batch;
-mod ryu_emit_compare;
-mod ryu_emit_convert;
-mod ryu_emit_float;
-mod ryu_emit_integer;
-mod ryu_emit_memory;
-mod ryu_emit_move;
-mod ryu_emit_special;
-mod ryu_emit_texture;
-mod ryu_emitter_context;
-mod ryu_fence;
-mod ryu_float_opts;
-mod ryu_float_patterns;
-mod ryu_flow_lower;
-mod ryu_folding;
-mod ryu_frontend;
 mod ryu_geometry;
-mod ryu_geometry_lower;
-mod ryu_gmem;
-mod ryu_gmem_access;
-mod ryu_gmem_lower;
-mod ryu_gmem_plan;
-mod ryu_goto;
-mod ryu_handle_lower;
-mod ryu_handles;
-mod ryu_header;
-mod ryu_helpers;
-mod ryu_hoist;
-mod ryu_ir_formats;
-mod ryu_ir_lowering;
-mod ryu_ir_ops;
-mod ryu_ir_phi;
-mod ryu_ir_traits;
-mod ryu_job;
-mod ryu_lop3;
-mod ryu_matchers;
-mod ryu_maxwell_fields;
-mod ryu_memory_more;
-mod ryu_opcode;
-mod ryu_opt_copy;
-mod ryu_opt_passes;
-mod ryu_optimizer;
-mod ryu_program;
-mod ryu_ray_control;
-mod ryu_ray_driver;
-mod ryu_ray_hit;
-mod ryu_registers;
-mod ryu_resource_bindings;
-mod ryu_resource_manager;
-mod ryu_resource_plan;
 mod ryu_resources;
-mod ryu_sample_mask;
-mod ryu_scopes;
-mod ryu_shader_context;
-mod ryu_simplify;
-mod ryu_spills;
-mod ryu_spirv;
-mod ryu_spirv_types;
-mod ryu_spv_blocks;
-mod ryu_spv_declarations;
-mod ryu_spv_dispatch;
-mod ryu_spv_enums;
-mod ryu_spv_extended;
-mod ryu_spv_grammar;
-mod ryu_spv_half;
-mod ryu_spv_hash;
-mod ryu_spv_image;
-mod ryu_spv_modes;
-mod ryu_spv_operands;
-mod ryu_spv_ops;
-mod ryu_spv_ray;
-mod ryu_spv_resources;
-mod ryu_spv_sample;
-mod ryu_spv_store;
-mod ryu_ssa;
-mod ryu_structured;
-mod ryu_tensor;
-mod ryu_tensor_lower;
-mod ryu_texture_lower;
-mod ryu_texture_more;
-mod ryu_transform_passes;
-mod ryu_xmad;
 mod seen_shaders;
 mod services;
 mod shader;
@@ -298,16 +189,31 @@ mod shader_wide;
 mod shader_wrap;
 mod split_aplib;
 mod split_archives;
+mod split_bnd;
+mod split_bsa;
+mod split_decomp;
 mod split_effects;
+mod split_falcom;
+mod split_godot;
 mod split_loose;
 mod split_lzx;
+mod split_mt;
 mod split_networks;
+mod split_nlg;
+mod split_noire;
 mod split_nvn;
+mod split_package;
+mod split_phyre;
 mod split_programs;
 mod split_rdhs;
+mod split_retro;
 mod split_scan;
 mod split_snows;
 mod split_snvn;
+mod split_sources;
+mod split_ue3;
+mod split_unity;
+mod split_unreal;
 mod staging;
 mod tool_probe;
 mod translator;
@@ -318,6 +224,7 @@ mod vk_caps;
 mod vk_cmd;
 mod vk_desc;
 mod vk_draw;
+mod vk_encode;
 mod vk_fan;
 mod vk_format;
 mod vk_image;
@@ -410,7 +317,6 @@ const PARTS: &[&str] = &[
     "metal_state",
     "metal_helpers",
     "controls",
-    "gl_state",
     "nvn_state",
     "vk_msl",
     "metal_ops",
@@ -418,8 +324,7 @@ const PARTS: &[&str] = &[
     "metal_driver",
     "nvn_objects",
     "nvn_runtime",
-    "front",
-    "vk",
+    "vk_encode",
 ];
 fn adapt(tree: &Path, unit: &str) -> Result<()> {
     for rel in [
@@ -438,15 +343,19 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         }
     }
     match unit {
+        // Only the comparison fixtures build the former Objective-C adapter.
         "gl_state" => gl_state::apply(tree),
         "nvn_state" => nvn_state::apply(tree),
         "vk_msl" => vk_msl::apply(tree),
         "metal_ops" => metal_ops::apply(tree),
         "kbd_mac" => kbd_mac::apply(tree),
         "metal_driver" => metal_driver::apply(tree),
+        "metal_driver_pr23" => metal_driver::apply_reference(tree),
         "nvn_objects" => nvn_objects::apply(tree),
         "nvn_runtime" => nvn_runtime::apply(tree),
-        "front" => front::apply(tree),
+        "vk_encode" => vk_encode::apply(tree),
+        // Historical bridge only used to compare individual Rust components
+        // with their native reference in native/checks/vk_*.sh.
         "vk" => vk::apply(tree),
         "dirty" => dirty::apply(tree),
         "exl" => exl::apply(tree),

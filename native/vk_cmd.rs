@@ -121,12 +121,12 @@ unsafe extern "C" fn h_vkCmdDrawIndexed(
 }
 
 #[repr(C)]
-struct Indirect {
-    buffer: Handle,
-    offset: u64,
-    count: u32,
-    stride: u32,
-    indexed: i32,
+pub(crate) struct Indirect {
+    pub(crate) buffer: Handle,
+    pub(crate) offset: u64,
+    pub(crate) count: u32,
+    pub(crate) stride: u32,
+    pub(crate) indexed: i32,
 }
 
 #[unsafe(no_mangle)]
@@ -176,10 +176,10 @@ unsafe extern "C" fn h_vkCmdDrawIndexedIndirect(
 }
 
 #[repr(C)]
-struct Dispatch {
-    groups: [u32; 3],
-    buffer: Handle,
-    offset: u64,
+pub(crate) struct Dispatch {
+    pub(crate) groups: [u32; 3],
+    pub(crate) buffer: Handle,
+    pub(crate) offset: u64,
 }
 
 #[unsafe(no_mangle)]
@@ -309,11 +309,11 @@ unsafe extern "C" fn h_vkCmdSetStencilReference(cb: Handle, faces: u32, value: u
 }
 
 #[repr(C)]
-struct Fill {
-    dst: Handle,
-    offset: u64,
-    size: u64,
-    data: u32,
+pub(crate) struct Fill {
+    pub(crate) dst: Handle,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+    pub(crate) data: u32,
 }
 
 #[unsafe(no_mangle)]
@@ -358,11 +358,11 @@ const TRANSFER_SRC: u32 = 1;
 const TRANSFER_DST: u32 = 2;
 
 #[repr(C)]
-struct Update {
-    dst: Handle,
-    offset: u64,
-    len: u32,
-    data: [u8; 0],
+pub(crate) struct Update {
+    pub(crate) dst: Handle,
+    pub(crate) offset: u64,
+    pub(crate) len: u32,
+    pub(crate) data: [u8; 0],
 }
 
 #[unsafe(no_mangle)]
@@ -436,11 +436,11 @@ struct Region2<T> {
 }
 
 #[repr(C)]
-struct Transfer<T> {
-    src: Handle,
-    dst: Handle,
-    count: u32,
-    regions: [T; 0],
+pub(crate) struct Transfer<T> {
+    pub(crate) src: Handle,
+    pub(crate) dst: Handle,
+    pub(crate) count: u32,
+    pub(crate) regions: [T; 0],
 }
 
 #[repr(C)]

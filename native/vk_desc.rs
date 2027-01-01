@@ -130,11 +130,11 @@ struct Set {
     generation: u64,
 }
 #[repr(C)]
-struct Descriptor {
-    buffer: Ptr,
-    offset: u64,
-    texture: Ptr,
-    sampler: Ptr,
+pub(crate) struct Descriptor {
+    pub(crate) buffer: Ptr,
+    pub(crate) offset: u64,
+    pub(crate) texture: Ptr,
+    pub(crate) sampler: Ptr,
 }
 #[repr(C)]
 struct Sampler {

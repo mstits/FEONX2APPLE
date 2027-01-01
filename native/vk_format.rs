@@ -24,15 +24,15 @@ const D24: u8 = 7;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Format {
+pub(crate) struct Format {
     vk: u32,
-    pixel: usize,
+    pub(crate) pixel: usize,
     vertex: usize,
     bytes: u8,
     width: u8,
     height: u8,
-    kind: u8,
-    conversion: u8,
+    pub(crate) kind: u8,
+    pub(crate) conversion: u8,
 }
 
 const fn tex(vk: u32, pixel: usize, vertex: usize, bytes: u8, kind: u8, conversion: u8) -> Format {
@@ -247,7 +247,7 @@ impl Format {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn feo_vk_fmt_of(vk: u32) -> *const Format {
+pub(crate) extern "C" fn feo_vk_fmt_of(vk: u32) -> *const Format {
     format(vk).map_or(ptr::null(), ptr::from_ref)
 }
 
@@ -267,12 +267,15 @@ extern "C" fn feo_vk_fmt_is_signed_int(f: Option<&Format>) -> i32 {
 }
 
 #[repr(C)]
-struct ClearColor([f64; 4]);
+pub(crate) struct ClearColor([f64; 4]);
 
 // VkClearColorValue is a union. Reading an unsigned channel as signed can
 // saturate a clear, and a floating-point channel must retain its bit pattern.
 #[unsafe(no_mangle)]
-extern "C" fn feo_vk_fmt_clear_color(f: Option<&Format>, value: &[u32; 4]) -> ClearColor {
+pub(crate) extern "C" fn feo_vk_fmt_clear_color(
+    f: Option<&Format>,
+    value: &[u32; 4],
+) -> ClearColor {
     ClearColor(match f {
         Some(f) if f.signed() => value.map(|v| f64::from(v as i32)),
         Some(f) if f.kind == INT => value.map(f64::from),

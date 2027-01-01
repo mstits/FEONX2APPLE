@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nxnative contributors
 //! Vulkan pipeline lifetime and state translation. Pipeline builds run on the
-//! host stack. Each plan is private to a build; ARC fields remain opaque here.
+//! host stack. The Metal bridge owns the reference fields in each build.
 //! Input pointers and array counts follow the corresponding Vulkan PFN contracts.
 #![allow(non_snake_case)]
 use std::{
@@ -26,7 +26,7 @@ unsafe extern "C" {
     fn feo_vk_fmt_has_stencil(f: Data) -> i32;
 }
 
-// Metal calls and the live-object registry stay in the Objective-C host.
+// vk_device owns the Metal references and tracks the live pipeline handles.
 unsafe extern "C-unwind" {
     fn feo_vk_pipe_init();
     fn feo_vk_pipe_graphics(p: *mut Pipeline, ci: *const Graphics) -> *mut Pipeline;
@@ -69,28 +69,40 @@ struct Layout {
     compat: [u64; 8],
 }
 #[repr(C)]
-struct Viewport([f64; 6]);
+pub(crate) struct Viewport([f64; 6]);
 
-// Match the host's storage, including the untouched argument buffers and
-// existing strong references. Only zeroed, unpublished pipelines are mutated.
+// Match replay storage, including the argument caches owned by vk_bind.
+// Only newly allocated, unpublished pipelines are mutated while planning.
 #[repr(C)]
-struct Pipeline {
-    functions: [Handle; 4],
-    vb_mask: u32,
-    vb_slot: [u8; 14],
+pub(crate) struct Pipeline {
+    pub(crate) pso: Handle,
+    pub(crate) dss: Handle,
+    pub(crate) vs: Data,
+    pub(crate) fs: Data,
+    pub(crate) vb_mask: u32,
+    pub(crate) vb_slot: [u8; 14],
     vb_stride: [u32; 14],
-    stages: MaybeUninit<[u8; 108]>,
+    pub(crate) cpso: Handle,
+    pub(crate) cs: Data,
+    pub(crate) workgroup: [usize; 3],
+    pub(crate) capture: [Handle; 3],
+    pub(crate) control: Handle,
+    pub(crate) tc: Data,
+    pub(crate) te: Data,
+    pub(crate) gs: Data,
+    pub(crate) input_points: u32,
+    pub(crate) geom: u8,
     pc_size: u32,
-    nset: u32,
-    sets: [Set; 8],
+    pub(crate) nset: u32,
+    pub(crate) sets: [Set; 8],
     compat: [u64; 8],
-    prim: usize,
+    pub(crate) prim: usize,
     cull: usize,
     both: i32,
     wind: usize,
     fill: usize,
     clip: usize,
-    fan: i32,
+    pub(crate) fan: i32,
     restart: i32,
     bias: i32,
     dyn_bias: i32,
@@ -107,28 +119,28 @@ struct Pipeline {
     db_kind: i32,
     bounds: [f32; 2],
     stores: i32,
-    keys: [u8; 64],
+    pub(crate) keys: [u8; 64],
     told: i32,
-    nviewport: u32,
-    eds: u32,
+    pub(crate) nviewport: u32,
+    pub(crate) eds: u32,
     vp0: Viewport,
-    vp: *mut Viewport,
+    pub(crate) vp: *mut Viewport,
     sc0: Rect,
-    sc: *mut Rect,
+    pub(crate) sc: *mut Rect,
     arg_buffers: MaybeUninit<[[u8; 104]; 14]>,
     counts: [i32; 7],
     logic: u32,
-    has_depth: i32,
-    has_stencil: i32,
-    test: i32,
-    write: i32,
-    compare: usize,
+    pub(crate) has_depth: i32,
+    pub(crate) has_stencil: i32,
+    pub(crate) test: i32,
+    pub(crate) write: i32,
+    pub(crate) compare: usize,
     dyn_sref: i32,
     dyn_smask: i32,
-    stencil: i32,
-    front: Stencil,
-    back: Stencil,
-    dss_dyn: Handle,
+    pub(crate) stencil: i32,
+    pub(crate) front: Stencil,
+    pub(crate) back: Stencil,
+    pub(crate) dss_dyn: Handle,
 }
 
 #[repr(C)]
@@ -137,19 +149,19 @@ struct Header {
     next: *const Header,
 }
 #[repr(C)]
-struct Graphics {
+pub(crate) struct Graphics {
     header: Header,
     flags: u32,
-    count: u32,
-    stages: Data,
+    pub(crate) count: u32,
+    pub(crate) stages: Data,
     vertex: *const VertexInput,
-    assembly: *const Assembly,
-    tess: Data,
-    viewport: *const Views,
+    pub(crate) assembly: *const Assembly,
+    pub(crate) tess: Data,
+    pub(crate) viewport: *const Views,
     raster: *const Raster,
     samples: *const Samples,
-    depth: *const Depth,
-    blend: *const Blend,
+    pub(crate) depth: *const Depth,
+    pub(crate) blend: *const Blend,
     dynamic: *const Dynamic,
     layout: *const Layout,
     pass: *const RenderPass,
@@ -158,10 +170,10 @@ struct Graphics {
     index: i32,
 }
 #[repr(C)]
-struct Compute {
+pub(crate) struct Compute {
     header: Header,
     flags: u32,
-    stage: [u64; 6],
+    pub(crate) stage: MaybeUninit<[u64; 6]>,
     layout: *const Layout,
     base: Handle,
     index: i32,
@@ -239,8 +251,8 @@ unsafe extern "C-unwind" fn h_vkDestroyPipeline(_: Handle, p: *mut Pipeline, _: 
 }
 
 #[repr(C)]
-struct Spec {
-    count: u32,
+pub(crate) struct Spec {
+    pub(crate) count: u32,
     entries: *const Entry,
     size: usize,
     bytes: *const u8,
@@ -252,7 +264,7 @@ struct Entry {
     size: usize,
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_constant(
+pub(crate) unsafe extern "C" fn feo_vk_pipe_constant(
     spec: &Spec,
     i: u32,
     index: usize,
@@ -274,12 +286,12 @@ unsafe extern "C" fn feo_vk_pipe_constant(
 }
 
 #[repr(C)]
-struct TessLayout {
+pub(crate) struct TessLayout {
     stride: u32,
     signature: [u8; 17],
 }
 #[unsafe(no_mangle)]
-extern "C" fn feo_vk_pipe_match(a: &TessLayout, b: &TessLayout) -> i32 {
+pub(crate) extern "C" fn feo_vk_pipe_match(a: &TessLayout, b: &TessLayout) -> i32 {
     fn signature(l: &TessLayout) -> &[u8] {
         let n = l.signature.iter().position(|&c| c == 0).unwrap_or(17);
         &l.signature[..n]
@@ -290,13 +302,13 @@ extern "C" fn feo_vk_pipe_match(a: &TessLayout, b: &TessLayout) -> i32 {
 // Replay serializes cache access. Probe eight consecutive slots and replace
 // the original slot if all are occupied. The host retains the selected state.
 #[repr(C)]
-struct DssEntry {
-    used: u8,
-    key: [u8; 16],
-    state: Handle,
+pub(crate) struct DssEntry {
+    pub(crate) used: u8,
+    pub(crate) key: [u8; 16],
+    pub(crate) state: Handle,
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_dss(
+pub(crate) unsafe extern "C" fn feo_vk_pipe_dss(
     key: &[u8; 16],
     cache: &[DssEntry; 256],
     slot: *mut u32,
@@ -325,7 +337,7 @@ extern "C" fn feo_vk_pipe_cull(mode: u32) -> usize {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_primitive(topology: u32, fan: *mut i32) -> usize {
+pub(crate) unsafe extern "C" fn feo_vk_pipe_primitive(topology: u32, fan: *mut i32) -> usize {
     unsafe { fan.write(i32::from(topology == 5)) };
     match topology {
         0..=4 => topology as usize,
@@ -377,7 +389,7 @@ unsafe fn dynamic_states(p: &mut Pipeline, dy: &Dynamic) -> u32 {
 }
 
 #[repr(C)]
-struct Resource {
+pub(crate) struct Resource {
     kind: u8,
     set: u8,
     slot: u8,
@@ -423,25 +435,25 @@ fn format(vk: u32) -> Option<&'static Format> {
     unsafe { feo_vk_fmt_of(vk).cast::<Format>().as_ref() }
 }
 #[repr(C)]
-struct VertexAttr {
-    format: u32,
-    offset: u32,
-    slot: u32,
+pub(crate) struct VertexAttr {
+    pub(crate) format: u32,
+    pub(crate) offset: u32,
+    pub(crate) slot: u32,
 }
 #[repr(C)]
-struct VertexLayout {
-    stride: usize,
-    step: usize,
+pub(crate) struct VertexLayout {
+    pub(crate) stride: usize,
+    pub(crate) step: usize,
 }
 #[repr(C)]
-struct VertexPlan {
-    attributes: [VertexAttr; 31],
-    layouts: [VertexLayout; 31],
-    dynamic: u32,
+pub(crate) struct VertexPlan {
+    pub(crate) attributes: [VertexAttr; 31],
+    pub(crate) layouts: [VertexLayout; 31],
+    pub(crate) dynamic: u32,
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_vertex(
+pub(crate) unsafe extern "C" fn feo_vk_pipe_vertex(
     p: &mut Pipeline,
     ci: &Graphics,
     capture: i32,
@@ -533,10 +545,10 @@ unsafe extern "C" fn feo_vk_pipe_vertex(
 }
 
 #[repr(C)]
-struct Assembly {
+pub(crate) struct Assembly {
     header: Header,
     flags: u32,
-    topology: u32,
+    pub(crate) topology: u32,
     restart: u32,
 }
 #[repr(C)]
@@ -566,7 +578,7 @@ struct Samples {
     one: u32,
 }
 #[repr(C)]
-struct Depth {
+pub(crate) struct Depth {
     header: Header,
     flags: u32,
     test: u32,
@@ -580,7 +592,7 @@ struct Depth {
     hi: f32,
 }
 #[repr(C)]
-struct Blend {
+pub(crate) struct Blend {
     header: Header,
     flags: u32,
     logic_enabled: u32,
@@ -619,31 +631,31 @@ struct Rendering {
     stencil: u32,
 }
 #[repr(C)]
-struct ColorPlan {
-    active: u32,
-    pixel: u32,
-    mask: u32,
-    blend: u32,
-    src: u32,
-    dst: u32,
-    op: u32,
-    src_a: u32,
-    dst_a: u32,
-    op_a: u32,
+pub(crate) struct ColorPlan {
+    pub(crate) active: u32,
+    pub(crate) pixel: u32,
+    pub(crate) mask: u32,
+    pub(crate) blend: u32,
+    pub(crate) src: u32,
+    pub(crate) dst: u32,
+    pub(crate) op: u32,
+    pub(crate) src_a: u32,
+    pub(crate) dst_a: u32,
+    pub(crate) op_a: u32,
 }
 #[repr(C)]
-struct RasterPlan {
-    topology: u32,
-    discard: u32,
-    samples: u32,
-    coverage: u32,
-    depth: u32,
-    stencil: u32,
-    colors: [ColorPlan; 8],
+pub(crate) struct RasterPlan {
+    pub(crate) topology: u32,
+    pub(crate) discard: u32,
+    pub(crate) samples: u32,
+    pub(crate) coverage: u32,
+    pub(crate) depth: u32,
+    pub(crate) stencil: u32,
+    pub(crate) colors: [ColorPlan; 8],
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_dual(cb: *const Blend) -> i32 {
+pub(crate) unsafe extern "C" fn feo_vk_pipe_dual(cb: *const Blend) -> i32 {
     if let Some(cb) = unsafe { cb.as_ref() } {
         for i in 0..cb.count as usize {
             let b = unsafe { &*cb.attachments.add(i) };
@@ -759,7 +771,7 @@ fn depth_state(p: &mut Pipeline, d: &Depth) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_raster(
+pub(crate) unsafe extern "C" fn feo_vk_pipe_raster(
     p: &mut Pipeline,
     ci: &Graphics,
     topology: u32,
@@ -840,7 +852,7 @@ unsafe extern "C" fn feo_vk_pipe_raster(
 }
 
 #[repr(C)]
-struct Views {
+pub(crate) struct Views {
     header: Header,
     flags: u32,
     nviews: u32,
@@ -850,7 +862,7 @@ struct Views {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pipe_views(
+pub(crate) unsafe extern "C" fn feo_vk_pipe_views(
     p: &mut Pipeline,
     views: *const Views,
     dynamic: u32,
@@ -896,6 +908,8 @@ unsafe extern "C" fn feo_vk_pipe_views(
 
 const _: () = {
     assert!(size_of::<Pipeline>() == 2232 && offset_of!(Pipeline, vb_stride) == 52);
+    assert!(offset_of!(Pipeline, cpso) == 112 && offset_of!(Pipeline, capture) == 152);
+    assert!(offset_of!(Pipeline, geom) == 212 && offset_of!(Pipeline, dss_dyn) == 2224);
     assert!(offset_of!(Pipeline, pc_size) == 216 && offset_of!(Pipeline, prim) == 352);
     assert!(offset_of!(Pipeline, keys) == 484 && offset_of!(Pipeline, vp0) == 560);
     assert!(offset_of!(Pipeline, logic) == 2124 && offset_of!(Pipeline, front) == 2164);

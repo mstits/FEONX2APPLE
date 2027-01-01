@@ -4,23 +4,23 @@
 //!
 //! One pass over the incoming edges replaces a sort for every block. The
 //! managed side retains the AST and creates nodes in the original order.
-const NONE: i32 = 0;
-const IF: i32 = 1;
-const FORWARD: i32 = 2;
-const BACKWARD: i32 = 3;
+pub(crate) const NONE: i32 = 0;
+pub(crate) const IF: i32 = 1;
+pub(crate) const FORWARD: i32 = 2;
+pub(crate) const BACKWARD: i32 = 3;
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 #[repr(C)]
-struct Row {
+pub(crate) struct Row {
     // Inputs. Incoming edges occupy the span since the previous end.
-    target: i32,
-    end: i32,
+    pub(crate) target: i32,
+    pub(crate) end: i32,
     // Outputs. Reset is applied inside a new loop, if present. An existing
     // forward label is always reset before entering the loop.
-    pops: i32,
-    tail: i32,
-    reset: i32,
-    edge: i32,
+    pub(crate) pops: i32,
+    pub(crate) tail: i32,
+    pub(crate) reset: i32,
+    pub(crate) edge: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -29,7 +29,7 @@ struct Scope {
     loop_end: i32,
 }
 
-fn plan(blocks: &mut [Row], predecessors: &[i32]) -> Option<()> {
+pub(crate) fn plan(blocks: &mut [Row], predecessors: &[i32]) -> Option<()> {
     let count = i32::try_from(blocks.len()).ok()?;
     let mut parent = Vec::new();
     let mut scope = Scope {

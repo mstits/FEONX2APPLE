@@ -434,21 +434,21 @@ impl Root {
 }
 
 // Access modes and option bits are shared with the managed replay.
-const DIRECT: u32 = 0;
-const DEFER: u32 = 1;
-const POOL: u32 = 2;
-const POOL_QUERY: u32 = 3;
-const SLOT_ARRAY: u32 = 4;
-const C2_SLOTS: u32 = 5;
-const REJECT: u32 = 6;
-const SIGN_REQUIRED: u32 = 7;
-const UNSUPPORTED_ATOMIC: u32 = 8;
-const RETYPE: u32 = 1;
-const INSERT_LOD: u32 = 2;
-const UNSIGNED: u32 = 4;
-const PLAN: usize = 8;
+pub(crate) const DIRECT: u32 = 0;
+pub(crate) const DEFER: u32 = 1;
+pub(crate) const POOL: u32 = 2;
+pub(crate) const POOL_QUERY: u32 = 3;
+pub(crate) const SLOT_ARRAY: u32 = 4;
+pub(crate) const C2_SLOTS: u32 = 5;
+pub(crate) const REJECT: u32 = 6;
+pub(crate) const SIGN_REQUIRED: u32 = 7;
+pub(crate) const UNSUPPORTED_ATOMIC: u32 = 8;
+pub(crate) const RETYPE: u32 = 1;
+pub(crate) const INSERT_LOD: u32 = 2;
+pub(crate) const UNSIGNED: u32 = 4;
+pub(crate) const PLAN: usize = 8;
 
-fn lower(input: &[u32], count: usize) -> Option<Vec<u32>> {
+pub(crate) fn lower(input: &[u32], count: usize) -> Option<Vec<u32>> {
     let (caps, rest) = input.split_first_chunk::<5>()?;
     let (roots, data) = rest.split_at_checked(count.checked_mul(5)?)?;
     let mut graph = Graph::parse(data)?;

@@ -8,17 +8,17 @@ const TEXTURE_BASE: i32 = 0x20;
 const IMAGE_BASE: i32 = 0x120;
 const SEPARATE_BASE: i32 = 0x168;
 const SAMPLER_BASE: i32 = 0x568;
-const SEPARATE_SLOT: usize = 128;
+pub(crate) const SEPARATE_SLOT: usize = 128;
 const SLOTS: usize = 256;
 const IMAGE_SLOT: usize = ((IMAGE_BASE - TEXTURE_BASE) / 8) as usize;
 const IMAGE_COUNT: usize = 8;
-const IMAGE_END: usize = IMAGE_SLOT + IMAGE_COUNT;
+pub(crate) const IMAGE_END: usize = IMAGE_SLOT + IMAGE_COUNT;
 
 // TextureHandle packs two 14-bit word offsets and a four-bit kind. Combined
 // handles (0) and constant sampler handles (3) have only one texture word.
 // In a split pair either word can be the texture. Ray tracing relocates the
 // same byte tables from c[2] to the descriptor segment of c[3].
-fn slot(handle: i32, bank: i32, image: bool, rt: Option<i32>) -> Option<usize> {
+pub(crate) fn slot(handle: i32, bank: i32, image: bool, rt: Option<i32>) -> Option<usize> {
     let expected = if rt.is_some() { 3 } else { 2 };
     if bank >= 0 && bank & 0xffff != expected {
         return None;
@@ -52,31 +52,31 @@ pub extern "C" fn feo_ryu_slot(handle: i32, bank: i32, image: i32, rt: i32, offs
     slot(handle, bank, image != 0, (rt != 0).then_some(offset)).map_or(-1, |s| s as i32)
 }
 
-// Keep in sync with the managed Query struct in the installer adapter.
+// Shared by the translator and the planner comparison harness.
 // On input, value is a packed handle except for an explicit metadata query.
 // On output, value is always a slot. Guesses never request metadata.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Query {
-    kind: i32,
-    value: i32,
-    bank: i32,
-    ty: i32,
-    length: i32,
-    accurate: i32,
+    pub(crate) kind: i32,
+    pub(crate) value: i32,
+    pub(crate) bank: i32,
+    pub(crate) ty: i32,
+    pub(crate) length: i32,
+    pub(crate) accurate: i32,
 }
 
-const IMAGE: i32 = 0;
-const TEXTURE: i32 = 1;
-const METADATA: i32 = 2;
-const GUESS: i32 = 3;
+pub(crate) const IMAGE: i32 = 0;
+pub(crate) const TEXTURE: i32 = 1;
+pub(crate) const METADATA: i32 = 2;
+pub(crate) const GUESS: i32 = 3;
 
 // SamplerType flags. Shadowing does not affect dimensions. Only textures
 // distinguish multisampling here.
-const MASK: i32 = 0xff;
-const ARRAY: i32 = 1 << 8;
-const MULTISAMPLE: i32 = 1 << 9;
-const TEXTURE_2D: i32 = 3;
+pub(crate) const MASK: i32 = 0xff;
+pub(crate) const ARRAY: i32 = 1 << 8;
+pub(crate) const MULTISAMPLE: i32 = 1 << 9;
+pub(crate) const TEXTURE_2D: i32 = 3;
 
 #[derive(Clone, Copy)]
 enum Shape {
@@ -95,7 +95,7 @@ impl Shape {
     }
 }
 
-fn resolve(rows: &mut [Query], rt: Option<i32>, guessed_image: bool) -> Option<usize> {
+pub(crate) fn resolve(rows: &mut [Query], rt: Option<i32>, guessed_image: bool) -> Option<usize> {
     let mut images = [Shape::Unknown; IMAGE_COUNT];
     let mut textures = [Shape::Unknown; SLOTS];
     let mut guessed = [false; SLOTS];

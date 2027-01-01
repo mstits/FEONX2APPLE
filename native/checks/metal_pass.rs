@@ -486,4 +486,128 @@ fn main() {
         c.p[10] = 16;
         emit(c.run(&ops, None));
     }
+
+    check_colors(&mut emit);
+    check_links(&mut emit);
+}
+
+fn check_colors(emit: &mut impl FnMut([u64; 11])) {
+    // Intersect independent color write and output masks. Each of the 256
+    // attachment subsets is exercised with all 16 channel patterns. Bits
+    // outside the intersection must not leak into a neighboring target.
+    let mut empty = List::default();
+    empty.end();
+    let mut c = Case::new(0);
+    c.p[21] = 0xff;
+    let mut rng = Random(0x42897b24376a92cb);
+    for targets in 0..=255 {
+        for channels in 0..16 {
+            let mut mask = 0;
+            for i in 0..8 {
+                if targets & (1 << i) != 0 {
+                    mask |= channels << (4 * i);
+                }
+            }
+            let noise = rng.next();
+            c.p[14] = mask | noise;
+            c.p[23] = mask | !noise;
+            let out = c.run(&empty, None);
+            assert_eq!(out[10], if channels == 0 { 0 } else { targets });
+            emit(out);
+        }
+    }
+}
+
+fn check_links(emit: &mut impl FnMut([u64; 11])) {
+    let mut rng = Random(0x7b35c3e3f6df21db);
+    // Alternate passive records with compact, full and differently sized
+    // draws. Cross call, jump, return and handle boundaries, including
+    // overflow of the eight-entry return stack and a temporary unbind.
+    for seed in 0..512 {
+        let mut c = Case::new(seed);
+        c.p[0] |= 1 << 22;
+        c.p[9] = 12;
+        c.p[10] = 16;
+        let mut leaf = List::default();
+        for i in 0..=seed % 32 {
+            let value = rng.next();
+            let pool = if i & 1 == 0 { 29 } else { 30 };
+            match (i + seed) % 9 {
+                0 => leaf.record(pool, &[0]),
+                1 => leaf.record(15, &[pair(1, value)]),
+                2 => leaf.record(15, &[pair(2, value), 0]),
+                3 => leaf.record(13, &[value.into()]),
+                4 => leaf.record(pool, &[0, 0, 0]),
+                5 => leaf.record(15, &[pair(4, value)]),
+                6 => leaf.viewport([0., 0., 24., 48.]),
+                7 => leaf.scissor(1, 2, i + 32, 35),
+                _ => leaf.record(15, &[pair(5, value), 0]),
+            }
+            match (value >> 12) % 6 {
+                0 => leaf.draw(4),
+                1 => leaf.record(25, &[4, pair(3, 1), 0, 0, 0, 0]),
+                2 => leaf.record(26, &[4, 3, 1 << 32, 0]),
+                3 => leaf.record(26, &[4, 3, 1 << 32, 0, 0, 0, 0]),
+                4 => leaf.record(25, &[4, pair(3, 1), 0, 0]),
+                _ => (),
+            }
+        }
+        if seed & 4 != 0 {
+            leaf.rt(0, false);
+        }
+        leaf.end();
+        let mut lists = vec![leaf];
+        for level in 0..=seed % 10 {
+            let mut caller = List::default();
+            caller.scissor(0, 0, 24, 32);
+            let link = if level == 0 && seed & 1 != 0 { 1 } else { 3 };
+            caller.record(link, &[lists.last().unwrap().0.as_ptr() as u64]);
+            caller.record(30, &[0]);
+            caller.draw(if seed & 2 != 0 { 64 } else { 4 });
+            caller.end();
+            lists.push(caller);
+        }
+        let mut rest = List::default();
+        rest.rt(3, true);
+        rest.scissor(0, 0, 128, 128);
+        rest.draw(4);
+        rest.end();
+        emit(c.run(lists.last().unwrap(), Some(&rest)));
+    }
+
+    // Links consume no command budget. Put a probe after a nested run of
+    // depth ranges and both kinds of pool, just inside or outside the limits.
+    for limit in [128, 512, 16_384, 32_768] {
+        for count in limit - 2..=limit + 1 {
+            let mut c = Case::new(0);
+            c.p[0] |= 1 << 22;
+            c.p[9] = 16;
+            c.p[10] = 16;
+            let mut child = List::default();
+            for i in 0..count {
+                child.record([13, 29, 30][i % 3], &[0]);
+            }
+            child.end();
+            let mut list = List::default();
+            if limit == 128 {
+                list.rt(3, true);
+            }
+            list.record(3, &[child.0.as_ptr() as u64]);
+            match limit {
+                512 => list.rt(3, true),
+                16_384 => list.record(34, &[0; 8]),
+                32_768 => list.scissor(0, 0, 128, 128),
+                _ => (),
+            }
+            list.draw(4);
+            list.end();
+            let out = c.run(&list, None);
+            match limit {
+                128 | 512 => assert_eq!(out[3] != 0, count < limit),
+                16_384 => assert_eq!(out[4] != 0, count < limit),
+                _ => assert_eq!(out[0] != 0, count + 2 > limit),
+            }
+            emit(out);
+        }
+    }
 }

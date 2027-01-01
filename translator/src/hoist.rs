@@ -7,6 +7,9 @@
 //! to perform the stores in order before dispatch. Plan every removal before
 //! committing any of them, including the check for later first guards.
 
+mod linear;
+pub(crate) use linear::extract;
+
 const DEPTH: u32 = 32;
 const MAX_STORES: usize = 4;
 type Stores = [[i32; 4]; MAX_STORES];

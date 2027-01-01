@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Run each implementation in its own process and rotate which goes first.
+//! Measure each implementation in its own process. Alternate forward and
+//! reverse order so every baseline runs before and after the port equally.
 //! The fixture reports thread CPU time and a checksum of all 11 outputs.
 use std::{collections::BTreeMap, env, path::Path, process::Command};
 
@@ -40,7 +41,14 @@ fn main() {
     assert_eq!(expected.len(), 10);
     for trial in 0..PAIRS {
         for step in 0..names.len() {
-            let side = (step + trial) % names.len();
+            // Rotate after each forward/reverse pair. With the pin and
+            // three previous releases, all five slots get 40 visits each.
+            let offset = if trial % 2 == 0 {
+                step
+            } else {
+                names.len() - 1 - step
+            };
+            let side = (trial / 2 + offset) % names.len();
             let batch = measure(Path::new(&root), &names[side]);
             assert_eq!(batch.len(), expected.len());
             for (key, (count, elapsed, sum)) in batch {

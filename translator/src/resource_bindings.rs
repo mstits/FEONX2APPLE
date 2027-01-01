@@ -8,16 +8,16 @@ use std::fmt::Write;
 
 // The bridge loads all combinations once. Accessors in instruction emitters
 // can then index immutable data without crossing the native boundary.
-const KINDS: usize = 6;
-const HANDLE_TYPES: usize = 16;
-const INSTRUCTIONS: usize = 119;
-const BANKS: usize = 28;
+pub(crate) const KINDS: usize = 6;
+pub(crate) const HANDLE_TYPES: usize = 16;
+pub(crate) const INSTRUCTIONS: usize = 119;
+pub(crate) const BANKS: usize = 28;
 const UNIFORM_SLOTS: usize = 14;
 const COMPUTE_BASE: usize = 528 / 4;
 const COMPUTE_STRIDE: usize = 16 / 4;
 const COMPUTE_SLOTS: usize = 16;
 const COMPUTE_WORDS: usize = COMPUTE_BASE + (COMPUTE_SLOTS - 1) * COMPUTE_STRIDE + 1;
-const RULES: usize = KINDS + HANDLE_TYPES + INSTRUCTIONS * 8 + BANKS * 2 + COMPUTE_WORDS;
+pub(crate) const RULES: usize = KINDS + HANDLE_TYPES + INSTRUCTIONS * 8 + BANKS * 2 + COMPUTE_WORDS;
 const IMAGE_LOAD: usize = 75;
 const IMAGE_STORE: usize = 76;
 const IMAGE_ATOMIC: usize = 77;
@@ -34,7 +34,7 @@ const COHERENT: u8 = 8;
 const IMAGE: u8 = 16;
 const ACCURATE: u8 = 32;
 
-fn texture_rule(instruction: usize, flags: usize) -> u8 {
+pub(crate) fn texture_rule(instruction: usize, flags: usize) -> u8 {
     let image = matches!(instruction, IMAGE_LOAD | IMAGE_STORE | IMAGE_ATOMIC);
     let write = matches!(instruction, IMAGE_STORE | IMAGE_ATOMIC);
     let query = matches!(instruction, LOD | QUERY_SAMPLES | QUERY_SIZE);
@@ -57,7 +57,7 @@ fn texture_rule(instruction: usize, flags: usize) -> u8 {
     rule
 }
 
-fn binding_rules(rules: &mut [u8]) {
+pub(crate) fn binding_rules(rules: &mut [u8]) {
     let (dimensions, rest) = rules.split_at_mut(KINDS);
     dimensions.copy_from_slice(&[0, 1, 1, 2, 3, 3]);
     let (modes, rest) = rest.split_at_mut(HANDLE_TYPES);
@@ -90,7 +90,7 @@ fn binding_rules(rules: &mut [u8]) {
     }
 }
 
-const MEMORY_NAMES: [&str; 31] = [
+pub(crate) const MEMORY_NAMES: [&str; 31] = [
     "local_memory",
     "shared_memory",
     "hmma_scratch",
@@ -126,7 +126,7 @@ const MEMORY_NAMES: [&str; 31] = [
 
 // Six names per (modifiers, kind) pair. Only sampler names include the
 // shadow suffix. The image names also encode the integer component type.
-fn names() -> String {
+pub(crate) fn names() -> String {
     let mut out = String::with_capacity(6144);
     let kinds = [
         ("", ""),
@@ -250,7 +250,7 @@ const ZERO: i32 = 2;
 const GROUP_MAX: usize = 6;
 type Memory = [i32; 4];
 
-fn memories(
+pub(crate) fn memories(
     rows: &mut [Memory; GROUP_MAX],
     group: i32,
     value: i32,

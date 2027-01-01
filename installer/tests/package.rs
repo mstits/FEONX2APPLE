@@ -283,6 +283,7 @@ fn package() -> Result<()> {
         );
     }
     let [native, managed, python] = source_inventory(&runtime, &units)?;
+    ensure!(managed.files == 0, "Managed source in the Rust runtime");
     for (label, count) in [
         ("Linked C-family sources", native),
         ("Staged C# sources", managed),

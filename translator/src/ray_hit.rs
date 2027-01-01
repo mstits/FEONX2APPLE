@@ -45,7 +45,7 @@ const DEAD: i32 = -2;
 const BOUNDARY: i32 = -3;
 
 #[derive(Debug, PartialEq, Eq)]
-enum Error {
+pub(crate) enum Error {
     Invalid,
     Ambiguous,
     NonConvergent,
@@ -57,14 +57,14 @@ enum Error {
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Default)]
-struct Node {
-    block: Id,
-    op: i32,
-    storage: i32,
-    dest_count: usize,
-    src: Vec<Id>,
-    dst: Vec<Id>,
-    incoming: Vec<Id>,
+pub(crate) struct Node {
+    pub(crate) block: Id,
+    pub(crate) op: i32,
+    pub(crate) storage: i32,
+    pub(crate) dest_count: usize,
+    pub(crate) src: Vec<Id>,
+    pub(crate) dst: Vec<Id>,
+    pub(crate) incoming: Vec<Id>,
 }
 
 impl Node {
@@ -80,22 +80,22 @@ impl Node {
     }
 }
 
-struct Block {
-    next: Id,
-    branch: Id,
-    pred: Vec<Id>,
-    range: Range<Id>,
+pub(crate) struct Block {
+    pub(crate) next: Id,
+    pub(crate) branch: Id,
+    pub(crate) pred: Vec<Id>,
+    pub(crate) range: Range<Id>,
 }
 
-struct Graph {
-    state: i32,
-    fault: i32,
-    seeds: [Id; 3],
-    imports: Vec<Id>,
-    blocks: Vec<Block>,
-    nodes: Vec<Node>,
-    constants: Vec<Option<u32>>,
-    definitions: Vec<Id>,
+pub(crate) struct Graph {
+    pub(crate) state: i32,
+    pub(crate) fault: i32,
+    pub(crate) seeds: [Id; 3],
+    pub(crate) imports: Vec<Id>,
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) constants: Vec<Option<u32>>,
+    pub(crate) definitions: Vec<Id>,
 }
 
 struct Reader<'a>(&'a [i32]);
@@ -288,7 +288,7 @@ impl Graph {
         needed
     }
 
-    fn live_inputs(&self, live: &mut [i32]) {
+    pub(crate) fn live_inputs(&self, live: &mut [i32]) {
         let mut ignored = vec![0; self.nodes.len()];
         if self.fault >= 0 {
             for b in &self.blocks {
@@ -1326,7 +1326,13 @@ fn run(input: &[i32], live: &mut [i32], count: usize) -> Result<Vec<i32>> {
     if count != g.nodes.len() || g.seeds.iter().any(|&v| v >= g.definitions.len()) {
         return Err(Error::Invalid);
     }
-    Proof::new(&g)?.plan(&g, live)
+    g.plan(live)
+}
+
+impl Graph {
+    pub(crate) fn plan(&self, live: &[i32]) -> Result<Vec<i32>> {
+        Proof::new(self)?.plan(self, live)
+    }
 }
 
 /// Process one SSA graph. Successors contribute to a union of live slots
@@ -1978,7 +1984,7 @@ pub(super) mod driver {
         }
     }
 
-    fn build(params: &[i32; 7], entries: &[Row], plan: &[Row]) -> Option<Vec<i32>> {
+    pub(crate) fn build(params: &[i32; 7], entries: &[Row], plan: &[Row]) -> Option<Vec<i32>> {
         let [registers, hit, fault, core, words, stack, continuation] = *params;
         if !(0..=0x10000).contains(&core) || !(1..=0x10000).contains(&words) {
             return None;

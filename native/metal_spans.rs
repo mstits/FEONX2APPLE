@@ -15,32 +15,32 @@ use core::{
 };
 
 type Object = *const c_void;
-const UNKNOWN: u64 = u64::MAX;
-const STRIDE: u64 = 1 << 24;
-const VIRTUAL: u32 = 0x200;
-const WHOLE: i32 = 0;
-const END: i32 = 1;
-const SHORT: i32 = 2;
-const SPAN: i32 = 3;
+pub(crate) const UNKNOWN: u64 = u64::MAX;
+pub(crate) const STRIDE: u64 = 1 << 24;
+pub(crate) const VIRTUAL: u32 = 0x200;
+pub(crate) const WHOLE: i32 = 0;
+pub(crate) const END: i32 = 1;
+pub(crate) const SHORT: i32 = 2;
+pub(crate) const SPAN: i32 = 3;
 const RUNS: u64 = 1024;
 
 #[repr(C)]
-struct Pool {
-    lo: u64,
-    hi: u64,
-    base: u64,
-    buffer: Object,
-    gpu: u64,
-    key: Object,
-    resident: i32,
-    born: u64,
-    end: u64,
-    reach: i32,
-    texture_reads: u32,
-    other: u32,
-    len: u64,
-    flags: u32,
-    skip: i32,
+pub(crate) struct Pool {
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
+    pub(crate) base: u64,
+    pub(crate) buffer: Object,
+    pub(crate) gpu: u64,
+    pub(crate) key: Object,
+    pub(crate) resident: i32,
+    pub(crate) born: u64,
+    pub(crate) end: u64,
+    pub(crate) reach: i32,
+    pub(crate) texture_reads: u32,
+    pub(crate) other: u32,
+    pub(crate) len: u64,
+    pub(crate) flags: u32,
+    pub(crate) skip: i32,
 }
 
 impl Pool {
@@ -54,16 +54,16 @@ impl Pool {
 }
 
 #[repr(C)]
-struct Big {
-    lo: u64,
-    hi: u64,
-    base: u64,
-    end: u64,
-    mem: Object,
-    chunks: *mut i32,
-    full: i32,
-    has_chunks: i32,
-    flags: u32,
+pub(crate) struct Big {
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
+    pub(crate) base: u64,
+    pub(crate) end: u64,
+    pub(crate) mem: Object,
+    pub(crate) chunks: *mut i32,
+    pub(crate) full: i32,
+    pub(crate) has_chunks: i32,
+    pub(crate) flags: u32,
 }
 
 impl Big {
@@ -80,10 +80,10 @@ impl Big {
 }
 
 #[repr(C)]
-struct Registry {
-    table: *mut c_void,
-    count: *const usize,
-    mirror: *const AtomicUsize,
+pub(crate) struct Registry {
+    pub(crate) table: *mut c_void,
+    pub(crate) count: *const usize,
+    pub(crate) mirror: *const AtomicUsize,
 }
 
 #[repr(C)]
@@ -97,34 +97,34 @@ struct Run {
 // The pointers below refer to the renderer globals themselves, including
 // across teardown and reinitialization. The renderer still owns all arrays.
 #[repr(C)]
-struct State {
-    pools: *mut *mut Pool,
-    count: *mut i32,
-    last: *mut i32,
-    spans: *mut i32,
-    order: *const *const i32,
-    max_hi: *const *const u64,
-    sort: unsafe extern "C" fn(),
-    first: unsafe extern "C" fn(u64) -> i32,
-    big: *mut Big,
-    nbig: *mut i32,
-    vbuf: Registry,
-    bbuf: Registry,
-    vtex: Registry,
-    generation: *const AtomicU64,
-    buffer_generation: *const AtomicU64,
-    mu: *mut u32,
-    leaf: *mut u32,
-    touch: unsafe extern "C" fn(u64, u64) -> i32,
-    unmap: unsafe extern "C" fn(u64, u64),
+pub(crate) struct State {
+    pub(crate) pools: *mut *mut Pool,
+    pub(crate) count: *mut i32,
+    pub(crate) last: *mut i32,
+    pub(crate) spans: *mut i32,
+    pub(crate) order: *const *const i32,
+    pub(crate) max_hi: *const *const u64,
+    pub(crate) sort: unsafe extern "C" fn(),
+    pub(crate) first: unsafe extern "C" fn(u64) -> i32,
+    pub(crate) big: *mut Big,
+    pub(crate) nbig: *mut i32,
+    pub(crate) vbuf: Registry,
+    pub(crate) bbuf: Registry,
+    pub(crate) vtex: Registry,
+    pub(crate) generation: *const AtomicU64,
+    pub(crate) buffer_generation: *const AtomicU64,
+    pub(crate) mu: *mut u32,
+    pub(crate) leaf: *mut u32,
+    pub(crate) touch: unsafe extern "C" fn(u64, u64) -> i32,
+    pub(crate) unmap: unsafe extern "C" fn(u64, u64),
     notes: *mut Run,
-    sequence: *const AtomicU64,
-    valid: *mut i32,
-    resident: *mut i32,
-    chunked: *const AtomicU32,
-    large_count: *const AtomicU32,
-    before_remove: unsafe extern "C" fn(i32, i32),
-    skippable: unsafe extern "C" fn(*const Pool) -> i32,
+    pub(crate) sequence: *const AtomicU64,
+    pub(crate) valid: *mut i32,
+    pub(crate) resident: *mut i32,
+    pub(crate) chunked: *const AtomicU32,
+    pub(crate) large_count: *const AtomicU32,
+    pub(crate) before_remove: unsafe extern "C" fn(i32, i32),
+    pub(crate) skippable: unsafe extern "C" fn(*const Pool) -> i32,
 }
 
 unsafe extern "C" {
@@ -140,25 +140,25 @@ unsafe extern "C" {
     fn vrange_find_max_ex(t: Object, addr: u64, lo: *mut u64, hi: *mut u64, min: *mut u64) -> i32;
 }
 
-fn state() -> &'static State {
+pub(crate) fn state() -> &'static State {
     unsafe { &feo_spans }
 }
 
-struct Guard(*mut u32);
+pub(crate) struct Guard(*mut u32);
 impl Drop for Guard {
     fn drop(&mut self) {
         unsafe { os_unfair_lock_unlock(self.0) };
     }
 }
 
-fn lock(mu: *mut u32) -> Guard {
+pub(crate) fn lock(mu: *mut u32) -> Guard {
     unsafe { os_unfair_lock_lock(mu) };
     Guard(mu)
 }
 
-const MAKE_FULL: i32 = -2;
-const MAKE_CHUNK: i32 = -3;
-const MAKE_SPAN: i32 = -4;
+pub(crate) const MAKE_FULL: i32 = -2;
+pub(crate) const MAKE_CHUNK: i32 = -3;
+pub(crate) const MAKE_SPAN: i32 = -4;
 const BOUNDED_BIG: i32 = 1;
 const EXPLICIT_SPAN: i32 = 2;
 const RAW_VIRTUAL: i32 = 3;
@@ -167,14 +167,14 @@ const MAPPED_BUFFER: i32 = 5;
 
 #[repr(C)]
 #[derive(Default)]
-struct Plan {
-    big: *mut Big,
-    lo: u64,
-    hi: u64,
-    end: u64,
-    min_lo: u64,
-    old: i32,
-    cache: i32,
+pub(crate) struct Plan {
+    pub(crate) big: *mut Big,
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
+    pub(crate) end: u64,
+    pub(crate) min_lo: u64,
+    pub(crate) old: i32,
+    pub(crate) cache: i32,
 }
 
 const _: () = {
@@ -521,7 +521,7 @@ unsafe extern "C" fn pool_wired_bytes_locked(lo: u64, hi: u64) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_span_resolve(addr: u64, len: u64, plan: *mut Plan) -> i32 {
+pub(crate) unsafe extern "C" fn feo_span_resolve(addr: u64, len: u64, plan: *mut Plan) -> i32 {
     let mut result = Plan::default();
     let id = unsafe { View::current(state()) }.resolve(addr, len, &mut result);
     unsafe { plan.write(result) };
@@ -529,7 +529,7 @@ unsafe extern "C" fn feo_span_resolve(addr: u64, len: u64, plan: *mut Plan) -> i
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_span_cache(
+pub(crate) unsafe extern "C" fn feo_span_cache(
     plan: &Plan,
     id: i32,
     lo: *mut u64,
@@ -691,11 +691,11 @@ fn wake(lo: u64, hi: u64, check_texture: bool) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vseg_clear_skip(lo: u64, hi: u64, check: i32) -> i32 {
+pub(crate) unsafe extern "C" fn feo_vseg_clear_skip(lo: u64, hi: u64, check: i32) -> i32 {
     wake(lo, hi, check != 0).into()
 }
 
-fn bump(counter: *const AtomicU64) {
+pub(crate) fn bump(counter: *const AtomicU64) {
     unsafe { &*counter }.fetch_add(1, SeqCst);
 }
 
@@ -919,25 +919,26 @@ unsafe extern "C" fn prun_notes_take(
 const REMOVE: i32 = 0;
 const KEY: i32 = 1;
 const OVERLAP: i32 = 2;
-const CHUNKS: i32 = 3;
-const SUBSUMED: i32 = 4;
-const COVERED: i32 = 5;
-const TEXTURE: i32 = 6;
+pub(crate) const CHUNKS: i32 = 3;
+pub(crate) const SUBSUMED: i32 = 4;
+pub(crate) const COVERED: i32 = 5;
+pub(crate) const TEXTURE: i32 = 6;
 const DONE: i32 = 7;
 
 #[repr(C)]
-struct Detach {
-    key: Object,
-    lo: u64,
-    hi: u64,
-    ordinary_lo: u64,
-    ordinary_hi: u64,
-    action: i32,
-    cursor: i32,
-    record: i32,
-    large: i32,
-    noted: i32,
-    still: i32,
+#[derive(Default)]
+pub(crate) struct Detach {
+    pub(crate) key: Object,
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
+    pub(crate) ordinary_lo: u64,
+    pub(crate) ordinary_hi: u64,
+    pub(crate) action: i32,
+    pub(crate) cursor: i32,
+    pub(crate) record: i32,
+    pub(crate) large: i32,
+    pub(crate) noted: i32,
+    pub(crate) still: i32,
 }
 const _: () = assert!(size_of::<Detach>() == 64);
 
@@ -1054,7 +1055,7 @@ impl Detach {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_pool_detach_next(d: &mut Detach) -> Object {
+pub(crate) unsafe extern "C" fn feo_pool_detach_next(d: &mut Detach) -> Object {
     let s = state();
     unsafe {
         if d.action == REMOVE {

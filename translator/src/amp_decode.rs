@@ -3,6 +3,7 @@
 //! Ryujinx.Graphics.Shader/Decoders/{DecoderAmpere,AmpereOp,Block}.cs.
 //! Copyright (c) Ryujinx Team and Contributors, Copyright (c) 2026 seedds.
 
+use crate::amp_table::{GPR, UR};
 use crate::decode_graph::{self, Scan, block_flags};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -16,13 +17,10 @@ const RET: u16 = 0x950;
 const CALL: u16 = 0x944;
 const LDC: u16 = 0xb82;
 const ULDC: u16 = 0xabb;
-// Shared with the generated table in installer/src/ryu_ampere.rs.
-const GPR: u16 = 1 << 10;
-const UR: u16 = 1 << 11;
 const SLOTS: usize = 4096;
 
 #[derive(Clone, Copy)]
-struct Op(u128);
+pub(super) struct Op(pub u128);
 
 impl Op {
     fn code(self) -> u16 {
@@ -33,7 +31,7 @@ impl Op {
         (self.0 >> 24) as u8
     }
 
-    fn offset(self) -> i64 {
+    pub(super) fn offset(self) -> i64 {
         // Sign extend the 48-bit word displacement spanning both halves.
         ((self.0 >> 34) as i64) << 16 >> 14
     }
@@ -42,7 +40,7 @@ impl Op {
         matches!(self.code(), BRA | BRX | BRXU | EXIT | KILL | RET | CALL)
     }
 
-    fn falls_through(self, jump_call: bool) -> bool {
+    pub(super) fn falls_through(self, jump_call: bool) -> bool {
         if self.0 >> 12 & 15 != 7 {
             return true;
         }
@@ -57,7 +55,7 @@ impl Op {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
-enum Error {
+pub(super) enum Error {
     Input = -1,
     Split = -2,
     Address = -3,
@@ -67,12 +65,12 @@ enum Error {
     Entries = -7,
 }
 
-struct Image<'a> {
-    code: &'a [u8],
-    start: u64,
-    constants: &'a [u8],
-    slots: &'a [u16; SLOTS],
-    rt: bool,
+pub(super) struct Image<'a> {
+    pub code: &'a [u8],
+    pub start: u64,
+    pub constants: &'a [u8],
+    pub slots: &'a [u16; SLOTS],
+    pub rt: bool,
 }
 
 impl Image<'_> {
@@ -96,15 +94,15 @@ impl Image<'_> {
 }
 
 #[derive(Default)]
-struct Block {
-    addr: u64,
-    end: u64,
+pub(super) struct Block {
+    pub addr: u64,
+    pub end: u64,
     // Range in the original instruction stream, even after a split.
-    first: u64,
-    count: usize,
+    pub first: u64,
+    pub count: usize,
     order: usize,
-    pred: Vec<usize>,
-    succ: Vec<usize>,
+    pub pred: Vec<usize>,
+    pub succ: Vec<usize>,
 }
 
 impl Block {
@@ -131,14 +129,14 @@ struct Tables {
 }
 
 #[derive(Default)]
-struct Function {
+pub(super) struct Function {
     // Node IDs are assigned when enqueued, including forward references.
     // Only processed blocks participate in interval and BRX searches.
-    nodes: Vec<Block>,
+    pub nodes: Vec<Block>,
     ids: HashMap<u64, usize>,
-    sorted: BTreeMap<u64, usize>,
+    pub sorted: BTreeMap<u64, usize>,
     calls: Vec<u64>,
-    callers: Vec<usize>,
+    pub callers: Vec<usize>,
 }
 
 impl Function {
@@ -413,7 +411,18 @@ impl Function {
     }
 }
 
-fn decode(image: &Image<'_>, entries: &[u64], scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
+pub(super) struct Graph {
+    pub read: usize,
+    pub prior_indexing: u8,
+    pub keys: Vec<u64>,
+    pub functions: Vec<Function>,
+}
+
+pub(super) fn discover(
+    image: &Image<'_>,
+    entries: &[u64],
+    scan: &mut Scan<'_>,
+) -> Result<Graph, Error> {
     if image.rt && (entries.is_empty() || entries.iter().any(|addr| addr & 15 != 0)) {
         return Err(Error::Entries);
     }
@@ -466,13 +475,28 @@ fn decode(image: &Image<'_>, entries: &[u64], scan: &mut Scan<'_>) -> Result<Vec
                 }
             }
         }
-        let mut out = vec![tables.read as u64, prior_indexing as u64, keys.len() as u64];
-        out.extend(keys);
-        for function in functions {
-            function.write(&mut out, image);
-        }
-        return Ok(out);
+        return Ok(Graph {
+            read: tables.read,
+            prior_indexing,
+            keys,
+            functions,
+        });
     }
+}
+
+fn decode(image: &Image<'_>, entries: &[u64], scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
+    let Graph {
+        read,
+        prior_indexing,
+        keys,
+        functions,
+    } = discover(image, entries, scan)?;
+    let mut out = vec![read as u64, prior_indexing as u64, keys.len() as u64];
+    out.extend(keys);
+    for function in functions {
+        function.write(&mut out, image);
+    }
+    Ok(out)
 }
 
 pub(super) fn graph(
@@ -563,7 +587,7 @@ mod tests {
                 0,
                 16,
                 0,
-                0x1_0000_0001, // CALL always permits managed fallthrough
+                0x1_0000_0001, // CALL has logical fallthrough even for a jump
                 0,
                 1,
                 1,

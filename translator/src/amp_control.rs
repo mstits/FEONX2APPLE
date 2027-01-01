@@ -123,7 +123,7 @@ const ACCEL_ERROR: i32 = -2;
 const ACCEL: i32 = -3;
 const MAX_ROWS: usize = 17;
 
-fn ranges(layout: &[i32]) -> Vec<i32> {
+pub(crate) fn ranges(layout: &[i32]) -> Vec<i32> {
     let mut rows = Vec::with_capacity(4 * MAX_ROWS);
     if layout.len() < 5 {
         return rows;

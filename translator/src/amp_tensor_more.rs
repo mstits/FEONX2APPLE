@@ -322,6 +322,12 @@ impl Programs {
 
 static PROGRAMS: Programs = Programs::build();
 
+/// Replay one lane program directly from its immutable compiled words.
+pub(crate) fn lane_program(index: usize) -> &'static [i32] {
+    let p = &PROGRAMS.words;
+    &p[p[index] as usize..p[index + 1] as usize]
+}
+
 /// Copy all four precomputed programs at the first managed lane replay.
 ///
 /// # Safety

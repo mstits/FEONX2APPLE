@@ -155,7 +155,11 @@ Device *MTLCreateSystemDefaultDevice(void) { puts("device"); return round_id % 1
 - (void)orderFrontRegardless { puts("order"); }
 @end
 
+#ifdef REFERENCE
 static NSWindow *g_win;
+#else
+static __weak NSWindow *g_win; // Rust must own the published window across pools.
+#endif
 static __weak CAMetalLayer *published;
 #ifdef REFERENCE
 static CAMetalLayer *g_layer;
@@ -175,9 +179,9 @@ static LevelObserver *g_cheats_panel;
 extern int test_published(bool reset);
 extern int test_focus(void);
 extern void sync_keep_on_top(bool on);
-extern void feo_front_setup(void (*guest)(void));
+extern void feo_front_window(void (*guest)(void));
 id test_window(void) { return g_win; }
-void feo_front_publish_window(NSWindow *win) { g_win = win; }
+void feo_front_set_window(NSWindow *win) { g_win = win; }
 void feo_front_set_layer(CAMetalLayer *layer) { published = layer; }
 void feo_sync_panel_level(void) { if (round_id % 3) printf("sync %ld\n", (long)g_win.level); }
 static void (^activation)(void);
@@ -264,8 +268,6 @@ static void feo_front_window(void (*guest)(void)) {
         [NSApp run];
     }
 }
-#else
-#include "entry.inc"
 #endif
 
 static void env(const char *key, const char *value) {

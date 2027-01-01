@@ -10,7 +10,7 @@ nvn=engine/dm/gfx/nvn
 stage=$work/dm/gfx/nvn
 mkdir -p "$stage"
 cp "$nvn/nvn_mtl.m" "$stage/"
-for part in formats metal_ops metal_driver; do
+for part in formats metal_ops metal_driver_pr23; do
     "${FEO_INSTALL:-target/release/feo-install}" adapt "$part" "$work"
 done
 sed -n '/^#define MTL_HDR_PAPER_WHITE/p

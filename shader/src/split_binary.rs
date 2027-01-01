@@ -74,6 +74,27 @@ pub(crate) fn stage(ctl: &[u8], code: &[u8], headerless: bool) -> Option<&'stati
     }
 }
 
+// RT records include a second code length and an embedded module. Validate
+// this before applying the ordinary NVN2 control-length check.
+pub(crate) fn check_rt(ctl: &[u8], code_len: usize, source: &str) -> Result<()> {
+    ensure!(
+        nvn2(ctl) && ctl.len() >= 0x68 && ctl[0x56] == 8,
+        "{source}: bad NVN2 ray-tracing control section"
+    );
+    let (size, offset) = (word(ctl, 0x5c), word(ctl, 0x60));
+    ensure!(
+        word(ctl, 0x64) == code_len,
+        "{source}: RT control +0x64 does not match the code area length"
+    );
+    ensure!(
+        size > 0 && offset >= 0x68 && offset.is_multiple_of(8) && offset + size <= ctl.len(),
+        "{source}: RT metadata range lies outside the control section"
+    );
+    crate::rt::parse_module(&ctl[offset..offset + size], code_len, None)
+        .with_context(|| format!("{source}: invalid RT metadata"))?;
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Sections {
     pub(crate) ctl: usize,

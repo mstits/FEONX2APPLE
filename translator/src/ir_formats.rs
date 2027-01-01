@@ -15,7 +15,7 @@ const ATOMIC: i32 = 2;
 const STRICT_ATOMIC: i32 = 3;
 
 #[repr(i32)]
-enum Diagnostic {
+pub(crate) enum Diagnostic {
     None,
     Unknown,
     Unsupported,
@@ -24,8 +24,8 @@ enum Diagnostic {
 
 #[repr(C)]
 pub struct Selection {
-    format: i32,
-    diagnostic: Diagnostic,
+    pub(crate) format: i32,
+    pub(crate) diagnostic: Diagnostic,
 }
 
 /// The formatted-load extension allows an untyped image but never an untyped

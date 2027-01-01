@@ -29,13 +29,13 @@ struct CreateInfo {
 }
 
 #[repr(C)]
-struct Module {
-    info: *const ShaderInfo,
-    runtime: *const c_void,
-    function: Id,
-    dual: Id,
-    key: Key,
-    tried_dual: i32,
+pub(crate) struct Module {
+    pub(crate) info: *const ShaderInfo,
+    pub(crate) runtime: *const c_void,
+    pub(crate) function: Id,
+    pub(crate) dual: Id,
+    pub(crate) key: Key,
+    pub(crate) tried_dual: i32,
 }
 
 // vk_spirv.h. Ownership of resources and the optional dual source can
@@ -125,7 +125,7 @@ unsafe impl Sync for Runtime {}
 static CACHE: Mutex<BTreeMap<Key, Arc<Runtime>>> = Mutex::new(BTreeMap::new());
 
 #[unsafe(no_mangle)]
-extern "C" fn feo_vk_shader_teardown() {
+pub(crate) extern "C" fn feo_vk_shader_teardown() {
     let retired = mem::take(&mut *CACHE.lock().unwrap());
     drop(retired); // ARC releases after unlocking.
 }
@@ -250,7 +250,7 @@ fn stage(info: &ShaderInfo) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_shader_entry(
+pub(crate) unsafe extern "C" fn feo_vk_shader_entry(
     m: *const Module,
     table: *const ShaderInfo,
     count: i32,

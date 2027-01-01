@@ -2,6 +2,8 @@
 //! programs with scalar, packed half, control flow and storage image operations.
 #[path = "support/ryu.rs"]
 mod ryu;
+#[path = "../../translator/tests/support/spirv.rs"]
+mod spirv;
 mod support;
 
 use anyhow::{Context, Result, ensure};
@@ -282,7 +284,9 @@ fn matching(root: &Path, file: &str) -> Result<Vec<u8>> {
     };
     let expected = read("reference")?;
     let actual = read("installed")?;
-    if expected != actual {
+    if file.ends_with(".spv") {
+        spirv::compare(&expected, &actual).with_context(|| file.to_owned())?;
+    } else if expected != actual {
         let offset = expected
             .iter()
             .zip(&actual)

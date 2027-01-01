@@ -272,6 +272,11 @@ impl<'a> Plan<'a> {
     }
 }
 
+/// Register assignments and lazy phi sources for a function in the native IR.
+pub(crate) fn renames(input: &[u32], blocks: usize) -> Option<Vec<i32>> {
+    Plan::new(blocks).rename(input, blocks)
+}
+
 /// Plan a complete function's register replacements and ordered phi edits.
 /// Each block supplies its immediate dominator and three length-prefixed
 /// lists of predecessors, frontier members and register accesses. The high
@@ -297,7 +302,7 @@ pub unsafe extern "C" fn feo_ryu_ssa_defs(
     // SAFETY: the bridge pins its packed list for this call.
     let input = unsafe { std::slice::from_raw_parts(data, len as usize) };
     let n = blocks as usize;
-    let Some(words) = Plan::new(n).rename(input, n) else {
+    let Some(words) = renames(input, n) else {
         return -1;
     };
     let Ok(used) = i32::try_from(words.len()) else {

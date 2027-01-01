@@ -5,11 +5,7 @@ mod pass_inputs;
 
 fn main() -> std::io::Result<()> {
     for (key, name, lock) in [
-        (
-            "FEO_RYU_INPUTS",
-            "translator",
-            "translator/packages.lock.json",
-        ),
+        ("FEO_RYU_INPUTS", "translator", "Cargo.lock"),
         ("FEO_SHADER_INPUTS", "shader", "Cargo.lock"),
         ("FEO_PACK_INPUTS", "packer", "Cargo.lock"),
     ] {

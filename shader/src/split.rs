@@ -313,6 +313,9 @@ fn kinds(shaders: &[Shader<'_>]) -> String {
 }
 
 pub(crate) fn run(action: &str, fields: &Value) -> Result<Value> {
+    if matches!(action, "unique" | "merge" | "variations") {
+        return crate::split_sources::run(action, fields);
+    }
     if action == "cover" {
         let rows = fields["pixels"]
             .as_array()

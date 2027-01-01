@@ -85,7 +85,7 @@ fn emit([row, lo, hi]: Input, words: &mut Vec<i32>) -> Option<()> {
     Some(())
 }
 
-fn build(ops: &[Input]) -> Option<Vec<i32>> {
+pub(crate) fn build(ops: &[Input]) -> Option<Vec<i32>> {
     let mut words = Vec::with_capacity(1 + ops.len() * 17);
     words.resize(ops.len() + 1, 0);
     for (i, &op) in ops.iter().enumerate() {

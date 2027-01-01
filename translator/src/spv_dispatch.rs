@@ -2,7 +2,7 @@
 //! Scalar and atomic instruction selection for Ryujinx's SPIR-V back end.
 //! Derived from CodeGen/Spirv/Instructions.cs and SpirvDelegates.cs.
 //! Copyright (c) Ryujinx Team and Contributors and Copyright (c) 2026 seedds.
-//! Instruction and AggregateType are pinned by the installer, as are the
+//! Instruction and AggregateType use the pinned ordinals, as do the
 //! Khronos SPIR-V and GLSL.std.450 assignments used below.
 
 const COUNT: usize = 142;
@@ -12,20 +12,20 @@ const F64: u8 = 4;
 const S32: u8 = 5;
 const U32: u8 = 6;
 const EXT_INST: u8 = 12;
-const PRECISE: u8 = 1;
-const FIRST_BEFORE_TYPE: u8 = 2;
-const ATOMIC: u8 = 4;
+pub(crate) const PRECISE: u8 = 1;
+pub(crate) const FIRST_BEFORE_TYPE: u8 = 2;
+pub(crate) const ATOMIC: u8 = 4;
 
-// The managed emitter consumes this as eight consecutive bytes. A zero
+// Each rule fits in eight consecutive bytes. A zero
 // input type ends the source list. Core opcodes in this subset fit in u8.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Rule {
-    opcode: u8,
-    glsl: u8,
-    flags: u8,
-    result: u8,
-    inputs: [u8; 4],
+pub(crate) struct Rule {
+    pub(crate) opcode: u8,
+    pub(crate) glsl: u8,
+    pub(crate) flags: u8,
+    pub(crate) result: u8,
+    pub(crate) inputs: [u8; 4],
 }
 
 const fn core(opcode: u8, result: u8, inputs: [u8; 4]) -> Rule {
@@ -183,9 +183,9 @@ const fn rules() -> [[Rule; 4]; COUNT] {
     table
 }
 
-static TABLE: [[Rule; 4]; COUNT] = rules();
+pub(crate) static TABLE: [[Rule; 4]; COUNT] = rules();
 
-/// Copy all four precision variants to the translator's static storage once.
+/// Export all four precision variants for ABI consumers.
 ///
 /// # Safety
 /// A non-null destination with matching size must be writable for the

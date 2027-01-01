@@ -24,43 +24,43 @@ const LOCAL: i32 = 7;
 const GLOBAL: i32 = 11;
 const HEADER_START: i32 = (1 << 14) * 8;
 
-const HEADER: i32 = 0;
-const INVARIANT: i32 = 1;
-const ADDRESS: i32 = 2;
-const WINDOW: i32 = 3;
-const MEMBER: i32 = 4;
-const INLINE: i32 = 5;
-const HELPER: i32 = 6;
-const OFFSET: i32 = 7;
+pub(crate) const HEADER: i32 = 0;
+pub(crate) const INVARIANT: i32 = 1;
+pub(crate) const ADDRESS: i32 = 2;
+pub(crate) const WINDOW: i32 = 3;
+pub(crate) const MEMBER: i32 = 4;
+pub(crate) const INLINE: i32 = 5;
+pub(crate) const HELPER: i32 = 6;
+pub(crate) const OFFSET: i32 = 7;
 
-const RECONSTRUCT: i32 = 1;
-const ZERO_HIGH: i32 = 2;
-const DYNAMIC: i32 = 4;
-const HAS_HEADER: i32 = 8;
-const HAS_INVARIANT: i32 = 16;
-const RETURNS: i32 = 32;
-const GUARDED: i32 = 64;
-const HAS_OFFSET: i32 = 128;
+pub(crate) const RECONSTRUCT: i32 = 1;
+pub(crate) const ZERO_HIGH: i32 = 2;
+pub(crate) const DYNAMIC: i32 = 4;
+pub(crate) const HAS_HEADER: i32 = 8;
+pub(crate) const HAS_INVARIANT: i32 = 16;
+pub(crate) const RETURNS: i32 = 32;
+pub(crate) const GUARDED: i32 = 64;
+pub(crate) const HAS_OFFSET: i32 = 128;
 const UNALIGNED: i32 = 256;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Request {
-    mode: i32,
-    op: i32,
-    kind: i32,
-    sources: i32,
-    binding: i32,
-    flags: i32,
-    followers: i32,
-    mask: i32,
-    min: i32,
-    max: i32,
-    end: i32,
-    align_op: i32,
-    align_value: i32,
-    delta: i32,
-    memory: [i32; 6],
+pub(crate) struct Request {
+    pub(crate) mode: i32,
+    pub(crate) op: i32,
+    pub(crate) kind: i32,
+    pub(crate) sources: i32,
+    pub(crate) binding: i32,
+    pub(crate) flags: i32,
+    pub(crate) followers: i32,
+    pub(crate) mask: i32,
+    pub(crate) min: i32,
+    pub(crate) max: i32,
+    pub(crate) end: i32,
+    pub(crate) align_op: i32,
+    pub(crate) align_value: i32,
+    pub(crate) delta: i32,
+    pub(crate) memory: [i32; 6],
 }
 
 const _: () = assert!(size_of::<Request>() == 80);
@@ -94,7 +94,7 @@ fn low_bit(value: i32) -> u32 {
 }
 
 // Positive IDs refer to generated locals. Negative IDs refer to operands
-// owned by the managed IR. A zero followed by a word encodes a new constant.
+// owned by the caller. A zero followed by a word encodes a new constant.
 #[derive(Clone, Copy)]
 enum Value {
     Slot(i32),
@@ -340,22 +340,26 @@ unsafe extern "C" fn feo_ryu_gmem_lower(
     }
     let req = unsafe { input.read_unaligned() };
     let words = unsafe { core::slice::from_raw_parts_mut(output, cap as usize) };
+    lower(req, words).map_or(-1, |n| n as i32)
+}
+
+pub(crate) fn lower(req: Request, words: &mut [i32]) -> Option<usize> {
+    if words.is_empty() {
+        return None;
+    }
     let mut plan = Plan {
         words,
         n: 1,
         slots: 0,
     };
-    if plan.lower(req).is_some() {
-        plan.n as i32
-    } else {
-        -1
-    }
+    plan.lower(req)?;
+    Some(plan.n)
 }
 
 // The scan stops before a different vector group or an interfering memory
 // operation. Unused load words can be missing. Stores must be contiguous.
 #[unsafe(no_mangle)]
-extern "C" fn feo_ryu_gmem_follow(
+pub(crate) extern "C" fn feo_ryu_gmem_follow(
     op: i32,
     kind: i32,
     lanes: i32,
@@ -404,7 +408,13 @@ fn descriptor(ty: i32, word: u32, embedded: bool) -> bool {
 // source. Check 64-bit alignment after selecting the operand, never by
 // falling back to the other source when the selected word is odd.
 #[unsafe(no_mangle)]
-extern "C" fn feo_ryu_gmem_descriptor(ty1: i32, a: u32, ty2: i32, b: u32, embedded: i32) -> i32 {
+pub(crate) extern "C" fn feo_ryu_gmem_descriptor(
+    ty1: i32,
+    a: u32,
+    ty2: i32,
+    b: u32,
+    embedded: i32,
+) -> i32 {
     let second = descriptor(ty2, b, embedded != 0);
     let priority = |word: u32| matches!(word >> 27, 0 | 24);
     if descriptor(ty1, a, embedded != 0) && (!second || priority(a) && !priority(b)) {
@@ -419,7 +429,7 @@ extern "C" fn feo_ryu_gmem_descriptor(ty1: i32, a: u32, ty2: i32, b: u32, embedd
 // A shared-memory spill is keyed by the original byte expression rather
 // than the distinct local produced by each shift to a word index.
 #[unsafe(no_mangle)]
-extern "C" fn feo_ryu_gmem_spill(
+pub(crate) extern "C" fn feo_ryu_gmem_spill(
     kind: i32,
     offset: i32,
     shift: i32,

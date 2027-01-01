@@ -1,4 +1,4 @@
-//! Fingerprint the same flat source sets used by native/id.sh. Relative
+//! Fingerprint the same source trees used by native/id.sh. Relative
 //! filenames and lengths distinguish moves and adjacent file boundaries.
 use sha2::{Digest, Sha256};
 use std::{fmt::Write, fs, io, path::Path};
@@ -9,14 +9,26 @@ pub fn revision(root: &Path, name: &str, lock: &str) -> io::Result<String> {
         Path::new(name).join("Cargo.toml"),
     ];
     let src = Path::new(name).join("src");
-    for entry in fs::read_dir(root.join(&src))? {
-        let name = entry?.file_name();
-        if name.as_encoded_bytes().starts_with(b".") {
-            continue;
-        }
-        let file = src.join(name);
-        if file.extension().is_some_and(|ext| ext == "rs") {
-            files.push(file);
+    let mut dirs = vec![src];
+    while let Some(dir) = dirs.pop() {
+        for item in fs::read_dir(root.join(&dir))? {
+            let entry = item?;
+            let leaf = entry.file_name();
+            if leaf.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let file = dir.join(leaf);
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                dirs.push(file);
+            } else if !kind.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected input type",
+                ));
+            } else if name == "translator" || file.extension().is_some_and(|ext| ext == "rs") {
+                files.push(file);
+            }
         }
     }
     files.sort_unstable();

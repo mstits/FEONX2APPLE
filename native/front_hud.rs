@@ -36,6 +36,12 @@ fn enabled(key: &CStr) -> bool {
     }
 }
 
+// Metal samples these flags at first device creation, potentially before
+// front_run. Preserve the pinned constructor's Mach-O initialization order.
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static HUD_INIT: unsafe extern "C" fn() = dm_mac_hud_env_init;
+
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn dm_mac_hud_env_init() {
     // Before the first Metal device, prime the HUD for live toggling in a

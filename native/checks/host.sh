@@ -15,6 +15,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cpu=$(cat "$tree/.feo-cpu")
 # The input stub must be the only device backend in the audio fixture.
+export FEO_VK_MSL="$gfx/vk"
 export FEO_SHADER_CHAIN=$(awk -F'"' '/^#define DMSH_CHAIN / {print $2}' "$gfx/nvn/dmsh_chain.h")
 # A sentinel keeps the final newline through shell command substitution.
 web_shim=$(sed -n '/^static NSString \*const SHIM = @R"JS(/,/^)JS";/{

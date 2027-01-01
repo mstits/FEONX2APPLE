@@ -46,15 +46,15 @@ struct Viewport([f64; 6]);
 struct Scissor([usize; 4]);
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Size(usize, usize, usize);
+pub(crate) struct Size(pub(crate) usize, pub(crate) usize, pub(crate) usize);
 #[repr(C)]
 struct Region(Size, Size);
 #[repr(C)]
-struct Buffer {
-    size: u64,
-    usage: u32,
-    memory: Id,
-    offset: usize,
+pub(crate) struct Buffer {
+    pub(crate) size: u64,
+    pub(crate) usage: u32,
+    pub(crate) memory: Id,
+    pub(crate) offset: usize,
 }
 #[repr(C)]
 struct TessLayout {
@@ -68,7 +68,7 @@ struct Geometry {
     locations: [u32; 32],
 }
 #[repr(C)]
-struct Shader {
+pub(crate) struct Shader {
     metadata: MaybeUninit<[u64; 15]>,
     domain: u32,
     points: u32,
@@ -86,24 +86,24 @@ struct Shader {
 }
 
 #[repr(C)]
-struct Pipe {
+pub(crate) struct Pipe {
     pso: Id,
-    dss: Id,
+    pub(crate) dss: Id,
     vs: *const Shader,
     fs: *const Shader,
     vb_mask: u32,
     slots: [u8; 14],
     strides: [u32; 14],
-    cpso: Id,
-    cs: *const Shader,
-    workgroup: Size,
+    pub(crate) cpso: Id,
+    pub(crate) cs: *const Shader,
+    pub(crate) workgroup: Size,
     capture: [Id; 3],
     control: Id,
     tc: *const Shader,
     te: *const Shader,
     gs: *const Shader,
-    input_points: u32,
-    geom: u8,
+    pub(crate) input_points: u32,
+    pub(crate) geom: u8,
     layout: MaybeUninit<[u64; 17]>,
     prim: usize,
     cull: usize,
@@ -127,8 +127,8 @@ struct Pipe {
     db_kind: i32,
     bounds: [f32; 2],
     stores: i32,
-    keys: [c_char; 64],
-    told: i32,
+    pub(crate) keys: [c_char; 64],
+    pub(crate) told: i32,
     view_count: u32,
     eds: u32,
     vp0: Viewport,
@@ -151,51 +151,58 @@ struct Pipe {
 }
 
 #[repr(C)]
-struct Replay {
-    cb: Id,
-    re: Id,
-    be: Id,
-    ce: Id,
-    fan_jobs: MaybeUninit<[u64; 8]>,
-    pipe: *mut Pipe,
-    applied: *mut Pipe,
-    compute: *mut Pipe,
-    width: u32,
-    height: u32,
-    layers: u32,
-    cur_dss: Id,
+pub(crate) struct Replay {
+    pub(crate) cb: Id,
+    pub(crate) re: Id,
+    pub(crate) be: Id,
+    pub(crate) ce: Id,
+    pub(crate) command: Id,
+    pub(crate) command_end: Id,
+    pub(crate) fan_out: Id,
+    pub(crate) fan_jobs: Id,
+    pub(crate) fan_counts: [u32; 3],
+    fan_from: Id,
+    fan_to: Id,
+    pub(crate) pipe: *mut Pipe,
+    pub(crate) applied: *mut Pipe,
+    pub(crate) compute: *mut Pipe,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) layers: u32,
+    pub(crate) cur_dss: Id,
     sets: MaybeUninit<[[u8; 80]; 16]>,
     vb: [*const Buffer; 14],
     offsets: [usize; 14],
     strides: [usize; 14],
     stride_mask: u32,
-    ib: *const Buffer,
-    ib_offset: usize,
-    index_type: usize,
-    index_size: u32,
+    pub(crate) ib: *const Buffer,
+    pub(crate) ib_offset: usize,
+    pub(crate) index_type: usize,
+    pub(crate) index_size: u32,
     vp: [[f32; 6]; VP_MAX],
     sc: [Rect; VP_MAX],
     have_vp: u32,
     have_sc: u32,
     vp_n: u32,
     sc_n: u32,
-    vp_dirty: i32,
-    sc_dirty: i32,
+    pub(crate) vp_dirty: i32,
+    pub(crate) sc_dirty: i32,
     push: MaybeUninit<[[u8; 256]; 7]>,
-    query: Id,
-    rpd: Id,
-    attachments: MaybeUninit<[u64; 18]>,
-    cut: i32,
-    area: Rect,
-    resolves: [Id; 8],
-    held: i32,
-    joined: i32,
-    join_check: i32,
-    stored: i32,
+    pub(crate) query: Id,
+    pub(crate) rpd: Id,
+    pub(crate) formats: [Id; 8],
+    pub(crate) stores: [usize; 10],
+    pub(crate) cut: i32,
+    pub(crate) area: Rect,
+    pub(crate) resolves: [Id; 8],
+    pub(crate) held: i32,
+    pub(crate) joined: i32,
+    pub(crate) join_check: i32,
+    pub(crate) stored: i32,
     roots: [Id; 10],
     root_count: u32,
-    active_query: Id,
-    query_first: u32,
+    pub(crate) active_query: Id,
+    pub(crate) query_first: u32,
     sdyn: [[u32; 2]; 3],
     sdyn_set: [i32; 3],
     s_dirty: i32,
@@ -206,7 +213,7 @@ struct Replay {
     have_blend: i32,
     have_bias: i32,
     have_db: i32,
-    db_live: i32,
+    pub(crate) db_live: i32,
     d_dirty: i32,
     cull: u32,
     wind: usize,
@@ -228,14 +235,14 @@ struct Replay {
     have_stest: i32,
     have_sop: [i32; 2],
     eds_dirty: i32,
-    enc_id: u64,
-    vb_dirty: u32,
-    res_dirty: u32,
-    pc_dirty: u32,
-    enc_cull: i32,
-    enc_wind: i32,
-    enc_fill: i32,
-    enc_clip: i32,
+    pub(crate) enc_id: u64,
+    pub(crate) vb_dirty: u32,
+    pub(crate) res_dirty: u32,
+    pub(crate) pc_dirty: u32,
+    pub(crate) enc_cull: i32,
+    pub(crate) enc_wind: i32,
+    pub(crate) enc_fill: i32,
+    pub(crate) enc_clip: i32,
 }
 
 const _: () = {
@@ -325,7 +332,7 @@ fn primitive(s: &Replay, p: &Pipe) -> (usize, i32) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_draw_prim(s: &Replay, fan: *mut i32) -> usize {
+pub(crate) unsafe extern "C" fn feo_vk_draw_prim(s: &Replay, fan: *mut i32) -> usize {
     unsafe {
         let (prim, value) = primitive(s, &*s.pipe);
         fan.write(value);
@@ -671,7 +678,7 @@ unsafe fn report_logic(op: u32) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn feo_vk_pre_draw(s: &mut Replay) -> i32 {
+pub(crate) unsafe extern "C-unwind" fn feo_vk_pre_draw(s: &mut Replay) -> i32 {
     unsafe {
         if s.re.is_null() && s.cut != 0 {
             feo_vk_draw_resume(s, 0);
@@ -882,7 +889,7 @@ fn aligned(bytes: usize) -> usize {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn feo_vk_tess_draw(
+pub(crate) unsafe extern "C-unwind" fn feo_vk_tess_draw(
     s: &mut Replay,
     count: u32,
     instances: u32,
@@ -981,7 +988,7 @@ struct GeometryParams {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C-unwind" fn feo_vk_geom_draw(
+pub(crate) unsafe extern "C-unwind" fn feo_vk_geom_draw(
     s: &mut Replay,
     count: u32,
     instances: u32,

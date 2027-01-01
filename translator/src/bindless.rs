@@ -22,9 +22,9 @@ const SHR_U32: i32 = 106;
 const NVN: i32 = 2;
 
 #[derive(Default)]
-struct Plan {
-    words: [i32; 4],
-    ops: [[i32; 4]; 8],
+pub(crate) struct Plan {
+    pub(crate) words: [i32; 4],
+    pub(crate) ops: [[i32; 4]; 8],
 }
 
 impl Plan {
@@ -83,7 +83,7 @@ fn table_base(chain: &[[i32; 3]], ogl: bool) -> Option<(i32, i32)> {
     (ogl || (offset > 0 && offset & 7 == 0)).then_some((inner as i32 + 3, offset))
 }
 
-fn lower(row: &[i32; WORDS], ogl: bool) -> Plan {
+pub(crate) fn lower(row: &[i32; WORDS], ogl: bool) -> Plan {
     let [slot, sampler, sampler_offset, requested, short, native, ..] = *row;
     let (chain, _) = row[14..26].as_chunks::<3>();
     if ogl {

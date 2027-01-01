@@ -22,20 +22,26 @@ const FORMAT_NOT_SUPPORTED: i32 = -11;
 const SECOND: u64 = 1_000_000_000;
 const LIMIT: usize = 4;
 
-// Only the prefix through imageUsage is read in Rust.
+// The host reads through presentMode for the creation diagnostic.
 #[repr(C)]
-struct CreateInfo {
-    ty: u32,
-    next: Input,
-    flags: u32,
-    surface: Handle,
-    min_images: u32,
-    format: u32,
-    color_space: u32,
-    width: u32,
-    height: u32,
-    layers: u32,
-    usage: u32,
+pub(crate) struct CreateInfo {
+    pub(crate) ty: u32,
+    pub(crate) next: Input,
+    pub(crate) flags: u32,
+    pub(crate) surface: Handle,
+    pub(crate) min_images: u32,
+    pub(crate) format: u32,
+    pub(crate) color_space: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) layers: u32,
+    pub(crate) usage: u32,
+    sharing: u32,
+    family_count: u32,
+    families: Input,
+    transform: u32,
+    alpha: u32,
+    pub(crate) present_mode: u32,
 }
 
 #[repr(C)]
@@ -51,36 +57,37 @@ struct PresentInfo {
 }
 
 #[repr(C)]
-struct Image {
-    texture: Handle, // ARC fields are touched only by the Metal bridge.
-    format_info: Input,
-    format: u32,
-    ty: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-    mips: u32,
-    layers: u32,
-    samples: u32,
-    size: u64,
-    serial: u64,
-    usage: u32,
-    linear: [u8; 32],
-    swap: i32,
+pub(crate) struct Image {
+    pub(crate) texture: Handle, // ARC fields are touched only by the Metal bridge.
+    pub(crate) format_info: Input,
+    pub(crate) format: u32,
+    pub(crate) ty: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) mips: u32,
+    pub(crate) layers: u32,
+    pub(crate) samples: u32,
+    pub(crate) size: u64,
+    pub(crate) serial: u64,
+    pub(crate) usage: u32,
+    pub(crate) linear: [u8; 32],
+    pub(crate) swap: i32,
 }
 
 #[repr(C)]
-struct Swapchain {
-    count: u32,
-    next: u32,
-    images: [*mut Image; LIMIT],
-    ticket: [u64; LIMIT],
-    held: [u8; LIMIT],
-    mutex: [u64; 8],
-    cond: [u64; 6],
+pub(crate) struct Swapchain {
+    pub(crate) count: u32,
+    pub(crate) next: u32,
+    pub(crate) images: [*mut Image; LIMIT],
+    pub(crate) ticket: [u64; LIMIT],
+    pub(crate) held: [u8; LIMIT],
+    pub(crate) mutex: [u64; 8],
+    pub(crate) cond: [u64; 6],
 }
 
 const _: () = {
+    assert!(offset_of!(CreateInfo, present_mode) == 88);
     assert!(size_of::<Swapchain>() == 192 && offset_of!(Swapchain, mutex) == 80);
     assert!(offset_of!(Swapchain, cond) == 144 && offset_of!(Swapchain, ticket) == 40);
     assert!(size_of::<Image>() == 104 && offset_of!(Image, swap) == 100);

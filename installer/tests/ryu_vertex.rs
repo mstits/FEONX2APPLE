@@ -1,6 +1,8 @@
 //! End-to-end, synthetic shared-register vertex shaders. The first Maxwell
 //! stage writes R0 and the second consumes it for position.x. Enable an
 //! additional SPIR-V validation step with FEONX_SPIRV_VAL=/path/to/spirv-val.
+#[path = "../../translator/tests/support/spirv.rs"]
+mod spirv;
 mod support;
 use anyhow::{Result, ensure};
 use support::Harness;
@@ -61,7 +63,7 @@ for i,job in enumerate(jobs):
     meta = out / (key+'.res.json')
     shader = path.read_bytes()
     assert shader[:4] == bytes.fromhex('03022307')
-    print(key,hashlib.sha256(shader).hexdigest(),hashlib.sha256(meta.read_bytes()).hexdigest())
+    print(key,hashlib.sha256(meta.read_bytes()).hexdigest())
     if not installed: continue
     if validator := os.environ.get('FEONX_SPIRV_VAL'):
         subprocess.run([validator,path],check=True,timeout=20)
@@ -84,7 +86,7 @@ fn maxwell_vertex_translation() -> Result<()> {
         (".feo-shader-abi", "dm/gfx/tools/dmsh_abi.py"),
         (".feo-shader-batch", "dm/gfx/tools/dmsh_build.py"),
     ])?;
-    let run = |mode: &str| -> Result<Vec<u8>> {
+    let run = |mode: &str| -> Result<(tempfile::TempDir, Vec<u8>)> {
         let dir = tempfile::tempdir()?;
         let mut cmd = h.command(dir.path(), PROGRAMS, mode)?;
         if let Some(path) = std::env::var_os("FEONX_SPIRV_VAL") {
@@ -100,12 +102,16 @@ fn maxwell_vertex_translation() -> Result<()> {
             out.stdout.iter().filter(|&&b| b == b'\n').count() == 200,
             "Incomplete vertex translations"
         );
-        Ok(out.stdout)
+        Ok((dir, out.stdout))
     };
-    ensure!(
-        run("reference")? == run("installed")?,
-        "SPIR-V or reflection output changed"
-    );
+    let (old, expected) = run("reference")?;
+    let (new, actual) = run("installed")?;
+    ensure!(expected == actual, "Vertex reflection changed");
+    for i in 0..200 {
+        let name = format!("out/{i:016x}.spv");
+        let read = |dir: &tempfile::TempDir| std::fs::read(dir.path().join(&name));
+        spirv::compare(&read(&old)?, &read(&new)?)?;
+    }
     println!(
         "200 synthetic vertex translations matched the pinned SPIR-V and reflection, all eight Metal variants compiled"
     );

@@ -32,22 +32,22 @@ const SLOTS: usize = 1 << 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
-enum Error {
+pub(super) enum Error {
     Input = -1,
     Split = -2,
     Missing = -3,
 }
 
-struct Image<'a> {
-    code: &'a [u8],
-    start: u64,
-    constants: &'a [u8],
-    slots: &'a [u16; SLOTS],
-    rows: &'a [u32],
+pub(super) struct Image<'a> {
+    pub code: &'a [u8],
+    pub start: u64,
+    pub constants: &'a [u8],
+    pub slots: &'a [u16; SLOTS],
+    pub rows: &'a [u32],
 }
 
 impl Image<'_> {
-    fn op(&self, pc: u64) -> Result<Op, Error> {
+    pub(super) fn op(&self, pc: u64) -> Result<Op, Error> {
         let bytes = self
             .code
             .get(self.start.wrapping_add(pc) as usize..)
@@ -59,6 +59,7 @@ impl Image<'_> {
         Ok(Op {
             pc,
             raw,
+            row,
             name: meta as u8,
             props: (meta >> 8) as u16,
         })
@@ -66,17 +67,23 @@ impl Image<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct Op {
-    pc: u64,
-    raw: u64,
-    name: u8,
-    props: u16,
+pub(super) struct Op {
+    pub pc: u64,
+    pub raw: u64,
+    // Keep the exact row through CFG splits so emission need not dispatch again.
+    pub row: u16,
+    pub name: u8,
+    pub props: u16,
+}
+
+pub(super) fn target(pc: u64, raw: u64) -> u64 {
+    let relative = ((raw >> 20) as i32) << 8 >> 8;
+    pc.wrapping_add(8).wrapping_add_signed(relative as i64)
 }
 
 impl Op {
-    fn target(self) -> u64 {
-        let relative = ((self.raw >> 20) as i32) << 8 >> 8;
-        self.pc.wrapping_add(8).wrapping_add_signed(relative as i64)
+    pub(super) fn target(self) -> u64 {
+        target(self.pc, self.raw)
     }
 
     fn unconditional(self) -> bool {
@@ -128,19 +135,19 @@ impl Op {
 }
 
 #[derive(Default)]
-struct Block {
-    addr: u64,
-    end: u64,
+pub(super) struct Block {
+    pub addr: u64,
+    pub end: u64,
     order: usize,
-    ops: Vec<Op>,
-    pred: Vec<usize>,
-    succ: Vec<usize>,
+    pub ops: Vec<Op>,
+    pub pred: Vec<usize>,
+    pub succ: Vec<usize>,
     pushes: Vec<Push>,
-    links: Vec<usize>,
+    pub links: Vec<usize>,
 }
 
 impl Block {
-    fn has_next(&self) -> bool {
+    pub(super) fn has_next(&self) -> bool {
         self.ops
             .last()
             .is_some_and(|op| op.props & BRANCH == 0 || !op.unconditional())
@@ -161,24 +168,24 @@ struct Location {
 }
 
 #[derive(Default)]
-struct Reads {
-    size: usize,
-    // Replay contiguous out-of-bounds reads through the managed accessor
-    // for its diagnostics. Its return value for each of them is zero.
-    misses: Vec<(usize, usize)>,
+pub(super) struct Reads {
+    pub size: usize,
+    // Keep runs of unavailable C1 words for diagnostics. Each read
+    // contributes a zero displacement while discovering branch targets.
+    pub misses: Vec<(usize, usize)>,
 }
 
 #[derive(Default)]
-struct Function {
+pub(super) struct Function {
     // The node array doubles as the discovery FIFO. Only decoded nodes
     // participate in interval lookup and indirect branch analysis.
-    blocks: Vec<Block>,
+    pub blocks: Vec<Block>,
     ids: HashMap<u64, usize>,
-    sorted: BTreeMap<u64, usize>,
+    pub sorted: BTreeMap<u64, usize>,
     calls: Vec<u64>,
-    callers: Vec<usize>,
+    pub callers: Vec<usize>,
     // (push PC, consuming block) in original Local() allocation order.
-    links: Vec<(u64, usize)>,
+    pub links: Vec<(u64, usize)>,
 }
 
 impl Function {
@@ -598,7 +605,13 @@ impl Function {
     }
 }
 
-fn decode(image: &Image<'_>, scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
+pub(super) struct Graph {
+    pub reads: Reads,
+    pub keys: Vec<u64>,
+    pub functions: Vec<Function>,
+}
+
+pub(super) fn discover(image: &Image<'_>, scan: &mut Scan<'_>) -> Result<Graph, Error> {
     let mut reads = Reads::default();
     let mut keys = vec![0];
     let mut ids = HashMap::from([(0, 0)]);
@@ -621,6 +634,19 @@ fn decode(image: &Image<'_>, scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
             }
         }
     }
+    Ok(Graph {
+        reads,
+        keys,
+        functions,
+    })
+}
+
+fn decode(image: &Image<'_>, scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
+    let Graph {
+        reads,
+        keys,
+        functions,
+    } = discover(image, scan)?;
     let mut out = vec![reads.size as u64, reads.misses.len() as u64];
     for (pos, count) in reads.misses {
         out.extend([pos as u64, count as u64]);

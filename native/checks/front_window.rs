@@ -38,6 +38,7 @@ mod front {
     }
     pub(crate) fn class(name: &CStr) -> Id {
         let name = match name.to_bytes() {
+            b"NSApplication" => c"TestApp",
             b"CAMetalLayer" => c"FixtureLayer",
             b"NSWindow" => c"FixtureWindow",
             b"NSColor" => c"FixtureColor",

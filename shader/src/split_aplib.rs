@@ -6,7 +6,7 @@ use serde_json::Value;
 
 // A match can read its own output. After each copy, the whole run so far
 // can be used as the source for the next one.
-fn repeat(out: &mut Vec<u8>, distance: usize, mut count: usize) {
+pub(crate) fn repeat(out: &mut Vec<u8>, distance: usize, mut count: usize) {
     debug_assert!((1..=out.len()).contains(&distance));
     let start = out.len() - distance;
     out.reserve(count);
@@ -138,7 +138,7 @@ fn aplib(src: &[u8], limit: usize) -> Result<Vec<u8>> {
 }
 
 // Retro asks for a prefix, which can end in the middle of a match.
-fn retro(src: &[u8], n: usize) -> Option<Vec<u8>> {
+pub(crate) fn retro(src: &[u8], n: usize) -> Option<Vec<u8>> {
     let mut input = src.iter().copied();
     let mut out = Vec::with_capacity(n.min(src.len()));
     while out.len() < n {
@@ -240,7 +240,15 @@ pub(crate) fn inflate(
     out: &mut Vec<u8>,
     limit: usize,
 ) -> Result<Option<usize>, flate2::DecompressError> {
-    let mut decoder = Decompress::new(true);
+    inflate_with(Decompress::new(true), src, out, limit)
+}
+
+pub(crate) fn inflate_with(
+    mut decoder: Decompress,
+    src: &[u8],
+    out: &mut Vec<u8>,
+    limit: usize,
+) -> Result<Option<usize>, flate2::DecompressError> {
     let mut buffer = [0; 16384];
     while out.len() < limit {
         let before = decoder.total_in() as usize;
@@ -338,7 +346,7 @@ fn gust(mut data: &[u8], has_size: bool) -> Option<Vec<u8>> {
 
 // CPython includes the zlib status code and the decoder's diagnostic.
 // zlib-rs reports the same stream errors, including invalid distances.
-fn zlib_error(error: &flate2::DecompressError) -> String {
+pub(crate) fn zlib_error(error: &flate2::DecompressError) -> String {
     if error.needs_dictionary().is_some() {
         return "Error 2 while decompressing data".to_owned();
     }

@@ -254,7 +254,7 @@ fn rdhs(d: &[u8], label: &str, version: u8) -> Result<Scan> {
 
 // One stored entry can concatenate Zstandard frames. Reuse the frame history
 // allocation across entries, but never carry dictionary data into a new frame.
-fn decode_zstd(
+pub(crate) fn decode_zstd(
     mut input: &[u8],
     output: &mut Vec<u8>,
     decoder: &mut FrameDecoder,
@@ -306,7 +306,7 @@ fn decode_zstd(
     Ok(actual)
 }
 
-fn magic_repr(magic: &[u8]) -> String {
+pub(crate) fn magic_repr(magic: &[u8]) -> String {
     let quote = if magic.contains(&b'\'') && !magic.contains(&b'"') {
         '"'
     } else {

@@ -13,25 +13,28 @@ type Result<T> = std::result::Result<T, &'static CStr>;
 // Pinned sequential record structs. The last four bytes of a Move contain
 // either padding or the managed IsHigh flag, irrelevant to validation.
 #[repr(C)]
-struct Entry {
-    address: u64,
-    id: i32,
-    owner: i32,
-    stage: i32,
-    frame: i32,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Entry {
+    pub(crate) address: u64,
+    pub(crate) id: i32,
+    pub(crate) owner: i32,
+    pub(crate) stage: i32,
+    pub(crate) frame: i32,
 }
 
 #[repr(C)]
-struct Module {
-    address: u64,
-    length: i32,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Module {
+    pub(crate) address: u64,
+    pub(crate) length: i32,
 }
 
 #[repr(C)]
-struct Move {
-    address: u64,
-    low: u64,
-    target: i32,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Move {
+    pub(crate) address: u64,
+    pub(crate) low: u64,
+    pub(crate) target: i32,
 }
 
 const _: () = {
@@ -48,7 +51,7 @@ const BANK_SIZE: i32 = 0x10000;
 const IMAGE_CLASS_BASE: i32 = 16;
 const MEMBERSHIP_BASE: i32 = IMAGE_CLASS_BASE + 8;
 
-fn layout(
+pub(crate) fn layout(
     [core, descriptors, stack, targets, _]: [i32; 5],
     entries: &[Entry],
     modules: &mut [Module],
@@ -290,7 +293,7 @@ impl Constants<'_> {
     }
 }
 
-fn inputs(
+pub(crate) fn inputs(
     [bank3, bank0, core, descriptors, ro_base, targets]: [i32; 6],
     reads: &[Row],
     nodes: &[Row],

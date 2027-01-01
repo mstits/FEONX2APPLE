@@ -72,6 +72,28 @@ struct Block<'a> {
     common: Mask,
 }
 
+impl Block<'_> {
+    fn access(&mut self, access: u32) -> Option<()> {
+        let index = access & 0xffffff;
+        let lane = match (access & !DEST) >> 24 {
+            GPR if index < 256 => index as usize / 64,
+            PRED => 4,
+            FLAG => 5,
+            UNIFORM => 6,
+            UNIFORM_PRED => 7,
+            SHADOW => return Some(()), // Deferred Ampere writes never leave this block.
+            _ => return None,
+        };
+        let bit = 1u64 << (index & 63);
+        if access & DEST != 0 {
+            self.writes.0[lane] |= bit;
+        } else {
+            self.reads.0[lane] |= bit & !self.writes.0[lane];
+        }
+        Some(())
+    }
+}
+
 fn list<'a>(data: &mut &'a [u32]) -> Option<&'a [u32]> {
     let (&length, rest) = data.split_first()?;
     let (values, rest) = rest.split_at_checked(length as usize)?;
@@ -100,22 +122,7 @@ fn decode<'a>(mut data: &'a [u32], blocks: &mut [Block<'a>]) -> Option<&'a [u32]
 
         // Sources precede destinations, including read-modify-write operations.
         for &access in list(&mut data)? {
-            let index = access & 0xffffff;
-            let lane = match (access & !DEST) >> 24 {
-                GPR if index < 256 => index as usize / 64,
-                PRED => 4,
-                FLAG => 5,
-                UNIFORM => 6,
-                UNIFORM_PRED => 7,
-                SHADOW => continue, // Deferred Ampere writes never leave this block.
-                _ => return None,
-            };
-            let bit = 1u64 << (index & 63);
-            if access & DEST != 0 {
-                b.writes.0[lane] |= bit;
-            } else {
-                b.reads.0[lane] |= bit & !b.writes.0[lane];
-            }
+            b.access(access)?;
         }
     }
     data.is_empty().then_some(order)
@@ -242,9 +249,331 @@ pub unsafe extern "C" fn feo_ryu_register_usage(
     i32::try_from(used).unwrap_or(-1)
 }
 
+/// Infer each shader function's register ABI after expanding all its calls.
+/// A wrapper with no instructions other than CALL and RET still consumes its
+/// callee's inputs and produces its outputs. Expand leaves first regardless of
+/// source order. Generated helpers carry explicit arguments and negative IDs.
+pub(crate) fn fix_calls(functions: &mut [crate::ir::Function]) -> anyhow::Result<()> {
+    use crate::ir::op;
+    use anyhow::{Context as _, ensure};
+
+    if let [entry] = functions
+        && entry.id == 0
+        && !entry.ops.iter().any(|inst| inst.op == op::CALL)
+    {
+        return Ok(());
+    }
+
+    let mut indices = std::collections::HashMap::with_capacity(functions.len());
+    for (index, f) in functions.iter().enumerate().filter(|(_, f)| f.id >= 0) {
+        ensure!(
+            indices.insert(f.id, index).is_none(),
+            "Duplicate shader function ID"
+        );
+    }
+    let mut uses = vec![Vec::new(); functions.len()];
+    let mut pending = vec![0_usize; functions.len()];
+    let mut order = Vec::with_capacity(indices.len());
+    for (index, f) in functions.iter().enumerate().filter(|(_, f)| f.id >= 0) {
+        for (site, call) in f.ops.iter().enumerate().filter(|(_, i)| i.op == op::CALL) {
+            let id = call
+                .src
+                .first()
+                .and_then(|v| v.constant())
+                .context("Missing function ID")?;
+            if id < 0 {
+                continue;
+            }
+            ensure!(id != 0, "Recursive shader call to the entry function.");
+            let &callee = indices.get(&id).context("Missing shader function")?;
+            uses[callee].push((index, site));
+            pending[index] += 1;
+        }
+        if pending[index] == 0 {
+            order.push(index);
+        }
+    }
+
+    // Kahn's algorithm avoids recursion on deep programs. Validate the whole
+    // graph before changing any operands, even in an acyclic component.
+    let mut cursor = 0;
+    while let Some(&index) = order.get(cursor) {
+        for &(caller, _) in &uses[index] {
+            pending[caller] -= 1;
+            if pending[caller] == 0 {
+                order.push(caller);
+            }
+        }
+        cursor += 1;
+    }
+    ensure!(order.len() == indices.len(), "Recursive shader call graph.");
+    for index in order {
+        if functions[index].id == 0 {
+            continue;
+        }
+        let (inputs, outputs) = bind_arguments(&mut functions[index])?;
+        // Caller instruction positions remain stable until all its callees
+        // are expanded. Only bind_arguments inserts new instructions.
+        for &(caller, site) in &uses[index] {
+            let call = &mut functions[caller].ops[site];
+            call.src.extend_from_slice(&inputs);
+            call.dst.extend_from_slice(&outputs);
+        }
+    }
+    Ok(())
+}
+
+fn bind_arguments(
+    f: &mut crate::ir::Function,
+) -> anyhow::Result<(Vec<crate::ir::V>, Vec<crate::ir::V>)> {
+    use crate::{
+        ir::{Inst, V, op},
+        opt::Graph,
+    };
+    use anyhow::{Context as _, ensure};
+
+    fn read_registers(data: &mut &[u32]) -> Vec<V> {
+        list(data)
+            .expect("register mask output")
+            .iter()
+            .map(|&r| V::Reg((r & 0xffffff) as i32, (r >> 24) as i32))
+            .collect()
+    }
+
+    // A branch to the first block makes it a loop header, not a place
+    // to reload argument registers on every iteration. Give the call edge
+    // a predecessor-free block before computing live inputs. Decoded labels
+    // are positive, so -id uniquely names this function's preheader.
+    if let Some(label) = f
+        .ops
+        .first()
+        .filter(|i| i.op == op::MARK_LABEL)
+        .and_then(|i| i.dst.first())
+        && f.ops.iter().any(|i| {
+            matches!(i.op, op::BRANCH | op::BRANCH_IF_TRUE | op::BRANCH_IF_FALSE)
+                && i.dst.first() == Some(label)
+        })
+    {
+        f.ops
+            .insert(0, Inst::new(op::MARK_LABEL, [V::Label(-f.id)], []));
+    }
+    let graph = Graph::new(&f.ops)?;
+    let order: Vec<_> = graph.postorder.iter().map(|&id| id as u32).collect();
+    let pred: Vec<_> = graph
+        .blocks
+        .iter()
+        .flat_map(|b| b.pred.iter().map(|&id| id as u32))
+        .collect();
+    let mut predecessors = &pred[..];
+    let mut blocks = Vec::with_capacity(graph.blocks.len());
+    for node in &graph.blocks {
+        let (incoming, rest) = predecessors.split_at(node.pred.len());
+        predecessors = rest;
+        let mut block = Block {
+            successors: [node.next, node.branch].map(|dst| dst.map_or(NONE, |id| id as u32)),
+            predecessors: incoming,
+            returns: f.ops[node.end - 1].op == op::RETURN,
+            ..Default::default()
+        };
+        for inst in &f.ops[node.start..node.end] {
+            for (flag, values) in [(0, &inst.src), (DEST, &inst.dst)] {
+                for value in values {
+                    if let V::Reg(index, kind) = *value {
+                        ensure!(
+                            (0..=0xffffff).contains(&index) && (0..=5).contains(&kind),
+                            "Invalid function register"
+                        );
+                        block
+                            .access(flag | (kind as u32) << 24 | index as u32)
+                            .context("Invalid function register")?;
+                    }
+                }
+            }
+        }
+        blocks.push(block);
+    }
+
+    let mut masks = Vec::new();
+    analyze(&mut blocks, &order, |r| masks.push(r));
+    let mut data = &masks[..];
+    let outputs = read_registers(&mut data);
+    let mut inputs = Vec::new();
+    let mut code = Vec::with_capacity(f.ops.len());
+    let mut old = std::mem::take(&mut f.ops).into_iter().peekable();
+    for (block, node) in blocks.iter().zip(&graph.blocks) {
+        let mut remaining = node.end - node.start;
+        if block.predecessors.is_empty() {
+            if old.peek().is_some_and(|inst| inst.op == op::MARK_LABEL) {
+                code.extend(old.next());
+                remaining -= 1;
+            }
+            let args = read_registers(&mut data);
+            code.extend(
+                args.iter()
+                    .enumerate()
+                    .map(|(i, &dst)| Inst::new(op::COPY, [dst], [V::Arg(i as i32)])),
+            );
+            if inputs.is_empty() {
+                inputs = args;
+            }
+        }
+        if block.returns {
+            code.extend(old.by_ref().take(remaining - 1));
+            code.extend(
+                outputs.iter().enumerate().map(|(i, &src)| {
+                    Inst::new(op::COPY, [V::Arg((inputs.len() + i) as i32)], [src])
+                }),
+            );
+            code.extend(old.next());
+        } else {
+            code.extend(old.by_ref().take(remaining));
+        }
+    }
+    f.ops = code;
+    f.args = inputs.len() as i32;
+    f.outputs = outputs.len() as i32;
+    Ok((inputs, outputs))
+}
+
+#[cfg(test)]
+#[test]
+fn register_arguments_survive_forward_calls_and_read_modify_write() {
+    use crate::ir::{Function, Inst, V, op};
+    for i in 0..512 {
+        let index = i % 255;
+        let value = V::Reg(index, 1);
+        let result = V::Reg((index + 67) % 255, 1);
+        let mut funcs = [
+            Function {
+                id: 0,
+                ops: vec![Inst::new(op::CALL, [], [V::Const(1)])],
+                ..Default::default()
+            },
+            Function {
+                id: 1,
+                ops: vec![
+                    Inst::new(op::MARK_LABEL, [V::Label(i)], []),
+                    Inst::new(op::ADD, [result], [value, V::Const(i)]),
+                    Inst::new(op::RETURN, [], []),
+                ],
+                ..Default::default()
+            },
+        ];
+        fix_calls(&mut funcs).unwrap();
+        assert_eq!(funcs[0].ops[0].src, [V::Const(1), value]);
+        assert_eq!(funcs[0].ops[0].dst, [result]);
+        let f = &funcs[1];
+        assert_eq!((f.args, f.outputs), (1, 1));
+        assert_eq!(f.ops[1], Inst::new(op::COPY, [value], [V::Arg(0)]));
+        assert_eq!(f.ops[3], Inst::new(op::COPY, [V::Arg(1)], [result]));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_wrappers_propagate_effects_regardless_of_function_order() {
+        use crate::ir::{Function, Inst, V, op};
+        let call = |id| Inst::new(op::CALL, [], [V::Const(id)]);
+        let ret = || Inst::new(op::RETURN, [], []);
+        for seed in 0..256 {
+            let depth = 2 + seed % 13;
+            let input = V::Reg(seed % 255, 1);
+            let output = V::Reg((seed + 3) % 255, 1);
+            let mut functions: Vec<_> = (0..=depth)
+                .map(|id| Function {
+                    id,
+                    ops: if id == depth {
+                        vec![Inst::new(op::ADD, [output], [input, V::Const(seed)]), ret()]
+                    } else {
+                        vec![call(id + 1), ret()]
+                    },
+                    ..Default::default()
+                })
+                .collect();
+            functions.rotate_left((seed % depth) as usize);
+            fix_calls(&mut functions).unwrap();
+            for f in functions {
+                if f.id > 0 {
+                    assert_eq!((f.args, f.outputs), (1, 1));
+                    assert_eq!(f.ops[0], Inst::new(op::COPY, [input], [V::Arg(0)]));
+                    assert_eq!(f.ops[2], Inst::new(op::COPY, [V::Arg(1)], [output]));
+                }
+                if f.id < depth {
+                    let inst = &f.ops[usize::from(f.id > 0)];
+                    assert_eq!(inst.src, [V::Const(f.id + 1), input]);
+                    assert_eq!(inst.dst, [output]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skipped_nested_calls_preserve_the_caller_value() {
+        use crate::ir::{Function, Inst, V, op};
+        for seed in 0..256 {
+            let input = V::Reg(seed % 127, 1);
+            let output = V::Reg(seed % 127 + 127, 1);
+            let guard = V::Reg(seed % 7, if seed & 1 == 0 { 2 } else { 4 });
+            let done = V::Label(seed);
+            let mut functions = [
+                Function {
+                    ops: vec![Inst::new(op::CALL, [], [V::Const(1)])],
+                    ..Default::default()
+                },
+                Function {
+                    id: 1,
+                    ops: vec![
+                        Inst::new(op::BRANCH_IF_FALSE, [done], [guard]),
+                        Inst::new(op::CALL, [], [V::Const(2)]),
+                        Inst::new(op::MARK_LABEL, [done], []),
+                        Inst::new(op::RETURN, [], []),
+                    ],
+                    ..Default::default()
+                },
+                Function {
+                    id: 2,
+                    ops: vec![
+                        Inst::new(op::ADD, [output], [input, V::Const(seed)]),
+                        Inst::new(op::RETURN, [], []),
+                    ],
+                    ..Default::default()
+                },
+            ];
+            fix_calls(&mut functions).unwrap();
+            // Both input and old output must be available at the join.
+            assert_eq!(functions[0].ops[0].src, [V::Const(1), input, output, guard]);
+            assert_eq!(functions[0].ops[0].dst, [output]);
+        }
+    }
+
+    #[test]
+    fn recursive_and_missing_calls_are_rejected_before_expansion() {
+        use crate::ir::{Function, Inst, V, op};
+        let caller = |id, target| Function {
+            id,
+            ops: vec![
+                Inst::new(op::CALL, [], [V::Const(target)]),
+                Inst::new(op::RETURN, [], []),
+            ],
+            ..Default::default()
+        };
+        for mut functions in [
+            vec![caller(0, 0)],
+            vec![caller(0, 1), caller(1, 1)],
+            vec![caller(0, 2), caller(1, 2), caller(2, 1)],
+            vec![caller(0, 1), caller(1, 0)],
+            vec![caller(0, 7)],
+        ] {
+            let before = functions.clone();
+            assert!(fix_calls(&mut functions).is_err());
+            for (old, new) in before.iter().zip(functions) {
+                assert_eq!(old.ops, new.ops);
+            }
+        }
+    }
 
     fn run(data: &[u32], n: i32, output: &mut [u32]) -> i32 {
         // SAFETY: Both spans and lengths are taken from disjoint slices.

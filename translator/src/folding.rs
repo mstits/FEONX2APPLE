@@ -119,7 +119,7 @@ fn float(inst: i32, [x, y, z, _]: [i32; 4]) -> Result<i32, i32> {
     Ok(value.to_bits() as i32)
 }
 
-fn evaluate(inst: i32, args: [i32; 4]) -> Result<i32, i32> {
+pub(crate) fn evaluate(inst: i32, args: [i32; 4]) -> Result<i32, i32> {
     if inst & FP32 != 0 || inst == IS_NAN {
         return float(inst & !FP32, args);
     }

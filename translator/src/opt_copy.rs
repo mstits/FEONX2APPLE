@@ -10,7 +10,7 @@
 //! point of mutation, without a native transition on every operation.
 
 const COUNT: usize = 142;
-const PHI: usize = COUNT;
+pub(crate) const PHI: usize = COUNT;
 const COPY: usize = 53;
 const PACK: usize = 100;
 const SHUFFLE_XOR: usize = 110;
@@ -20,26 +20,26 @@ const DDX: i32 = 55;
 const DDY: i32 = 56;
 
 // Input facts. A null destination is allowed in a vector of local outputs.
-const LIVE: usize = 1;
-const EXTERNAL_OR_EMPTY: usize = 2;
-const QUALIFIED: usize = 4;
+pub(crate) const LIVE: usize = 1;
+pub(crate) const EXTERNAL_OR_EMPTY: usize = 2;
+pub(crate) const QUALIFIED: usize = 4;
 const STATES: usize = 8;
 const SIZE: usize = (COUNT + 1) * STATES;
 
 // Decision flags for the IR walker.
-const REMOVE: u8 = 1;
+pub(crate) const REMOVE: u8 = 1;
 const FOLLOW: u8 = 2;
-const FORWARD: u8 = 4;
-const REQUIRE_EQUAL: u8 = 8;
+pub(crate) const FORWARD: u8 = 4;
+pub(crate) const REQUIRE_EQUAL: u8 = 8;
 
 #[repr(C)]
 #[derive(Default, Copy, Clone, PartialEq, Eq, Debug)]
 pub struct Decision {
-    flags: u8,
-    first: u8,
-    end: u8,
-    float_inputs: u8,
-    rz_inputs: u8,
+    pub(crate) flags: u8,
+    pub(crate) first: u8,
+    pub(crate) end: u8,
+    pub(crate) float_inputs: u8,
+    pub(crate) rz_inputs: u8,
 }
 
 // Bound the producer walks used by the two float passes. Two bits per
@@ -69,7 +69,7 @@ fn input_counts(inst: usize) -> (u8, u8) {
     (general, rz)
 }
 
-fn decide(inst: usize, facts: usize) -> Decision {
+pub(crate) fn decide(inst: usize, facts: usize) -> Decision {
     // Qualifiers are ignored for side effects, but exact opcodes are
     // required for propagation. Calls and atomics keep all input links.
     let pure = !matches!(inst, 3..=12 | 27 | 77);
@@ -109,12 +109,12 @@ fn decide(inst: usize, facts: usize) -> Decision {
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Rewrite {
-    user: i32,
-    result: i32,
-    lane: i32,
-    bound: i32,
-    mask: i32,
-    picks: u32,
+    pub(crate) user: i32,
+    pub(crate) result: i32,
+    pub(crate) lane: i32,
+    pub(crate) bound: i32,
+    pub(crate) mask: i32,
+    pub(crate) picks: u32,
 }
 
 // Each pair of bits selects no rewrite, the first producer source or the
@@ -144,6 +144,14 @@ fn rewrite(lane: i32, mask: i32, result: i32) -> Rewrite {
         mask,
         picks,
     }
+}
+
+pub(crate) fn rewrites_for_copy() -> [Rewrite; 3] {
+    [
+        rewrite(0, 0, COPY as i32),
+        rewrite(1, 0x99, DDX),
+        rewrite(2, 0xa5, DDY),
+    ]
 }
 
 /// Build the immutable operation and use tables once per translator.
@@ -177,11 +185,7 @@ pub unsafe extern "C" fn feo_ryu_opt_copy_rules(
             *decision = decide(inst, facts);
         }
     }
-    rewrites.copy_from_slice(&[
-        rewrite(0, 0, COPY as i32),
-        rewrite(1, 0x99, DDX),
-        rewrite(2, 0xa5, DDY),
-    ]);
+    rewrites.copy_from_slice(&rewrites_for_copy());
     0
 }
 
@@ -196,19 +200,19 @@ const FRAGMENT_COORD: i32 = 9;
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct Arm {
-    inst: i32,
-    arity: i32,
-    left_kind: i32,
-    left_value: i32,
-    left_inst: i32,
-    left_storage: i32,
-    right_inst: i32,
-    right_storage: i32,
-    right_arity: i32,
-    variable_kind: i32,
-    variable: i32,
-    element_kind: i32,
-    element: i32,
+    pub(crate) inst: i32,
+    pub(crate) arity: i32,
+    pub(crate) left_kind: i32,
+    pub(crate) left_value: i32,
+    pub(crate) left_inst: i32,
+    pub(crate) left_storage: i32,
+    pub(crate) right_inst: i32,
+    pub(crate) right_storage: i32,
+    pub(crate) right_arity: i32,
+    pub(crate) variable_kind: i32,
+    pub(crate) variable: i32,
+    pub(crate) element_kind: i32,
+    pub(crate) element: i32,
 }
 
 impl Arm {
@@ -250,13 +254,13 @@ impl Arm {
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct Product {
-    lhs: Arm,
-    rhs: Arm,
-    choice: i32,
+    pub(crate) lhs: Arm,
+    pub(crate) rhs: Arm,
+    pub(crate) choice: i32,
 }
 
 impl Product {
-    fn choose(&self) -> Result<i32, ()> {
+    pub(crate) fn choose(&self) -> Result<i32, ()> {
         Ok(if self.lhs.perspective(&self.rhs)? {
             1
         } else if self.rhs.perspective(&self.lhs)? {

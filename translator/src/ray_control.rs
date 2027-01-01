@@ -36,11 +36,11 @@ pub(super) enum Error {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Event {
-    kind: i32,
-    flags: i32,
-    address: u64,
-    lo: u64,
-    hi: u64,
+    pub(crate) kind: i32,
+    pub(crate) flags: i32,
+    pub(crate) address: u64,
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
 }
 
 impl Event {
@@ -135,10 +135,22 @@ fn decoded(events: &[Event]) -> Result<(), Error> {
     let (modules, rest) = events.split_at(end);
     let end = rest.partition_point(|e| e.kind == 1);
     let (entries, code) = rest.split_at(end);
+    let count = code.iter().filter(|e| e.kind == 2).count();
+    verify(modules, entries, count, code.iter().copied())
+}
+
+/// Consume the instruction stream directly from the decoder. Only the
+/// module and entry tables require random access during validation.
+pub(crate) fn verify(
+    modules: &[Event],
+    entries: &[Event],
+    count: usize,
+    code: impl IntoIterator<Item = Event>,
+) -> Result<(), Error> {
     if modules.is_empty() || entries.is_empty() {
         return Err(Error::Input);
     }
-    if code.iter().filter(|e| e.kind == 2).count() != entries.len() {
+    if count != entries.len() {
         return Err(Error::Count);
     }
     let stages: HashMap<_, _> = entries.iter().map(|e| (e.address, e.flags)).collect();
@@ -208,8 +220,12 @@ pub unsafe extern "C" fn feo_ryu_ray_operations(
     }
     // SAFETY: The input span remains pinned, and no pointer escapes.
     let rows = unsafe { std::slice::from_raw_parts(rows, count as usize) };
-    let rpc = (1 << 24) | (4 + 2 * any_hit);
-    for &[kind, value] in rows {
+    operations(rows.iter().copied(), any_hit != 0)
+}
+
+pub(crate) fn operations(rows: impl IntoIterator<Item = [i32; 2]>, any_hit: bool) -> i32 {
+    let rpc = (1 << 24) | (4 + 2 * i32::from(any_hit));
+    for [kind, value] in rows {
         match kind {
             0 if matches!(value, 27 | 57) => return 1, // Call or Discard
             1 | 2 if value & !1 == rpc => return kind + 1,
@@ -231,9 +247,9 @@ pub struct Entry {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Step {
-    kind: i32,
-    id: i32,
-    value: i32,
+    pub(crate) kind: i32,
+    pub(crate) id: i32,
+    pub(crate) value: i32,
 }
 
 impl Step {

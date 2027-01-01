@@ -4,7 +4,7 @@
 //!
 //! Compile the opcode-dependent decisions once into the IR trait table.
 //! Unlike masked instruction traits, lowering matches the full instruction:
-//! the managed table lookup returns the all-zero plan for any flag bits.
+//! the table lookup returns the all-zero plan for any flag bits.
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,12 +47,12 @@ enum Access {
     Write,
 }
 
-/// Each row specifies how to lower one instruction. The managed side supplies
-/// the actual object references, source types, storage and destination count.
+/// Each row specifies how to lower one instruction. The emitter supplies
+/// the operands, source types, storage and destination count.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Plan {
-    logical: u8,
+    pub(crate) logical: u8,
     flow: Flow,
     source: Source,
     result: ResultType,

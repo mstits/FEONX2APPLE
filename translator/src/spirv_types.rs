@@ -18,13 +18,13 @@ const ARRAY: i32 = 1 << 10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tables {
     // ShaderStage -> ExecutionModel and per-vertex array flags (input, output).
-    stages: [[i32; 3]; 6],
+    pub(crate) stages: [[i32; 3]; 6],
     // SamplerType masked to its low byte, excluding None.
     dimensions: [i32; 5],
     // TextureFormat -> ImageFormat and scalar AggregateType.
     images: [[i32; 2]; 40],
     // IoVariable -> BuiltIn, AggregateType, length, per-vertex, struct field.
-    io: [[i32; 5]; 51],
+    pub(crate) io: [[i32; 5]; 51],
 }
 
 pub(super) const fn images() -> [[i32; 2]; 40] {
@@ -96,7 +96,7 @@ const fn io() -> [[i32; 5]; 51] {
     rows
 }
 
-const TABLES: Tables = Tables {
+pub(crate) const TABLES: Tables = Tables {
     stages: [
         [5, 0, 0], // compute
         [0, 0, 0], // vertex

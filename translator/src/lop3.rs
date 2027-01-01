@@ -199,6 +199,11 @@ impl Plans {
 
 static PLANS: Plans = Plans::build();
 
+/// Borrow the compiled plans directly for instruction replay.
+pub(crate) fn plans() -> &'static [u16] {
+    &PLANS.words
+}
+
 /// Copy all lowering plans once at managed type initialization.
 ///
 /// # Safety

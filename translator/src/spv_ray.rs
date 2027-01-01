@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: MIT
 //! Lower Ryujinx's ray IR to SPIR-V operations. Derived from RayQuery.cs,
 //! copyright (c) Ryujinx Team and Contributors and (c) 2026 seedds.
-//! The managed module owns instruction objects and assigns IDs. Each Rust
-//! row names its inputs by earlier row numbers, including forward labels.
+//! Each row names its inputs by earlier row numbers, including forward
+//! labels. The SPIR-V writer interns declarations and assigns actual IDs.
 use std::{cell::Cell, mem::MaybeUninit, slice};
 
-// Negative opcodes request objects from the managed context. Positive
+// Negative opcodes request objects from the shader context. Positive
 // ones are the pinned Khronos opcodes, with result type first, or zero
 // for effects. Initialization uses all seven operands plus the query.
-const U32: i32 = -1;
-const F32: i32 = -2;
-const BOOL: i32 = -3;
-const S32: i32 = -4;
-const VECTOR: i32 = -5;
-const MATRIX: i32 = -6;
-const POINTER: i32 = -7;
-const ACCEL_TYPE: i32 = -8;
-const INT: i32 = -9;
-const UINT: i32 = -10;
-const LOCAL: i32 = -11;
-const QUERY: i32 = -12;
-const SCENE: i32 = -13;
-const SOURCE: i32 = -14;
-const LABEL: i32 = -15;
-const ADD_LABEL: i32 = -16;
-const SELECTION: i32 = -17;
-const LOOP: i32 = -18;
-const EXTRACT: i32 = -19;
-const ELEMENT: i32 = -20;
-const STRUCTURE: i32 = -21;
-const C0: i32 = -22;
+pub(crate) const U32: i32 = -1;
+pub(crate) const F32: i32 = -2;
+pub(crate) const BOOL: i32 = -3;
+pub(crate) const S32: i32 = -4;
+pub(crate) const VECTOR: i32 = -5;
+pub(crate) const MATRIX: i32 = -6;
+pub(crate) const POINTER: i32 = -7;
+pub(crate) const ACCEL_TYPE: i32 = -8;
+pub(crate) const INT: i32 = -9;
+pub(crate) const UINT: i32 = -10;
+pub(crate) const LOCAL: i32 = -11;
+pub(crate) const QUERY: i32 = -12;
+pub(crate) const SCENE: i32 = -13;
+pub(crate) const SOURCE: i32 = -14;
+pub(crate) const LABEL: i32 = -15;
+pub(crate) const ADD_LABEL: i32 = -16;
+pub(crate) const SELECTION: i32 = -17;
+pub(crate) const LOOP: i32 = -18;
+pub(crate) const EXTRACT: i32 = -19;
+pub(crate) const ELEMENT: i32 = -20;
+pub(crate) const STRUCTURE: i32 = -21;
+pub(crate) const C0: i32 = -22;
 const LOAD: i32 = 61;
 const STORE: i32 = 62;
 const ACCESS: i32 = 65;
@@ -47,11 +47,11 @@ const SHL: i32 = 196;
 const OR: i32 = 197;
 const AND: i32 = 199;
 const BRANCH: i32 = 249;
-const CONDITIONAL: i32 = 250;
-const INIT: i32 = 4473;
+pub(crate) const CONDITIONAL: i32 = 250;
+pub(crate) const INIT: i32 = 4473;
 const TERMINATE: i32 = 4474;
 const CONFIRM: i32 = 4476;
-const PROCEED: i32 = 4477;
+pub(crate) const PROCEED: i32 = 4477;
 const HIT_TYPE: i32 = 4479;
 const DISTANCE: i32 = 6018;
 const CUSTOM_ID: i32 = 6019;
@@ -64,10 +64,10 @@ const FORWARD: i32 = 6031;
 const INVERSE: i32 = 6032;
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Step {
-    opcode: i32,
-    args: [i32; 7],
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Step {
+    pub(crate) opcode: i32,
+    pub(crate) args: [i32; 7],
 }
 
 const _: () = assert!(size_of::<Step>() == 32);
@@ -135,7 +135,7 @@ impl Builder<'_> {
     }
 
     fn store(&self, uint: i32, index: i32, value: i32) {
-        // These declarations are interned by the managed module. Keep the
+        // These declarations are interned by the SPIR-V writer. Keep the
         // first handles to avoid re-allocating and hashing them on each store.
         let [ty, memory, signed] = self.hit_storage.get().unwrap_or_else(|| {
             let handles = [
@@ -526,7 +526,7 @@ impl<'a> Ttu<'a> {
         }
         // Compare the TLAS root with each c[0] pair in dictionary order.
         // The last binding is the default. Close the nested selections in
-        // reverse order, without recursive managed calls.
+        // reverse order, without recursion.
         // The stage ABI exposes 32 slots. No extra allocation on that path.
         let mut inline = [0; 32];
         let mut overflow = Vec::new();
@@ -710,6 +710,41 @@ fn lower(
     }
 }
 
+/// Reuse per-shader scratch space. The longest sequence is a TTU step
+/// with one comparison and nested selection for each non-default TLAS.
+pub(crate) fn plan(
+    op: i32,
+    sources: i32,
+    words: i32,
+    operand: i32,
+    flags: i32,
+    slots: &[i32],
+    steps: &mut Vec<Step>,
+) -> Result<(), i32> {
+    steps.clear();
+    let capacity = match op {
+        4 | 5 => 2,
+        1 | 2 => 32,
+        6 if slots.len() <= 32 => 512 + 32 * slots.len(),
+        6 => return Err(-9),
+        _ => 512,
+    };
+    steps.reserve(capacity);
+    let builder = Builder {
+        rows: Cell::from_mut(steps.spare_capacity_mut()).as_slice_of_cells(),
+        count: Cell::new(0),
+        hit_storage: Cell::new(None),
+    };
+    let count = lower(&builder, op, sources, words, operand, flags, slots);
+    if count <= 0 {
+        return Err(count);
+    }
+    // SAFETY: emit initializes every row up to capacity in sequence. lower
+    // returns a positive count only if the entire plan fits the allocation.
+    unsafe { steps.set_len(count as usize) };
+    Ok(())
+}
+
 // SAFETY: the managed adapter lends disjoint, aligned arrays of slots and
 // output records for this synchronous call. No managed pointer is retained.
 #[unsafe(no_mangle)]
@@ -779,6 +814,7 @@ mod tests {
     #[test]
     fn bounded_rows_and_balanced_labels() {
         let mut rows = vec![Step::default(); 512 + 32 * 64];
+        let mut direct = Vec::new();
         for seed in 0i32..256 {
             let slots: Vec<_> = (0..=seed % 64)
                 .map(|i| seed.wrapping_mul(0x4321_0021).wrapping_add(i))
@@ -794,7 +830,23 @@ mod tests {
                 };
                 let n = emit(kind, words, operand, 7, &slots, &mut rows[..cap]);
                 assert!(n > 0);
+                let result = plan(
+                    kind,
+                    [11, 10, 1, 2, 0, 0, 2][kind as usize],
+                    words,
+                    operand,
+                    7,
+                    &slots,
+                    &mut direct,
+                );
                 let plan = &rows[..n as usize];
+                if kind == 6 && slots.len() > 32 {
+                    assert_eq!(result, Err(-9));
+                    assert!(direct.is_empty());
+                } else {
+                    result.unwrap();
+                    assert_eq!(direct, plan);
+                }
                 let labels = plan.iter().filter(|s| s.opcode == LABEL).count();
                 assert_eq!(
                     labels,

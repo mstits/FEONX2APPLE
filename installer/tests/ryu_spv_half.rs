@@ -4,6 +4,8 @@
 #[allow(dead_code)]
 #[path = "support/ryu.rs"]
 mod ryu;
+#[path = "../../translator/tests/support/spirv.rs"]
+mod spirv;
 mod support;
 
 use anyhow::{Context, Result, ensure};
@@ -119,13 +121,13 @@ fn compare(pin: &Path, staged: &Path) -> Result<()> {
         for suffix in ["spv", "res.json"] {
             let file = format!("half{i}.{suffix}");
             let actual = fs::read(root.join("staged").join(&file))?;
-            ensure!(
-                actual == fs::read(root.join("pin").join(&file))?,
-                "{file} differs"
-            );
+            let old = fs::read(root.join("pin").join(&file))?;
             if suffix == "spv" {
+                spirv::compare(&old, &actual).with_context(|| file.clone())?;
                 check_module(&actual, i).with_context(|| file.clone())?;
                 ensure!(distinct.insert(actual), "duplicate {file}");
+            } else {
+                ensure!(old == actual, "{file} differs");
             }
         }
     }

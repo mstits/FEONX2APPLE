@@ -19,36 +19,36 @@ const FSI: i32 = 1 << 11;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Inputs {
-    stage: i32,
-    api: i32,
-    helpers: i32,
-    patch: i32,
-    spacing: i32,
-    input_topology: i32,
-    output_topology: i32,
-    threads: i32,
-    max_vertices: i32,
-    local_size: [i32; 3],
-    sparse_buffers: i32,
-    physical_pointers: i32,
-    float64: i32,
-    feedback: i32,
-    last_vertex_stage: i32,
-    interlock: i32,
-    passthrough: i32,
-    host_passthrough: i32,
-    clockwise: i32,
-    upper_left: i32,
-    early_z: i32,
-    input_layer: i32,
-    primitive_id: i32,
-    sample_id: i32,
-    barycentric: i32,
-    barycentric_no_persp: i32,
-    output_layer: i32,
-    viewport_index: i32,
-    viewport_mask: i32,
-    depth: i32,
+    pub(crate) stage: i32,
+    pub(crate) api: i32,
+    pub(crate) helpers: i32,
+    pub(crate) patch: i32,
+    pub(crate) spacing: i32,
+    pub(crate) input_topology: i32,
+    pub(crate) output_topology: i32,
+    pub(crate) threads: i32,
+    pub(crate) max_vertices: i32,
+    pub(crate) local_size: [i32; 3],
+    pub(crate) sparse_buffers: i32,
+    pub(crate) physical_pointers: i32,
+    pub(crate) float64: i32,
+    pub(crate) feedback: i32,
+    pub(crate) last_vertex_stage: i32,
+    pub(crate) interlock: i32,
+    pub(crate) passthrough: i32,
+    pub(crate) host_passthrough: i32,
+    pub(crate) clockwise: i32,
+    pub(crate) upper_left: i32,
+    pub(crate) early_z: i32,
+    pub(crate) input_layer: i32,
+    pub(crate) primitive_id: i32,
+    pub(crate) sample_id: i32,
+    pub(crate) barycentric: i32,
+    pub(crate) barycentric_no_persp: i32,
+    pub(crate) output_layer: i32,
+    pub(crate) viewport_index: i32,
+    pub(crate) viewport_mask: i32,
+    pub(crate) depth: i32,
 }
 
 // Indices into the managed extension string table, in declaration order.
@@ -64,10 +64,10 @@ enum Extension {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct Mode {
-    code: i32,
-    count: i32,
-    args: [i32; 3],
+pub(crate) struct Mode {
+    pub(crate) code: i32,
+    pub(crate) count: i32,
+    pub(crate) args: [i32; 3],
 }
 
 // Largest case is a fragment shader with physical pointers, FP64, feedback,
@@ -76,14 +76,14 @@ struct Mode {
 #[repr(C)]
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct Plan {
-    addressing: i32,
-    subgroup_lane: i32,
-    capability_count: i32,
-    extension_count: i32,
-    mode_count: i32,
-    capabilities: [i32; 17],
-    extensions: [i32; 4],
-    modes: [Mode; 5],
+    pub(crate) addressing: i32,
+    pub(crate) subgroup_lane: i32,
+    pub(crate) capability_count: i32,
+    pub(crate) extension_count: i32,
+    pub(crate) mode_count: i32,
+    pub(crate) capabilities: [i32; 17],
+    pub(crate) extensions: [i32; 4],
+    pub(crate) modes: [Mode; 5],
 }
 
 impl Plan {
@@ -105,7 +105,7 @@ impl Plan {
         self.mode_count += 1;
     }
 
-    fn requirements(&mut self, input: &Inputs) {
+    pub(crate) fn requirements(&mut self, input: &Inputs) {
         // Module serializes capabilities and extensions in separate lists.
         // Preserve insertion order within each list.
         self.cap(1); // Shader
@@ -167,7 +167,7 @@ impl Plan {
         self.subgroup_lane = i32::from(input.helpers & SWIZZLE_ADD != 0);
     }
 
-    fn execution_modes(&mut self, input: &Inputs) {
+    pub(crate) fn execution_modes(&mut self, input: &Inputs) {
         match input.stage {
             TESS_CONTROL => self.mode(26, [input.threads]), // OutputVertices
             TESS_EVALUATION => {

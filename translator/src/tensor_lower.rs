@@ -29,47 +29,47 @@ const OVERWRITTEN: i32 = -3;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Value {
-    kind: i32,
-    bits: i32,
-    def: i32,
+    pub(crate) kind: i32,
+    pub(crate) bits: i32,
+    pub(crate) def: i32,
     // The managed trace prints each phi's initial explanation, including
     // the condition's divergence state at that point in the first sweep.
-    split: i32,
-    header: i32,
-    why: i32,
+    pub(crate) split: i32,
+    pub(crate) header: i32,
+    pub(crate) why: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Edit {
-    flags: i32,
-    address: i32,
-    offsets: [i32; 4],
-    stride: i32,
-    moved: [i32; 2],
+    pub(crate) flags: i32,
+    pub(crate) address: i32,
+    pub(crate) offsets: [i32; 4],
+    pub(crate) stride: i32,
+    pub(crate) moved: [i32; 2],
 }
 
-struct Block<'a> {
-    next: i32,
-    branch: i32,
-    dom: i32,
-    preds: &'a [i32],
-    nodes: Range<usize>,
+pub(crate) struct Block<'a> {
+    pub(crate) next: i32,
+    pub(crate) branch: i32,
+    pub(crate) dom: i32,
+    pub(crate) preds: &'a [i32],
+    pub(crate) nodes: Range<usize>,
 }
 
-struct Op<'a> {
-    inst: i32,
-    storage: i32,
-    src: &'a [i32],
-    dst: &'a [i32],
-    block: usize,
-    epoch: usize,
+pub(crate) struct Op<'a> {
+    pub(crate) inst: i32,
+    pub(crate) storage: i32,
+    pub(crate) src: &'a [i32],
+    pub(crate) dst: &'a [i32],
+    pub(crate) block: usize,
+    pub(crate) epoch: usize,
     // Local HMMA ordinal, or -1 for every other operation.
-    ordinal: i32,
+    pub(crate) ordinal: i32,
 }
 
 impl Op<'_> {
-    fn writes_shared(&self) -> bool {
+    pub(crate) fn writes_shared(&self) -> bool {
         match self.inst & 0xffff {
             3..=12 | 113 => (8..=10).contains(&self.storage),
             14 | 27 | 74 | 91 => true, // BAR, call and memory barriers
@@ -78,13 +78,13 @@ impl Op<'_> {
     }
 }
 
-struct Graph<'a> {
-    x: i32,
-    y: i32,
-    blocks: Vec<Block<'a>>,
-    active: usize,
-    ops: Vec<Op<'a>>,
-    users: Vec<[&'a [i32]; 2]>,
+pub(crate) struct Graph<'a> {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) blocks: Vec<Block<'a>>,
+    pub(crate) active: usize,
+    pub(crate) ops: Vec<Op<'a>>,
+    pub(crate) users: Vec<[&'a [i32]; 2]>,
 }
 
 struct Input<'a>(&'a [i32]);
@@ -575,7 +575,7 @@ impl Graph<'_> {
         result
     }
 
-    fn plan(&self, values: &mut [Value], output: &mut [Edit]) -> Option<()> {
+    pub(crate) fn plan(&self, values: &mut [Value], output: &mut [Edit]) -> Option<()> {
         let mut cache = Cache::new();
         let mut classified = false;
         let mut cursor = 0;

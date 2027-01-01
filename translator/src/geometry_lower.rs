@@ -3,8 +3,8 @@
 //! Translation/Transforms/{VertexToCompute,GeometryToCompute}.cs.
 //! Copyright (c) Ryujinx Team and Contributors and Copyright (c) 2026 seedds.
 //!
-//! Each function is planned in a single call. Temporary operands refer to
-//! earlier result rows, so the bridge can reconstruct the SSA edges directly.
+//! Temporary operands refer to earlier result rows. The native translator
+//! streams one instruction at a time using the same plan as batch callers.
 
 // Pinned Instruction, StorageKind and IoVariable values.
 const ADD: i32 = 2;
@@ -45,29 +45,29 @@ const SIGNED_RGB10_A2: i32 = 128;
 const SINT: i32 = 1;
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Layout {
-    geometry: i32,
-    fixed: i32,
-    info: i32,
-    vertex_buffer: i32,
-    geometry_vertices: i32,
-    geometry_indices: i32,
-    vertex_data: i32,
-    remap: i32,
-    vertex_rate: i32,
-    instance_rate: i32,
-    vertex_count: i32,
-    index_count: i32,
-    input_words: i32,
-    output_words: i32,
-    threads: i32,
-    max_vertices: i32,
-    index_stride: i32,
+    pub(crate) geometry: i32,
+    pub(crate) fixed: i32,
+    pub(crate) info: i32,
+    pub(crate) vertex_buffer: i32,
+    pub(crate) geometry_vertices: i32,
+    pub(crate) geometry_indices: i32,
+    pub(crate) vertex_data: i32,
+    pub(crate) remap: i32,
+    pub(crate) vertex_rate: i32,
+    pub(crate) instance_rate: i32,
+    pub(crate) vertex_count: i32,
+    pub(crate) index_count: i32,
+    pub(crate) input_words: i32,
+    pub(crate) output_words: i32,
+    pub(crate) threads: i32,
+    pub(crate) max_vertices: i32,
+    pub(crate) index_stride: i32,
 }
 
-type Request = [i32; 8];
-type Row = [i32; 9];
+pub(crate) type Request = [i32; 8];
+pub(crate) type Row = [i32; 9];
 
 // Destination tags.
 const ORIGINAL: i32 = -1;
@@ -382,6 +382,19 @@ impl Writer<'_> {
         }
         self.used <= self.rows.len()
     }
+}
+
+/// The native translator can replay a row immediately. Keep the temporary
+/// indices local to one instruction so a shader with many EmitVertex ops
+/// never needs scratch space proportional to its expanded instruction count.
+pub(crate) fn plan(layout: Layout, request: Request, rows: &mut [Row]) -> Option<usize> {
+    let mut writer = Writer {
+        layout,
+        rows,
+        used: 0,
+        owner: 0,
+    };
+    writer.lower(request).then_some(writer.used)
 }
 
 /// Plan all affected IR nodes of a function. Returns the number of rows, or

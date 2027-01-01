@@ -71,26 +71,29 @@ struct Stream<'a> {
 }
 
 impl Stream<'_> {
-    // Walk straight runs of scissor changes and direct draws. A whole
-    // header comparison checks both opcode and stride, so the next record
-    // can be addressed without waiting for a variable-length offset.
-    // Keep the first unhandled record for the general cursor, including
-    // calls, ends, multi-draws and unfamiliar record sizes.
+    // Scan while targets are bound. Each scan supplies the state changes
+    // it can ignore and observes every scissor and draw that matters to it.
+    // Leave the cursor on the first unhandled record for the general scan.
     #[inline(always)]
     fn direct<S>(
         &mut self,
         remaining: &mut usize,
         state: &mut S,
+        ignore: impl Fn(&Record) -> bool,
         scissor: impl Fn(&mut S, &Record),
         mut draw: impl FnMut(&S, &Record) -> bool,
     ) -> bool {
         // Sizes include the header. Compact draws omit the indirect tail.
+        const TEXTURES: u64 = tag(SET_TEX_POOL, 16);
+        const SAMPLERS: u64 = tag(SET_SAMP_POOL, 16);
+        const DEPTH: u64 = tag(DEPTH_RANGE, 16);
         const CLIP: u64 = tag(SCISSOR, 24);
         const ARRAYS: u64 = tag(DRAW, 32);
         const ELEMENTS: u64 = tag(DRAW_IDX, 40);
         const FULL_ARRAYS: u64 = tag(DRAW, 56);
         const FULL_ELEMENTS: u64 = tag(DRAW_IDX, 64);
 
+        let mut last_draw = ARRAYS;
         let mut position = self.cursor.next;
         while *remaining != 0 {
             // Replay keeps headers readable through the end record. Charge
@@ -98,16 +101,20 @@ impl Stream<'_> {
             let Some(mut cmd) = (unsafe { Record::at(position) }) else {
                 break;
             };
-            // Links and list ends go directly to the general cursor.
-            if cmd.op() < SCISSOR {
-                break;
+            if cmd.op() <= CALL {
+                // Resolve links through the shared cursor. Its hop and
+                // return-stack limits are independent of the scan budget.
+                self.cursor.next = position;
+                let Some(next) = self.follow() else {
+                    // Do not retry a failed link. The load scan checks
+                    // cursor.bad to distinguish failure from exhaustion.
+                    self.cursor.next = ptr::null();
+                    return true;
+                };
+                position = next.address;
+                cmd = next;
             }
-            if matches!(cmd.op(), SET_TEX_POOL | SET_SAMP_POOL | DEPTH_RANGE) {
-                position = cmd.following();
-                *remaining -= 1;
-                continue;
-            }
-            if cmd.tag() == CLIP {
+            if cmd.tag == CLIP {
                 scissor(state, &cmd);
                 position = position.wrapping_add(24);
                 *remaining -= 1;
@@ -119,13 +126,25 @@ impl Stream<'_> {
                 };
                 cmd = next;
             }
-            position = match cmd.tag() {
-                ARRAYS => position.wrapping_add(32),
-                ELEMENTS => position.wrapping_add(40),
-                FULL_ARRAYS => position.wrapping_add(56),
-                FULL_ELEMENTS => position.wrapping_add(64),
-                _ => break,
-            };
+            // Reuse a known stride only when the entire header matches.
+            // A pool or depth-range change can also follow a scissor.
+            if cmd.tag != last_draw {
+                if matches!(cmd.tag, TEXTURES | SAMPLERS | DEPTH) {
+                    position = position.wrapping_add(16);
+                    *remaining -= 1;
+                    continue;
+                }
+                if ignore(&cmd) {
+                    position = cmd.following();
+                    *remaining -= 1;
+                    continue;
+                }
+                if !matches!(cmd.tag, ARRAYS | ELEMENTS | FULL_ARRAYS | FULL_ELEMENTS) {
+                    break;
+                }
+                last_draw = cmd.tag;
+            }
+            position = position.wrapping_add((last_draw >> 32) as usize);
             *remaining -= 1;
             if !draw(state, &cmd) {
                 self.cursor.next = position;
@@ -136,12 +155,16 @@ impl Stream<'_> {
         true
     }
 
-    fn follow(&mut self) -> Option<Command> {
+    fn follow(&mut self) -> Option<Record> {
         let rest = Remaining {
             handles: self.rest,
             count: self.count,
         };
-        unsafe { self.cursor.advance(rest) }
+        let Command { address, header } = unsafe { self.cursor.advance(rest) }?;
+        Some(Record {
+            address,
+            tag: tag(header.op, header.size),
+        })
     }
 
     #[inline(always)]
@@ -152,11 +175,11 @@ impl Stream<'_> {
         let record = unsafe { Record::at(self.cursor.next) }?;
         let cmd = if record.op() > CALL && record.op() != MULTI_DRAW {
             self.cursor.next = record.following();
-            record.0
+            record
         } else {
             self.follow()?
         };
-        let op = cmd.header.op;
+        let op = cmd.op();
         if unbound
             && (self.cursor.handle != previous
                 || !(binding(op)
@@ -164,7 +187,7 @@ impl Stream<'_> {
         {
             return None;
         }
-        Some(Record(cmd))
+        Some(cmd)
     }
 }
 
@@ -172,7 +195,10 @@ const fn tag(op: u32, size: u32) -> u64 {
     op as u64 | (size as u64) << 32
 }
 
-struct Record(Command);
+struct Record {
+    address: *const u8,
+    tag: u64,
+}
 
 impl Record {
     // Replay owns the flattened command lists for the duration of the scan.
@@ -183,28 +209,29 @@ impl Record {
         if position.is_null() {
             return None;
         }
-        let header = unsafe { position.cast::<Header>().read_unaligned() };
-        Some(Self(Command {
+        // On Apple silicon op and size form one little-endian header.
+        let tag = unsafe { position.cast::<u64>().read_unaligned() };
+        Some(Self {
             address: position,
-            header,
-        }))
+            tag,
+        })
     }
 
     #[inline(always)]
     fn following(&self) -> *const u8 {
-        self.0.address.wrapping_add(self.0.header.size as usize)
-    }
-
-    fn tag(&self) -> u64 {
-        tag(self.op(), self.0.header.size)
+        self.address.wrapping_add(self.size() as usize)
     }
 
     fn op(&self) -> u32 {
-        self.0.header.op
+        self.tag as u32
+    }
+
+    fn size(&self) -> u32 {
+        (self.tag >> 32) as u32
     }
 
     fn data(&self) -> *const c_void {
-        self.0.address.wrapping_add(size_of::<Header>()).cast()
+        self.address.wrapping_add(size_of::<Header>()).cast()
     }
 
     // Canonical records have opcode-specific payloads. Read the fields
@@ -218,7 +245,7 @@ impl Record {
     }
 
     fn small_copy(&self) -> bool {
-        self.0.header.size >= 32 && (1..=4096).contains(&self.word::<u64>(16))
+        self.size() >= 32 && (1..=4096).contains(&self.word::<u64>(16))
     }
 
     fn targets(&self) -> u32 {
@@ -307,6 +334,8 @@ extern "C" fn feo_pass_area(
             let fits = stream.direct(
                 &mut remaining,
                 area,
+                // Polygon mode (kind 4) can affect a subsequent viewport.
+                |cmd| cmd.op() == BIND_STATE && cmd.word::<i32>(0) != 4,
                 |area, cmd| {
                     area.scissor = cmd.word(0);
                     area.has_scissor = 1;
@@ -403,6 +432,7 @@ extern "C" fn feo_pass_depth(
             let valid = stream.direct(
                 &mut remaining,
                 &mut (),
+                |cmd| matches!(cmd.op(), VIEWPORTS | BIND_STATE),
                 |_, _| (),
                 |_, _| {
                     draws += 1;
@@ -445,7 +475,7 @@ extern "C" fn feo_pass_depth(
                 }
             }
             BARRIER => {
-                let bits = if cmd.0.header.size >= 12 {
+                let bits = if cmd.size() >= 12 {
                     cmd.word::<i32>(0)
                 } else {
                     0
@@ -517,6 +547,7 @@ extern "C" fn feo_pass_unused(
             let valid = stream.direct(
                 &mut remaining,
                 &mut (),
+                |cmd| cmd.op() == VIEWPORTS,
                 |_, _| (),
                 |_, cmd| {
                     draws += 1;
@@ -589,7 +620,7 @@ extern "C" fn feo_pass_unused(
                     dirty = true;
                 }
             }
-            DISPATCH if skipped(cmd.0.address, cmd.data()) != 0 => (),
+            DISPATCH if skipped(cmd.address, cmd.data()) != 0 => (),
             COPY_B2T if cmd.word::<u64>(8) == 0 => (),
             COPY_T2T if cmd.word::<u64>(0) == 0 || cmd.word::<u64>(8) == 0 => (),
             CLEAR_BUF if cmd.word::<u64>(8) == 0 => (),
@@ -692,14 +723,15 @@ extern "C" fn feo_pass_used(
     if colors < 0 {
         used |= 255;
     } else {
-        let mut bits = load & colors as u32 & 255;
-        while bits != 0 {
-            let index = bits.trailing_zeros();
-            if (channels & omap) >> (4 * index) & 15 != 0 {
-                used |= 1 << index;
-            }
-            bits &= bits - 1;
-        }
+        // Each target occupies one nibble of the channel mask. Collapse
+        // each nibble to its low bit, then pack the eight bits in order.
+        let mask = channels & omap;
+        let pairs = mask | (mask >> 2);
+        let nibbles = (pairs | (pairs >> 1)) & 0x1111_1111;
+        let two = (nibbles | (nibbles >> 3)) & 0x0303_0303;
+        let four = (two | (two >> 6)) & 0x000f_000f;
+        let eight = (four | (four >> 12)) & 0xff;
+        used |= eight & colors as u32;
     }
     used & load
 }

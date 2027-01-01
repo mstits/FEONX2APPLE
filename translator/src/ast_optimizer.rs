@@ -57,6 +57,12 @@ struct Properties {
     effect: bool,
 }
 
+/// The native SPIR-V producer must preserve the evaluation point of
+/// non-movable operations when the Metal backend inlines expressions.
+pub(crate) fn movable(inst: i32) -> bool {
+    operation(inst).movable
+}
+
 fn operation(inst: i32) -> Properties {
     let op = inst & 0xffff;
     // Pinned Instruction enum. Loads, derivatives, calls, atomics and unknown

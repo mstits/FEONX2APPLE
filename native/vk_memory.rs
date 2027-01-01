@@ -3,7 +3,7 @@
 //! Vulkan device allocations, mapped memory, buffers and texel views.
 //!
 //! A memory handle can back images alone. Only a map or a buffer binding
-//! needs shared Metal storage. The Objective-C bridge manages strong fields,
+//! needs shared Metal storage. The device bridge manages strong fields,
 //! while the atomic raw pointer publishes a borrowed buffer to replay.
 //! Vulkan callers supply valid handles, arrays and externally synchronized
 //! destruction. The live registry is checked before reading a released handle.
@@ -51,10 +51,10 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-struct Memory {
-    size: u64,
-    kind: u32,
-    buffer: Handle,
+pub(crate) struct Memory {
+    pub(crate) size: u64,
+    pub(crate) kind: u32,
+    pub(crate) buffer: Handle,
     published: AtomicPtr<c_void>,
 }
 
@@ -67,18 +67,18 @@ struct Buffer {
 }
 
 #[repr(C)]
-struct View {
+pub(crate) struct View {
     buffer: *mut Buffer,
-    format: *const Format,
+    pub(crate) format: *const Format,
     offset: u64,
     range: u64,
-    texture: Handle,
+    pub(crate) texture: Handle,
 }
 
 #[repr(C)]
-struct Format {
+pub(crate) struct Format {
     vk: u32,
-    pixel: usize,
+    pub(crate) pixel: usize,
     vertex: usize,
     bytes: u8,
     width: u8,
@@ -218,7 +218,7 @@ impl Drop for MemoryLock {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_mem_buf(handle: Handle) -> Handle {
+pub(crate) unsafe extern "C" fn feo_vk_mem_buf(handle: Handle) -> Handle {
     let memory = handle.cast::<Memory>();
     let raw = unsafe { (*memory).published.load(Ordering::Acquire) };
     if !raw.is_null() {
@@ -414,7 +414,7 @@ unsafe extern "C" fn destroy_view(_: Handle, view: *mut View, _: Input) {
 // Only descriptor updates resolve texel views. The same view may be used in
 // multiple sets at once. Serialize its first ARC assignment and reuse it.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_bview_tex(view: *mut View) -> Handle {
+pub(crate) unsafe extern "C" fn feo_vk_bview_tex(view: *mut View) -> Handle {
     static WARNED: AtomicBool = AtomicBool::new(false);
     unsafe {
         let lock = MemoryLock::acquire();

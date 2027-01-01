@@ -3,7 +3,7 @@
 //
 // GPU clock keeper policy for the Metal present path. Periods are seconds,
 // GPU samples are milliseconds, and the host supplies nanosecond timestamps.
-// The host owns the spin kernel and all scheduling and power checks.
+// metal_m8_snap drives this state from the host clock and thermal signals.
 
 const SETTLE: u32 = 30;
 const SECOND: u64 = 1_000_000_000;
@@ -12,20 +12,21 @@ const PROBE_NS: u64 = 4 * SECOND;
 const COOL_NS: u64 = 8 * SECOND;
 const TRIES: i32 = 4;
 const LIGHT_NS: u64 = 3 * SECOND;
-const RELAPSE_NS: u64 = 10 * SECOND;
-const ARMED_NS: u64 = 60 * SECOND;
-const SUSTAIN_TRIES: i32 = 2;
+pub(crate) const RELAPSE_NS: u64 = 10 * SECOND;
+pub(crate) const ARMED_NS: u64 = 60 * SECOND;
+pub(crate) const SUSTAIN_TRIES: i32 = 2;
 const SUSTAIN_COOL_NS: u64 = 60 * SECOND;
 
 // The host inspects the state directly and switches on the event returned by step.
 const IDLE: i32 = 0;
-const PROBE: i32 = 1;
+pub(crate) const PROBE: i32 = 1;
 const COOL: i32 = 2;
-const DONE: i32 = 3;
-const SUSTAIN: i32 = 4;
+pub(crate) const DONE: i32 = 3;
+pub(crate) const SUSTAIN: i32 = 4;
 
 #[repr(i32)]
-enum Event {
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) enum Event {
     None,
     Start,
     Won,
@@ -37,35 +38,36 @@ enum Event {
 }
 
 #[repr(C)]
-struct Keeper {
+#[derive(Copy, Clone, Default)]
+pub(crate) struct Keeper {
     p_min: f64,
     p_cap: f64,
-    period: f64,
+    pub(crate) period: f64,
     run: f64,
     run_n: u32,
     t_short: u64,
     short_n: u32,
-    state: i32,
-    cap_raised: i32,
+    pub(crate) state: i32,
+    pub(crate) cap_raised: i32,
     losses: i32,
-    t_state: u64,
+    pub(crate) t_state: u64,
     cool_ns: u64,
-    probes: u32,
-    won: u32,
-    lost: u32,
-    sustain: i32,
+    pub(crate) probes: u32,
+    pub(crate) won: u32,
+    pub(crate) lost: u32,
+    pub(crate) sustain: i32,
     t_light: u64,
-    sustains: u32,
-    armed: i32,
+    pub(crate) sustains: u32,
+    pub(crate) armed: i32,
     t_won: u64,
     t_armed: u64,
     fails: i32,
-    t_block: u64,
-    block_ns: u64,
-    relapses: u32,
-    relapse_s: f64,
+    pub(crate) t_block: u64,
+    pub(crate) block_ns: u64,
+    pub(crate) relapses: u32,
+    pub(crate) relapse_s: f64,
     lapsed: i32,
-    rearms: u32,
+    pub(crate) rearms: u32,
 }
 
 const _: () = {
@@ -84,7 +86,7 @@ fn backoff(current: u64, initial: u64) -> u64 {
 }
 
 impl Keeper {
-    fn minimum(&self) -> f64 {
+    pub(crate) fn minimum(&self) -> f64 {
         // A cap alone cannot establish a baseline before the first steady run.
         if self.p_min > 0.0 && self.p_cap > self.p_min {
             self.p_cap
@@ -93,21 +95,21 @@ impl Keeper {
         }
     }
 
-    fn longer(&self) -> bool {
+    pub(crate) fn longer(&self) -> bool {
         let min = self.minimum();
         min > 0.0 && self.period > min * 1.5
     }
 
-    fn scripted(&self) -> bool {
+    pub(crate) fn scripted(&self) -> bool {
         let min = self.minimum();
         min > 0.0 && self.period >= min * 2.5
     }
 
-    fn spin(&self) -> bool {
+    pub(crate) fn spin(&self) -> bool {
         matches!(self.state, PROBE | SUSTAIN)
     }
 
-    fn cap(&mut self, period: f64) {
+    pub(crate) fn cap(&mut self, period: f64) {
         let old = self.minimum();
         self.p_cap = if period > 0.0 { period } else { 0.0 };
         let new = self.minimum();
@@ -136,7 +138,7 @@ impl Keeper {
         }
     }
 
-    fn present(&mut self, period: f64, now: u64) {
+    pub(crate) fn present(&mut self, period: f64, now: u64) {
         if period <= 0.0 || period.is_nan() {
             return;
         }
@@ -254,7 +256,7 @@ impl Keeper {
         self.sustain_end(now)
     }
 
-    fn step(&mut self, now: u64, gpu_ms: f64, allowed: bool) -> Event {
+    pub(crate) fn step(&mut self, now: u64, gpu_ms: f64, allowed: bool) -> Event {
         // A slower cap can make a running probe appear successful. Consume the
         // cap change before attributing any transition to GPU load.
         if core::mem::take(&mut self.cap_raised) != 0 {
@@ -325,7 +327,7 @@ impl Keeper {
 }
 
 // Option<&T> and Option<&mut T> use the nullable C pointer ABI. The host
-// serializes mutations under g_gk_mu and reads either there or from a snapshot.
+// serializes mutations under its mutex and reads either there or from a snapshot.
 #[unsafe(no_mangle)]
 extern "C" fn nvn_gpu_keep_min(k: Option<&Keeper>) -> f64 {
     k.map_or(0.0, Keeper::minimum)

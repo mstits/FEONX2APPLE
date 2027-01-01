@@ -5,18 +5,18 @@
 //! No host floating-point conversion may quiet a NaN or flush a subnormal.
 use std::mem::MaybeUninit;
 
-const CAPACITY: usize = 40;
+pub(crate) const CAPACITY: usize = 40;
 const HALF: u8 = 1;
 const VECTOR: u8 = 2;
 const SAT: u32 = 1 << 12;
 const RELU: u32 = 1 << 13;
 const ROTATE: u32 = 1 << 14;
 const NAN_WINS: u32 = 1 << 15;
-const SAME_NODE: u32 = 64;
-const FORCE_PRECISE: u32 = 128;
-const REDUCED_PRECISION: u32 = 256;
+pub(crate) const SAME_NODE: u32 = 64;
+pub(crate) const FORCE_PRECISE: u32 = 128;
+pub(crate) const REDUCED_PRECISION: u32 = 256;
 
-// Negative operations obtain managed objects. Positive ones are the pinned
+// Negative operations obtain SPIR-V IDs. Positive ones are the pinned
 // Khronos opcodes, with the optional GLSL.std.450 ID in the high type byte.
 #[repr(i16)]
 enum Op {
@@ -56,14 +56,14 @@ enum Glsl {
 // Same wire layout as the scalar operation templates in spv_ops.rs.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Step {
-    op: i16,
-    data: u16,
-    args: [u8; 4],
+pub(crate) struct Step {
+    pub(crate) op: i16,
+    pub(crate) data: u16,
+    pub(crate) args: [u8; 4],
 }
 const _: () = assert!(size_of::<Step>() == 8);
 
-type Steps = [MaybeUninit<Step>; CAPACITY];
+pub(crate) type Steps = [MaybeUninit<Step>; CAPACITY];
 
 #[derive(Clone, Copy)]
 struct Source {
@@ -362,13 +362,29 @@ unsafe extern "C" fn feo_ryu_spv_half(
     if kind > 3 || steps.is_null() || !steps.is_aligned() || bytes != size_of::<Steps>() as i32 {
         return -1;
     }
-    // SAFETY: the bridge provides a private, writable InlineArray of 40
+    // SAFETY: the caller provides a private, writable array of 40
     // steps for this synchronous invocation. Only the written prefix is read.
-    let mut p = Planner {
-        steps: unsafe { &mut *steps },
-        count: 0,
-    };
-    let args = [a, b, c];
+    let output = unsafe { &mut *steps };
+    match plan_half(kind, flags, tags, [a, b, c], output) {
+        Some((steps, slot)) => (steps.len() as i32) << 8 | i32::from(slot),
+        None => -1,
+    }
+}
+
+/// The planner writes a dense prefix of the caller's scratch space. Return
+/// that prefix and the final result slot without copying or allocating.
+pub(crate) fn plan_half(
+    kind: u32,
+    flags: u32,
+    tags: u32,
+    args: [u32; 3],
+    steps: &mut Steps,
+) -> Option<(&[Step], u8)> {
+    if kind > 3 {
+        return None;
+    }
+    let [a, b, c] = args;
+    let mut p = Planner { steps, count: 0 };
     let src = std::array::from_fn(|i| Source::new(i as u8, flags, tags, args[i]));
     let result = if kind == 3 {
         let same = tags & SAME_NODE != 0 || (a == b && (tags & 3 == 3 || tags & 24 == 24));
@@ -381,11 +397,10 @@ unsafe extern "C" fn feo_ryu_spv_half(
     } else {
         p.arithmetic(kind, flags, tags, src)
     };
-    if p.count > CAPACITY {
-        -1
-    } else {
-        (p.count as i32) << 8 | i32::from(result)
-    }
+    let prefix = p.steps.get(..p.count)?;
+    // SAFETY: Planner::step initializes each slot starting at zero before
+    // advancing past it. An overflowing plan was rejected by the range check.
+    Some((unsafe { prefix.assume_init_ref() }, result))
 }
 
 #[cfg(test)]

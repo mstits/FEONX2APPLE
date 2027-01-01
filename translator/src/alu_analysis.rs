@@ -593,7 +593,7 @@ impl Program {
 const PROGRAMS: usize = 45;
 const RULES: usize = PROGRAMS + 1;
 
-fn build() -> Vec<i32> {
+pub(crate) fn build() -> Vec<i32> {
     let mut words = Vec::with_capacity(8192);
     words.resize(RULES, 0);
     for goal in 0..3 {

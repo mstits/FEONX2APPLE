@@ -1,40 +1,40 @@
 // SPDX-License-Identifier: MIT
 //! SPIR-V lowering for bounded and sparse storage. Based on Ryujinx's
 //! CodeGen/Spirv/Instructions.cs, copyright Ryujinx Team and Contributors
-//! and copyright (c) 2026 seedds. The generator imports this table once.
+//! and copyright (c) 2026 seedds. Shared by the native code generator.
 //! Keep sparse accesses in separate functions so hundreds of accesses
 //! cannot turn into a chain of diamonds in Metal's loop optimizer.
 
 const PROGRAMS: usize = 33;
-const SIZE: usize = 56;
-const BASE: u8 = 8;
+pub(crate) const SIZE: usize = 56;
+pub(crate) const BASE: u8 = 8;
 
 // Positive opcodes use the pinned SPIR-V grammar. Negative ones obtain
 // context-dependent objects (types, constants, AST sources and helpers).
-const TYPE: i16 = -1;
-const VECTOR: i16 = -2;
-const POINTER: i16 = -3;
-const LITERAL: i16 = -4;
-const CONSTANT_64: i16 = -5;
-const ZERO: i16 = -6;
-const INDEX: i16 = -7;
-const SOURCE: i16 = -8;
-const AS_BITS: i16 = -9;
-const HELPER: i16 = -10;
-const ADD_LABEL: i16 = -11;
-const ATOMIC: i16 = -12;
-const EXPORT: i16 = -13;
+pub(crate) const TYPE: i16 = -1;
+pub(crate) const VECTOR: i16 = -2;
+pub(crate) const POINTER: i16 = -3;
+pub(crate) const LITERAL: i16 = -4;
+pub(crate) const CONSTANT_64: i16 = -5;
+pub(crate) const ZERO: i16 = -6;
+pub(crate) const INDEX: i16 = -7;
+pub(crate) const SOURCE: i16 = -8;
+pub(crate) const AS_BITS: i16 = -9;
+pub(crate) const HELPER: i16 = -10;
+pub(crate) const ADD_LABEL: i16 = -11;
+pub(crate) const ATOMIC: i16 = -12;
+pub(crate) const EXPORT: i16 = -13;
 
-const CONSTANT_COMPOSITE: i16 = 44;
+pub(crate) const CONSTANT_COMPOSITE: i16 = 44;
 const PARAMETER: i16 = 55;
 const END: i16 = 56;
 const CALL: i16 = 57;
-const LOAD: i16 = 61;
-const STORE: i16 = 62;
+pub(crate) const LOAD: i16 = 61;
+pub(crate) const STORE: i16 = 62;
 const CHAIN: i16 = 65;
 const DYNAMIC_EXTRACT: i16 = 77;
 const CONSTRUCT: i16 = 80;
-const EXTRACT: i16 = 81;
+pub(crate) const EXTRACT: i16 = 81;
 const EXTEND: i16 = 113;
 const TO_POINTER: i16 = 120;
 const BITCAST: i16 = 124;
@@ -49,8 +49,8 @@ const SHL: i16 = 196;
 const BIT_OR: i16 = 197;
 const BIT_AND: i16 = 199;
 const PHI: i16 = 245;
-const MERGE: i16 = 247;
-const LABEL: i16 = 248;
+pub(crate) const MERGE: i16 = 247;
+pub(crate) const LABEL: i16 = 248;
 const BRANCH: i16 = 249;
 const CONDITIONAL: i16 = 250;
 const RETURN: i16 = 253;
@@ -58,10 +58,10 @@ const RETURN_VALUE: i16 = 254;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-struct Step {
-    op: i16,
-    ty: u8,
-    args: [u8; 5],
+pub(crate) struct Step {
+    pub(crate) op: i16,
+    pub(crate) ty: u8,
+    pub(crate) args: [u8; 5],
 }
 const EMPTY: Step = Step {
     op: 0,
@@ -288,7 +288,7 @@ const fn uniform(in_row: bool) -> Program {
 }
 
 // The pointer plan exports slots 1..4 (pointer, validity, metadata and
-// index). The managed caller puts the element type and store value in 5/6.
+// index). The caller puts the element type and store value in 5/6.
 const fn access(store: bool, sparse: bool) -> Program {
     let mut p = Builder::new();
     if store {
@@ -431,7 +431,7 @@ const fn fragment(mode: u8) -> Program {
 
 // Ordinary access chains have up to three indices. Resolve their AST
 // sources left to right before requesting the pointer type, since type
-// lookup itself may consume a fresh ID in the managed generator.
+// lookup itself may consume a fresh ID in the generator.
 const fn chain(count: u8) -> Program {
     let mut p = Builder::new();
     let a = p.emit(SOURCE, 0, [0, 2]);
@@ -451,7 +451,7 @@ const fn chain(count: u8) -> Program {
     p.code
 }
 
-static TABLE: Programs = [
+pub(crate) static TABLE: Programs = [
     sparse(0),
     sparse(1),
     sparse(2),

@@ -30,20 +30,20 @@ const OTHER_INPUT: i32 = -3;
 #[derive(Default, Clone, Copy)]
 #[repr(C)]
 pub struct Def {
-    inst: i32,
-    a: i32,
-    b: i32,
+    pub(crate) inst: i32,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
 }
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Site {
-    dest: i32,
-    flags: i32,
-    live: i32,
+    pub(crate) dest: i32,
+    pub(crate) flags: i32,
+    pub(crate) live: i32,
 }
 
-struct Graph<'a>(&'a mut [Def]);
+pub(crate) struct Graph<'a>(pub(crate) &'a mut [Def]);
 
 impl Graph<'_> {
     fn copy_source(&self, mut id: i32) -> i32 {
@@ -129,7 +129,7 @@ impl Graph<'_> {
         offset == w_offset && self.coord_w(w)
     }
 
-    fn plan(&mut self, sites: &mut [Site]) -> bool {
+    pub(crate) fn plan(&mut self, sites: &mut [Site]) -> bool {
         let valid = |id: i32| (id as usize) < self.0.len();
         if !self.0.iter().all(|d| match d.inst {
             INPUT | ADD | MUL | DIV => valid(d.a) && valid(d.b),

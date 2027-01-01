@@ -3,7 +3,7 @@
 //! {InstTable,InstName,InstProps}.cs. Copyright (c) Ryujinx Team and Contributors.
 //!
 //! Keep registration order stable. A row selects the matching operand plan,
-//! the emitter delegate, and the name and flags used by graph discovery.
+//! the emitter, and the name and flags used by graph discovery.
 
 const SLOTS: usize = 1 << 14;
 const ROWS: usize = 295; // 294 registrations and the invalid instruction.
@@ -55,13 +55,18 @@ macro_rules! maxwell {
         #[repr(u8)]
         #[derive(Clone, Copy)]
         pub(crate) enum Name { $( $name = $id, )+ }
+        impl Name {
+            pub(crate) fn as_str(id: u8) -> &'static str {
+                match id { $( $id => stringify!($name), )+ _ => "Invalid" }
+            }
+        }
         const ENCODINGS: [Encoding; ROWS - 1] = [
             $( $( Encoding::new($value, $mask, Name::$name as u8, $flags), )+ )+
         ];
     };
 }
 
-// InstName => (value, comparison mask, InstProps) in delegate order.
+// InstName => (value, comparison mask, InstProps) in registration order.
 maxwell! {
     Al2p = 1 => (0xefa0, 0xfff8, RD | RA);
     Ald = 2 => (0xefd8, 0xfff8, RD | RA);
@@ -413,9 +418,9 @@ maxwell! {
         (0x5100, 0xff80, RD | RA | RC);
 }
 
-struct Dispatch {
-    slots: [u16; SLOTS],
-    metadata: [u32; ROWS],
+pub(super) struct Dispatch {
+    pub slots: [u16; SLOTS],
+    pub metadata: [u32; ROWS],
 }
 
 impl Dispatch {
@@ -452,10 +457,9 @@ impl Dispatch {
     }
 }
 
-static TABLE: Dispatch = Dispatch::compile(&ENCODINGS);
+pub(super) static TABLE: Dispatch = Dispatch::compile(&ENCODINGS);
 
-/// Install both tables once during InstTable initialization. No per-opcode
-/// calls, managed object references, or retained pointers cross this ABI.
+/// Copy the immutable prefix and metadata tables for clients of the table ABI.
 ///
 /// # Safety
 /// The caller pins disjoint writable arrays of slot_count u16s and
