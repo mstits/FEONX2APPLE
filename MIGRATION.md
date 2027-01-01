@@ -18,11 +18,15 @@ The package test counts linked first-party C-family files and all staged Python 
 
 | Installed source | [PR #23](https://github.com/mstits/FEONX2APPLE/pull/23) lines | Current lines | Lines removed, net |
 | --- | ---: | ---: | ---: |
-| Linked C-family, 8 files → 5 | 53,103 | 24,457 | 28,646 |
-| Python, 273 files → 270 | 84,578 | 81,900 | 2,678 |
+| Linked C-family, 8 files → 5 | 53,103 | 23,978 | 29,125 |
+| Python, 273 files → 270 | 84,578 | 81,695 | 2,883 |
 | C#, 194 files → 0 | 27,085 | 0 | 27,085 |
 
-Objective-C accounted for 47,050 lines in five linked files at PR #23. It now accounts for 18,404 lines, a 60.9% reduction. The Metal renderer accounts for 18,317 of those lines. The other 87 lines handle Core Haptics exceptions.
+Objective-C accounted for 47,050 lines in five linked files at PR #23. It now accounts for 17,925 lines, a 61.9% reduction. The Metal renderer accounts for 17,838 of those lines. The other 87 lines handle Core Haptics exceptions.
+
+The [PR #26](https://github.com/mstits/FEONX2APPLE/pull/26) driver was 18,317 lines. The next eight Rust ports remove another 479 lines net. They cover submission and profiling, texture placement, shader resources, pipeline warmup, binding, draw replay, compute and presentation. The [comparison suite](native/checks/suite.sh) checks each area against the preceding driver. The archived PR #23 and PR #26 fixtures keep the earlier sparse tile test reproducible.
+
+The [archive comparison](installer/tests/split_resources.rs) checks 240 synthetic cases for each of IDCL, RES and Tiger. The staged Python reductions are 76 lines in `idcl.py`, 34 in `idtech_res.py`, 65 in `tiger.py` and 30 in `shader_split.py`. The remaining scripts still open files and coordinate the decoder and shader callbacks.
 
 The fork tracks two production C-family files, the exception guard and the SPIRV-Cross adapter. The installer also contains templates for adapting the pinned C-family files. The linked counts exclude headers, includes, test doubles and comparison programs. The separate engine checkout keeps its own sources, binaries and attribution. The staged runtime also keeps some reference sources, including `front_mac.m` and `hle_gl.m`. Neither file contributes an object to the host.
 
@@ -79,7 +83,7 @@ All 591 implemented NVN operations now enter Rust. Another 15 entries are empty 
 
 `nvnQueuePresentTexture` now transfers presentation receipts under the acquire lock and releases tickets after unlocking. Rust tracks display cadence, crop and frame statistics. `nvnMemoryPoolMapVirtual` chooses between aliasing and sparse storage, waits for GPU writes when needed and checks the mapping again after the wait. A failed first alias leaves the memory reservation available for a later partial mapping. The mapping comparison checks 1,280 such retries. Rust manages the VM reservations, page mappings, sparse backing, upload callbacks, command recording and scheduling. Pending retirements drop their pool pointer before a reservation is freed. Timer scans take the same lock as teardown.
 
-The Rust Metal renderer handles command scanning and replay, submission, attachment and scissor setup, argument buffers, texture aliases and hazards, pipeline descriptors, archive preparation, indirect draws, compute dispatch, screenshots and presentation timing. Objective-C still owns parts of encoder setup, object lifetimes, callbacks and shared state. The `metal_driver_pr23` and `metal_driver_pr25` test stages preserve earlier renderer bodies for comparison. Production runs the complete adapter.
+The Rust Metal renderer handles command scanning and replay, submission, attachment and scissor setup, argument buffers, texture aliases and hazards, pipeline descriptors, archive preparation, indirect draws, compute dispatch, screenshots and presentation timing. Objective-C still owns parts of encoder setup, object lifetimes, callbacks and shared state. The `metal_driver_pr23`, `metal_driver_pr25` and `metal_driver_pr26` test stages preserve earlier renderer bodies for comparison. Production runs the complete adapter.
 
 The Mac build compiles `nvn_mtl.m` with `-Werror`. Render and compute argument bindings use the common `MTL4CommandEncoder` protocol. The geometry cache stores either the compiled pipeline or its missing-value sentinel as an Objective-C object. These changes resolved 13 encoder and two cache type warnings on the M4 Max build.
 
@@ -87,6 +91,10 @@ To test command completion, uploads, copies and readback on Apple silicon after 
 
 ```sh
 native/checks/metal_next_submit.sh
+native/checks/metal_more_submit.sh
+MTL_DEBUG_LAYER=1 native/checks/metal_more_shader.sh
+MTL_DEBUG_LAYER=1 native/checks/metal_more_texture.sh --metal
+MTL_DEBUG_LAYER=1 native/checks/metal_more_present.sh --metal
 MTL_DEBUG_LAYER=1 native/checks/metal_next_texture.sh --metal
 MTL_DEBUG_LAYER=1 native/checks/metal_next_present.sh --metal
 ```

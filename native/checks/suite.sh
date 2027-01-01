@@ -14,6 +14,8 @@ for test in metal_attachments metal_hazards metal_manifest metal_pipeline metal_
     metal_late_indices metal_late_defer metal_late_alias metal_late_hdr metal_late_link \
     metal_next_submit metal_next_texture metal_next_shader metal_next_pipeline \
     metal_next_binding metal_next_replay metal_next_compute metal_next_present \
+    metal_more_submit metal_more_texture metal_more_shader metal_more_pipeline \
+    metal_more_binding metal_more_replay metal_more_compute metal_more_present \
     metal_m1_res metal_m1_pool metal_m1_encode metal_m1_snap metal_m1_submit metal_m1_frame metal_m1_commit \
     metal_m2_movie metal_m2_pkg metal_m2_render metal_m2_resolve metal_m2_sparse \
     metal_m3_draw metal_m3_libraries metal_m3_textures \

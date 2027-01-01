@@ -74,6 +74,8 @@ The small inputs still pay process startup costs. The main build keeps the two-s
 
 ## Host and Metal comparisons
 
+The [host test](checks/host.sh) links the Rust save coordinator and file adapter to the filesystem fixtures. The fixtures supply their own synthetic guest callbacks and snapshots. This removed 23 duplicate-symbol linker warnings while retaining all 351 filesystem checks and 74 case-sensitivity checks. [The save comparison](checks/save_sync.sh) still runs the upstream C implementation separately.
+
 The dispatcher tests compare 200 batches of guest calls and 200 import sets. Counter reads into x29 or x30 must update the saved guest pair on the guest stack. Writing the host frame's x30 slot would replace the gate return address. The assembly fixture tests that intentional difference from the previous host along with x18 and the zero register. Four clock timebases each receive 256 trials.
 
 The service dispatcher tests exercise all 13 registered handlers, concurrent closes and truncated messages. The display checks cover 36 registrations, 3,200 presentations and 9,600 history reads. Shutdown tests cover 200 synthetic sequences plus a delayed archive write.
@@ -176,6 +178,13 @@ For the [PR #20 baseline](https://github.com/mstits/FEONX2APPLE/pull/20), the M4
 
 Across 600 pairs the combined translator took 6.914 seconds, about 0.9% longer than the pinned translator's 6.850 seconds. Total times varied in both directions. That baseline predates the current geometry, texture and control-flow passes.
 
+The fully Rust translator was measured again on M4 Max with the same pinned executable. The following 200-pair runs include process startup, input and output, and translation. They exclude Metal compilation. Each round compares the outputs.
+
+| Shaders per batch | Pinned median | Rust median | Pinned total | Rust total |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 9.549 ms | 3.677 ms | 1.944 s | 0.742 s |
+| 192 | 53.405 ms | 32.619 ms | 10.799 s | 6.597 s |
+
 After setup, repeat the translator comparison with other builds idle.
 
 ```sh
@@ -272,6 +281,52 @@ During the Vulkan port, a local M4 Max comparison used the same optimized SPIRV-
 | Two compute entry points | 8.83 µs | 7.25 µs |
 | Dual-source fragment | 98.56 µs | 89.04 µs |
 
+### Metal changes since PR #26
+
+The installer can reproduce the [PR #26](https://github.com/mstits/FEONX2APPLE/pull/26) driver with `metal_driver_pr26`. The comparison programs exercise that version and the new one with the same synthetic inputs. Each count describes synthetic comparison scenarios.
+
+| Comparison | Coverage on the M4 Max |
+| --- | --- |
+| [Submission](checks/metal_more_submit.sh) | 512 changes of submitter, visibility and counter batches, and delayed profile reports |
+| [Sparse textures](checks/metal_more_texture.sh) | 1,280 traces with sparse tiles disabled and 1,280 enabled, including 2D, array and volume placements |
+| [Shader resources](checks/metal_more_shader.sh) | 256 shader map reads and 2,048 registry states |
+| [Pipeline warmup](checks/metal_more_pipeline.sh) | 768 sessions across foreground, background and automatic modes |
+| [Resource bindings](checks/metal_more_binding.sh) | 1,024 cases of shadow validation, feedback, alias invalidation and mip selection |
+| [Draw replay](checks/metal_more_replay.sh) | 24,576 rounds across ten draw routes |
+| [Compute](checks/metal_more_compute.sh) | 2,048 checks of pipeline creation, render targets and queue ordering |
+| [Presentation](checks/metal_more_present.sh) | 256 resets, captures and memory reports plus 1,024 crops |
+
+The sparse texture and presentation tests accept `--metal` to exercise device objects. See the [hardware commands](../MIGRATION.md#where-to-continue). The translated compute test dispatched 400 distinct kernels on the M4 Max. Output and metadata matched for all 200 Maxwell and 200 Ampere programs.
+
+### GPU profiler labels
+
+When profiling is enabled, Metal can report a sampled frame after the submitter has started recording another one. [PR #26](https://github.com/mstits/FEONX2APPLE/pull/26) kept a working array and copied its labels into a new allocation at the end of each sample. [The Rust encoder](metal_m1_encode.rs) now hands the array to the completion handler. At 16,384 labels this eliminates a 1 MiB copy. The next frame uses the previous count as an allocation hint, rounded up to a power of two between 64 and 16,384 labels. If a larger initial allocation fails, the encoder retries with 64 labels.
+
+The [comparison](checks/metal_more_submit.sh) checks 512 variations of thread ownership, visibility selection, deferred writes and sample completion. It records a replacement buffer before delivering the old callback and checks the previous frame’s contents. To repeat the timing run after setup on an M4 Max, use
+
+```sh
+FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_more_submit.sh
+```
+
+Each row gives the median CPU time per synthetic frame in microseconds. The harness alternates launch order across 20 pairs of processes. Each process warms up eight frames per size and takes ten measurements of repeated frames. Both versions must produce matching checksums. This timing includes allocation, writing synthetic labels, registering the callback and consuming the labels immediately. It excludes GPU queries, waiting for a fence, log output and presentation.
+
+| Labels | PR #26 (µs) | Rust 1.95 (µs) | CPU time saved |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.223 | 0.192 | 13.8% |
+| 65 | 0.340 | 0.294 | 13.7% |
+| 129 | 0.566 | 0.484 | 14.4% |
+| 257 | 1.013 | 0.851 | 16.1% |
+| 513 | 2.020 | 1.679 | 16.9% |
+| 1,025 | 4.112 | 3.130 | 23.9% |
+| 2,048 | 7.707 | 6.165 | 20.0% |
+| 4,097 | 16.038 | 12.382 | 22.8% |
+| 8,192 | 31.602 | 24.542 | 22.3% |
+| 16,384 | 62.328 | 48.964 | 21.4% |
+
+A separate run with Rust 1.100 reduced median CPU time by 12.4% to 24.1% across the same ten sizes.
+
+The first version requested 2,048 labels for every new buffer. A 32-label sample took 258 ns against 223 ns for PR #26 during other builds. Using the previous sample size removed that extra cost in the repeated-size measurement. A frame that grows beyond the hint can still require a reallocation. These timings apply only to the optional GPU profiler.
+
 ### Metal render pass scan
 
 The renderer checks shader eligibility once per program binding during depth lookahead. It also reuses attachment decisions when a draw only narrows the channel mask. A wider mask or a change to other relevant draw state forces a fresh decision. Runs of pool changes and viewport commands stay in the linear scan. Each record still counts against the command budget.
@@ -282,9 +337,9 @@ To compare the current renderer with the pinned engine and [PR #25](https://gith
 FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_next_compute.sh
 ```
 
-The harness compares 13,603 synthetic cases before timing. It links the earlier Rust scanner to its original pass wrappers and uses the same CPU fixtures for all three implementations. Each timing round checks the output checksum for every workload. The table shows median thread CPU time in nanoseconds per scan on an M4 Max over 200 rounds during other builds. It excludes startup, GPU execution and presentation.
+The harness compares 13,603 synthetic cases before timing. It links the earlier Rust scanner to its original pass wrappers and uses the same CPU fixtures for all three implementations. Each timing round checks the output checksum for every workload. The table shows median thread CPU time in nanoseconds per scan on an M4 Max over 200 rounds during other builds at [PR #26](https://github.com/mstits/FEONX2APPLE/pull/26). It excludes startup, GPU execution and presentation.
 
-| Command pattern | Pinned engine | PR #25 | Current | Reduction vs PR #25 |
+| Command pattern | Pinned engine | PR #25 | PR #26 | Reduction vs PR #25 |
 | --- | ---: | ---: | ---: | ---: |
 | Clipped draws | 1722.09 | 754.33 | 667.07 | 11.57% |
 | Indexed draws | 1645.23 | 731.77 | 636.77 | 12.98% |
@@ -296,6 +351,8 @@ The harness compares 13,603 synthetic cases before timing. It links the earlier 
 | Pool changes between draws | 2190.89 | 939.50 | 785.26 | 16.42% |
 | Viewport changes | 2334.11 | 1455.20 | 1171.75 | 19.48% |
 | Nested commands | 1929.49 | 1476.78 | 1403.21 | 4.98% |
+
+The latest rerun checked the same 13,603 cases and measured all ten patterns again after the other suites finished. Median CPU time fell by 4.5% to 53.1% against PR #25. Clipped draws took 659.09 ns against 738.48 ns. These changes include the scanner improvements in PR #26.
 
 The separate historical comparison below keeps the earlier pass wrappers fixed to isolate scanner changes. The median for 128 clipped draws previously rose from 1,259 ns in PR #21 to 1,397 ns in PR #22 during other builds.
 

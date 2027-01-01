@@ -88,7 +88,7 @@ typedef struct { uint32_t use, wr; const void *shared_storage; uint8_t unheld_on
 static NvImageHeap *fam_owner(id<MTLTexture> t, uint64_t *wh) { (void)wh; return (id)t; }
 static void col_cc_inv_all(void) {}
 #include "driver.h"
-static int on_sub_thread(void) { return 1; }
+int on_sub_thread(void) { return 1; }
 static void defer_kick(void) { ++kicks; }
 static void gsb_tmp_drain(void) { ++drains; }
 @interface Allocation : NSObject

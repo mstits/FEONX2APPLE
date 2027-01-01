@@ -528,6 +528,39 @@ impl Label {
     }
 }
 
+// Profiled frames tend to have similar encoder counts. Start close to the
+// last sample instead of allocating a full counter heap for a short frame.
+// This is only a size hint. An outstanding report owns its allocation.
+const MIN_LABELS: usize = 64;
+static LABEL_HINT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(MIN_LABELS);
+
+fn label_hint(count: usize) -> usize {
+    count.clamp(MIN_LABELS, LIMIT).next_power_of_two()
+}
+
+unsafe fn grow_labels(p: &Profile) -> bool {
+    unsafe {
+        let capacity = *p.capacity as usize;
+        let mut new = if capacity == 0 {
+            LABEL_HINT.load(Relaxed)
+        } else {
+            (2 * capacity).clamp(CHUNK, LIMIT)
+        };
+        let mut next = realloc((*p.labels).cast(), new * size_of::<Label>());
+        if next.is_null() && capacity == 0 && new > MIN_LABELS {
+            new = MIN_LABELS;
+            next = realloc(ptr::null_mut(), new * size_of::<Label>());
+        }
+        if next.is_null() {
+            return false;
+        }
+        *p.labels = next.cast();
+        *p.capacity = new as i32;
+        true
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gp_begin(encoder: Id, kind: u8, pass: Id) {
     unsafe {
@@ -558,15 +591,9 @@ unsafe extern "C" fn gp_begin(encoder: Id, kind: u8, pass: Id) {
         let Some(heap) = profile_heap(p, index / CHUNK) else {
             return;
         };
-        if index >= *p.capacity as usize {
-            let new = (2 * *p.capacity as usize).clamp(CHUNK, LIMIT);
-            let next = realloc((*p.labels).cast(), new * size_of::<Label>());
-            if next.is_null() {
-                *p.dropped += 1;
-                return;
-            }
-            *p.labels = next.cast();
-            *p.capacity = new as i32;
+        if index >= *p.capacity as usize && !grow_labels(p) {
+            *p.dropped += 1;
+            return;
         }
         (*p.labels).add(index).write(Label::begin(p, kind, pass));
         *p.index = index as i32;
@@ -720,6 +747,59 @@ unsafe fn report_lines(
         dm_log(c"[dm] [nvn-mtl] [gpuprof] frame %llu: render %.2f ms, compute / copy %.2f ms over %d encoders (%d render passes, attachments load %.1f MB store %.1f MB), first start to last end %.2f ms%s".as_ptr(),
             frame, render / 1e3, compute / 1e3, times.len() as i32, passes, loads as f64 / 1024.0,
             stores as f64 / 1024.0, sample.span_ms, extra.as_ptr().cast::<c_char>());
+    }
+}
+
+// The ARC block copies this small descriptor by value. It becomes the sole
+// owner of the malloc-backed label array until gp_report frees it. Never
+// let the next encoder reuse a buffer still in flight on a completion queue.
+#[repr(C)]
+struct FrameReport {
+    slot: i32,
+    heaps: i32,
+    count: i32,
+    dropped: i32,
+    labels: *mut Label,
+    frame: u64,
+}
+const _: () = {
+    assert!(size_of::<FrameReport>() == 32);
+    assert!(core::mem::offset_of!(FrameReport, labels) == 16);
+};
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn feo_gp_finish(periodic: i32, out: *mut FrameReport) -> i32 {
+    unsafe {
+        let p = &feo_m1_profile;
+        if *p.state != 1 || *p.slot < 0 || (*p.every != 0) != (periodic != 0) {
+            return 0;
+        }
+        if periodic != 0 {
+            if *p.frame == (*p.current).load(SeqCst) {
+                return 0;
+            }
+        } else if gp_active() != 0 {
+            return 0;
+        }
+        let slot = p.slots.add(*p.slot as usize);
+        out.write(FrameReport {
+            slot: *p.slot,
+            heaps: (*slot).used,
+            count: *p.count,
+            dropped: *p.dropped,
+            labels: p.labels.replace(ptr::null_mut()),
+            frame: *p.frame,
+        });
+        LABEL_HINT.store(label_hint(*p.count as usize), Relaxed);
+        *p.capacity = 0;
+        *p.state = if periodic != 0 { 0 } else { 2 };
+        *p.slot = -1;
+        *p.count = 0;
+        *p.dropped = 0;
+        *p.index = -1;
+        *p.encoder = ptr::null_mut();
+        (*slot).busy.store(1, Release);
+        1
     }
 }
 
@@ -2061,6 +2141,17 @@ unsafe extern "C" fn sbw_len(size: u64, buffer: Id, offset: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_reservation_is_bounded_for_every_frame_size() {
+        for n in 0..=LIMIT {
+            let hint = label_hint(n);
+            assert!((MIN_LABELS..=LIMIT).contains(&hint));
+            assert!(hint.is_power_of_two() && hint >= n);
+            assert!(hint == MIN_LABELS || hint / 2 < n);
+        }
+        assert_eq!(label_hint(usize::MAX), LIMIT);
+    }
 
     #[test]
     fn allocator_order_is_stable_and_waits_only_at_capacity() {

@@ -26,6 +26,7 @@ fn transform(input: &[u8], wire: &[u8]) -> Result<(Value, Vec<u8>)> {
         "phyre" => crate::split_phyre::run,
         "programs" => crate::split_programs::run,
         "rdhs" => crate::split_rdhs::run,
+        "resources" => crate::split_resources::run,
         "retro" => crate::split_retro::run,
         "snows" => crate::split_snows::run,
         "snvn" => crate::split_snvn::run,

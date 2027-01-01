@@ -95,6 +95,21 @@ const PASSES: &[Pass] = &[
         adapt_reflect,
     ),
     (
+        "idcl.py",
+        "c7f933594d3c1f791b4eece0d18cc885212c64ea9b19e3eda9a3f6cd7d048eaa",
+        crate::split_resources::idcl,
+    ),
+    (
+        "idtech_res.py",
+        "1a3cc124cd86bc63a9ec070f2862c16bf9f7016d2c6a14f08195752f8278c845",
+        crate::split_resources::idtech_res,
+    ),
+    (
+        "tiger.py",
+        "05c07135532a877f35a97b3a4d72a4b0a7d384886dabc500b77429118b43c3ba",
+        crate::split_resources::tiger,
+    ),
+    (
         "lspk.py",
         "099919bf046ba780efcd54f4c0f2f8c5ccd69a6ef850322ea174e6aebd73228d",
         crate::split_indexed::lspk,
@@ -437,6 +452,9 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         if !matches!(
             file,
             "shader_split.py"
+                | "idcl.py"
+                | "idtech_res.py"
+                | "tiger.py"
                 | "lspk.py"
                 | "mvgl.py"
                 | "ttdat.py"

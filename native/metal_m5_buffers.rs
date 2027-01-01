@@ -4,6 +4,9 @@
 //! residency set or the current submission arena. Metal owns strong references.
 //! The replay thread serializes arena and descriptor cache updates.
 
+#[path = "metal_more_binding.rs"]
+mod more_binding;
+
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr, slice,

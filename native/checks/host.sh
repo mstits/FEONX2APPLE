@@ -29,6 +29,14 @@ FEO_MSL_TABLE="$host/gen/msl-macosx/host_msl_gen.rs" FEO_ARM32_BRIDGES="$host/ge
     -Cpanic=abort -Ctarget-cpu="$cpu" native/lib.rs -o "$work/production.rmeta"
 rustc --edition=2024 --crate-type=staticlib -Copt-level=3 -Cpanic=abort \
     -Ctarget-cpu="$cpu" native/lib.rs -o "$work/headless.a"
+# The filesystem fixtures provide their own guest callbacks and committed
+# snapshot source. Link just the Rust save modules with the headless host so
+# neither the full Metal host nor a second C save implementation owns them.
+rustc --edition=2024 --crate-name saves --crate-type=staticlib -Dwarnings \
+    -Copt-level=3 -Cpanic=abort -Ctarget-cpu="$cpu" - -o "$work/saves.a" <<RS
+#[path = "$PWD/native/save_location.rs"] mod save_location;
+#[path = "$PWD/native/save_sync.rs"] mod save_sync;
+RS
 export HOME="$work"
 run() {
     testname=$1
@@ -42,10 +50,12 @@ run motion t_motion.c
 run stick t_stick_deadzone.c -fsanitize=address,undefined
 run presentation t_front_present.c
 run profile -DDM_GAME_PROFILE_IMPL -I.. t_game_profile.c
-# Each filesystem harness provides its own synthetic profile data. Keep its
-# stand-in distinct from the Rust implementation in the production archive.
-run fs -Dg_flag=fixture_g_flag -Dg_t0_ns=fixture_g_t0_ns -Ddm_mii_standin=fixture_mii_standin -I.. t_fs.c t_fs_stub.c ../save_sync.c
-run fs_case -Dg_flag=fixture_g_flag -Dg_t0_ns=fixture_g_t0_ns -Ddm_mii_standin=fixture_mii_standin -I.. t_fs_case.c ../save_sync.c
+(
+    lib="$work/headless.a"
+    set -- -Dg_flag=fixture_g_flag -Dg_t0_ns=fixture_g_t0_ns -Ddm_mii_standin=fixture_mii_standin -I..
+    run fs "$@" t_fs.c t_fs_stub.c "$work/saves.a"
+    run fs_case "$@" t_fs_case.c "$work/saves.a"
+)
 (lib="$work/headless.a"; run audio -I.. t_audio.c ../hle_bigstack.c audio_input_platform_stub.c -framework AudioToolbox -framework CoreAudio -framework CoreFoundation)
 cd "$gfx/tests"
 run tex ../tex/tests/t_tex.c
