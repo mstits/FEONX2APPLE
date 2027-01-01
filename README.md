@@ -6,7 +6,7 @@ The goal is to turn a local, unencrypted package or extracted folder into a play
 
 **The launcher, game runner and Maxwell/Ampere shader translator run in Rust.** The installed Mac runtime contains no Swift or C# source. Preparing a new game still requires Python.
 
-On an M4 Max, the maintainer built a game from a local NUP, launched it through Play and reported 60 FPS on the [PR #18 build](https://github.com/mstits/FEONX2APPLE/pull/18). That observation covers one game and one build. There is no frame-time trace or before-and-after comparison. Newer host changes have separate tests described under [Verification](#verification).
+On an M4 Max, the maintainer built a game from a local NUP, launched it through Play and reported 60 FPS on the [PR #18 build](https://github.com/mstits/FEONX2APPLE/pull/18). [Local measurements](#local-build-and-playback) cover build time, frame pacing and how the host used upscaling. They cover one game. The [offscreen GPU checks](#verification) exercise the newer host separately.
 
 ## What changed in this fork
 
@@ -18,7 +18,7 @@ The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust pa
 
 ### How much has moved to Rust?
 
-At the [first Mac host checkpoint](https://github.com/mstits/FEONX2APPLE/tree/927afecaefbb55b6ea99e6ce6666d25c6a5e0878), the fork tracked 40,476 lines of Rust and checked 147 linked Rust functions. The current tree tracks **671,828 lines of Rust in 1,651 files**, including 119,673 lines under test, check and benchmark directories. Those physical line counts include comments, blank lines and embedded source. The installed package test checks **3,246 Rust functions and 43 registration tables** in the linked host.
+At the [first Mac host checkpoint](https://github.com/mstits/FEONX2APPLE/tree/927afecaefbb55b6ea99e6ce6666d25c6a5e0878), the fork tracked 40,476 lines of Rust and checked 147 linked Rust functions. The current tree tracks **672,255 lines of Rust in 1,652 files**, including 119,673 lines under test, check and benchmark directories. Those physical line counts include comments, blank lines and embedded source. The installed package test checks **3,246 Rust functions and 43 registration tables** in the linked host.
 
 The table measures the Mac build produced by setup. It excludes the separate engine checkout. The Metal row is part of the C-family total.
 
@@ -68,6 +68,36 @@ During the host suite, median 1080p conversion to padded RGBA fell from 3,102.92
 
 **Hardware checks.** With Metal API validation enabled, the M4 Max allocated 256 sparse textures and passed 256 package reuse checks, 256 upload and readback submissions, and 1,024 crop checks. All 400 translated Maxwell and Ampere programs matched reference GPU output and metadata. [These checks](native/README.md#metal-changes-since-pr-26) use synthetic data and offscreen resources. See [verification](#verification) for commands and [migration status](#migration-status) for the component breakdown.
 
+### Local build and playback
+
+**The same local NUP took 26 min 48 s less to build on the M4 Max** with the [PR #27 host and tools](https://github.com/mstits/FEONX2APPLE/pull/27). The table uses the first and last build log timestamps. The launcher finished its separate signature check at 44 min 56 s on the rebuild.
+
+| Build time (minutes and seconds) | Earlier run | PR #27 | Less time |
+| --- | ---: | ---: | ---: |
+| Prepare 42,847 shaders | 41:30 | 19:50 | 52.2% |
+| Build the Metal pipeline archive | 24:40 | 20:26 | 17.2% |
+| Assemble and sign the game app | 2:37 | 2:17 | 12.7% |
+| **Whole build including other stages** | **71:33** | **44:45** | **37.5%** |
+
+Each column represents one run. Both used pipeline precompilation, reported zero shader cache hits and left no pipelines out of 91,490 prewarm rows. The rebuild started with an empty title cache. The Metal compiler reused 1,620 libraries in the earlier run and 1,627 in the rebuild. Background work and compiler reuse differed, so the comparison cannot isolate the effect of the Rust ports. Shaders and the archive still accounted for 90% of the new build time.
+
+**Output and storage.** The driver reported 34.8 GB for the earlier game app and 34.9 GB for the rebuild, including game data. The new arm64 runner was 569 KiB and the host executable was 15.6 MiB. We have no earlier executable sizes for comparison. The rebuild left 55.6 GiB of temporary files in the title cache. The app passed strict signature verification again after that cache was removed.
+
+**Playback on the earlier build.** The game ran with a 60 FPS cap. All eight 300-frame windows covering frames 301–2,700 reported **60.0 FPS**. The first 299 frame intervals included a **217.66 ms** stall. The table shows the range of each statistic across the following eight windows.
+
+| Metric | Earlier M4 Max run |
+| --- | ---: |
+| Median frame interval | 16.66–16.70 ms |
+| 95th percentile frame interval | 17.44–17.58 ms |
+| Longest interval across those windows | 19.65 ms |
+| Median time from enqueue to screen | 81.7–82.1 ms |
+
+These samples predate the rebuild. The last row measures presentation delay after a game submits a frame. No controller input time was recorded. A steady frame rate can coexist with several frames of latency. A comparison needs another run with the same scene, settings, frame cap and output resolution.
+
+**Upscaling.** The host enabled MetalFX spatial scaling for larger presentation sizes and matching game shaders. The recorded presentation samples used the bilinear pass. One shader had an unsupported resource layout, so the game’s original shader ran. Measuring a MetalFX quality or frame rate change would require matched captures with the scaler on and off.
+
+**Sharing results.** Share the commit, Mac model, display settings, cache policy and aggregate timings. Keep generated game apps private. They contain the game itself. The launcher is separate and signed locally. Build it on the target Mac. Cross-Mac game app compatibility has not been tested.
+
 ### How a build works
 
 1. The Rust launcher checks the input and starts a separate build process.
@@ -112,10 +142,12 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 native/checks/vk_metal.sh
 
 ## Build and play
 
-1. Choose **Build from NUP or Folder** and select a trusted game you own. Select a complete, unencrypted NUP v1 file, a folder containing a single NUP, or an extracted game folder. Extracted games need nonempty `exefs/main` and `exefs/main.npdm` files plus a `romfs/` directory, directly or under `base/`. The launcher has no encrypted package or key import workflow.
-2. **Precompile Metal pipelines** asks the engine to prepare supported pipeline archives ahead of time. Results depend on the game and GPU.
-3. Build status shows elapsed time, the active stage and any reported step percentage. The stage count can grow as the driver discovers work. **Open Games** shows timestamped build folders and their private logs. Cancellation signals the build process group and allows two seconds for cleanup before stopping remaining processes. Partial files stay on disk.
+1. Choose build options first. **Precompile Metal pipelines** prepares supported pipeline archives ahead of time. **Keep build cache for reuse** is off by default. Enable it to keep extracted files, shaders and pipeline data between builds. A single game's cache can occupy tens of gigabytes.
+2. Choose **Build from NUP or Folder** and select a trusted game you own. Select a complete, unencrypted NUP v1 file, a folder containing a single NUP, or an extracted game folder. Extracted games need nonempty `exefs/main` and `exefs/main.npdm` files plus a `romfs/` directory, directly or under `base/`. The launcher has no encrypted package or key import workflow.
+3. The launcher acknowledges the selection, changes the button to **Building…** and shows elapsed time, stage and any reported step percentage. The stage count can grow as the driver discovers work. A second launcher can follow the active build. Only the window that started the build can cancel it. **Open Games** shows the timestamped build folders and their private logs.
 4. Choose **Play** and select the built app. The status distinguishes signature verification from launch. macOS can accept a request before the game window appears. Quit a running game before changing mute or Metal HUD options. **Refresh** reads the default CoreAudio output and GPU. The displayed buffer time covers one buffer. Total output latency also depends on the device and game.
+
+**Disk space and cancellation.** By default, the launcher creates a temporary workspace inside the new build folder. After the driver exits, the launcher removes that workspace on success, failure or cancellation. Existing caches stay intact. Cancellation signals the build process group and allows two seconds for cleanup before stopping remaining processes. Logs and any partial output outside the workspace remain. A forced quit can leave temporary files behind.
 
 New game apps launch directly. The Rust runner reads previously saved settings and respects launch overrides. It validates the profile and module list, checks the save volume and locks the title while playing. It uses local saves on writable APFS volumes, follows an existing save-location record and leaves the data in place. An explicit `DM_SAVE` override applies only to launches that supply it. An unavailable recorded volume, ambiguous save folders or enabled cloud sync can block launch to protect existing progress. The old pregame settings window, online prewarm updates and uploads are absent. Rebuild old game apps to use the new runner and host.
 
@@ -221,6 +253,6 @@ The host checks use the actual Metal device and a silent CoreAudio recovery test
 
 ### What runs during a build
 
-Setup compiles one version of the host for the selected Mac, including the Metal libraries. On M4 Max, setup can build the runtime tools and the shader translator concurrently. It waits for both before generating the shader version and compiling the host. The Rust packer validates that host and the profile compiler before staging a game. Repeated builds reuse an unchanged executable. The launcher settings come from the primary program's resolved profile, control data and the capabilities detected across its programs. Profile changes do not require compiling the host again.
+Setup compiles one version of the host for the selected Mac, including the Metal libraries. On M4 Max, setup can build the runtime tools and the shader translator concurrently. It waits for both before generating the shader version and compiling the host. The Rust packer validates that host and the profile compiler before staging a game. With cache retention enabled, repeated builds can reuse an unchanged executable. The launcher settings come from the primary program's resolved profile, control data and the capabilities detected across its programs. Profile changes do not require compiling the host again.
 
 The packer clones files on APFS where supported and falls back to copying on other volumes. It signs up to four independent resource bundles at once and verifies the entire app before replacement. It checks the title ID before replacing an existing app. A failed cache write restores the previous bundle. The tests include 200 warm requests, secondary program changes, damage to packaged data, contention for the build lock and rollback after signing.

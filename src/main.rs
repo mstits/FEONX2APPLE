@@ -18,6 +18,14 @@ use std::{
     path::PathBuf,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Idle,
+    Building,
+    Watching,
+    Playing,
+}
+
 struct Panel {
     window: Retained<NSWindow>,
     status: Retained<NSTextField>,
@@ -26,24 +34,65 @@ struct Panel {
     play: Retained<NSButton>,
     cancel: Retained<NSButton>,
     bake: Retained<NSButton>,
+    cache: Retained<NSButton>,
     hud: Retained<NSButton>,
     mute: Retained<NSButton>,
 }
 impl Panel {
+    fn smoke_test(&self) {
+        for _ in 0..200 {
+            self.activity(Activity::Building);
+            assert!(!self.play.isEnabled() && self.cancel.isEnabled() && !self.cache.isEnabled());
+            assert_eq!(self.build.title().to_string(), "Building…");
+            self.activity(Activity::Watching);
+            assert!(!self.cancel.isEnabled() && !self.build.isEnabled());
+            assert_eq!(
+                self.window.title().to_string(),
+                "FEONX2APPLE — Build in progress"
+            );
+            self.activity(Activity::Playing);
+            assert!(!self.cancel.isEnabled() && !self.play.isEnabled());
+            self.activity(Activity::Idle);
+            assert_eq!(self.build.title().to_string(), "Build from NUP or Folder…");
+            assert_eq!(self.window.title().to_string(), "FEONX2APPLE");
+            assert!(self.build.isEnabled() && self.bake.state() == 1);
+            assert!(self.cache.isEnabled() && self.cache.state() == 0);
+        }
+    }
+
     fn message(&self, s: &str) {
         self.status.setStringValue(&NSString::from_str(s))
     }
-    fn busy(&self, on: bool, build: bool) {
-        for button in [&self.build, &self.play, &self.bake, &self.hud, &self.mute] {
-            button.setEnabled(!on)
+    fn activity(&self, activity: Activity) {
+        let building = matches!(activity, Activity::Building | Activity::Watching);
+        self.window.setTitle(if building {
+            ns_string!("FEONX2APPLE — Build in progress")
+        } else {
+            ns_string!("FEONX2APPLE")
+        });
+        self.build.setTitle(if building {
+            ns_string!("Building…")
+        } else {
+            ns_string!("Build from NUP or Folder…")
+        });
+        for button in [
+            &self.build,
+            &self.play,
+            &self.bake,
+            &self.cache,
+            &self.hud,
+            &self.mute,
+        ] {
+            button.setEnabled(activity == Activity::Idle)
         }
-        self.cancel.setEnabled(on && build);
+        self.cancel.setEnabled(activity == Activity::Building);
     }
 }
 #[derive(Default)]
 struct State {
     panel: OnceCell<Panel>,
     job: RefCell<Option<jobs::Running>>,
+    watch: RefCell<Option<jobs::Watch>>,
 }
 define_class!(
  // NSObject has no additional subclass requirements. AppKit owns the main event loop.
@@ -57,15 +106,10 @@ define_class!(
  fn launch(&self,_:&NSNotification){self.show();
      if std::env::args_os().nth(1).is_some_and(|a|a=="--smoke-test"){
          let panel=self.panel();
-         for _ in 0..200{
-             panel.busy(true,true);
-         assert!(!panel.play.isEnabled() && panel.cancel.isEnabled());
-         panel.busy(false,false);
-         assert!(panel.build.isEnabled() && panel.bake.state()==1);
-         }
+         panel.smoke_test();
          println!("{}",panel.devices.stringValue());
          NSApplication::sharedApplication(self.mtm()).terminate(None);
-     }
+     } else { self.follow_build(); }
  }
  #[unsafe(method(applicationShouldTerminate:))]
  fn quit(&self,_:&NSApplication)->NSApplicationTerminateReply{
@@ -129,7 +173,51 @@ impl Delegate {
             self.panel().cancel.setEnabled(false);
         }
     }
+    fn start_timer(&self) {
+        // Let AppKit paint the acknowledgement before the first progress
+        // update. The run loop retains this timer until completion.
+        unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                0.5,
+                self,
+                sel!(tick:),
+                None,
+                true,
+            );
+        }
+    }
+
+    fn follow_build(&self) -> bool {
+        if self.ivars().watch.borrow().is_some() {
+            return true;
+        }
+        let Some(watch) = jobs::Watch::active() else {
+            return false;
+        };
+        self.ivars().watch.replace(Some(watch));
+        let p = self.panel();
+        // This window does not own the worker. Closing it must be safe.
+        p.activity(Activity::Watching);
+        p.message("Following the active build…");
+        self.start_timer();
+        true
+    }
+
     fn tick(&self, timer: &NSTimer) {
+        let mut watch = self.ivars().watch.borrow_mut();
+        if let Some(observer) = watch.as_mut() {
+            let p = self.panel();
+            if let Some(message) = observer.status() {
+                p.message(&message);
+            } else {
+                watch.take();
+                timer.invalidate();
+                p.activity(Activity::Idle);
+                p.message("Background build ended. Open Games to check the result.");
+            }
+            return;
+        }
+        drop(watch);
         let mut active = self.ivars().job.borrow_mut();
         let Some(job) = active.as_mut() else {
             timer.invalidate();
@@ -146,8 +234,9 @@ impl Delegate {
                 active.take();
                 drop(active);
                 timer.invalidate();
-                self.panel().busy(false, false);
+                self.panel().activity(Activity::Idle);
                 self.panel().message(&text);
+                self.follow_build();
             }
         }
     }
@@ -155,7 +244,7 @@ impl Delegate {
         self.ivars().panel.get().unwrap()
     }
     fn choose(&self, build: bool) {
-        if self.ivars().job.borrow().is_some() {
+        if self.ivars().job.borrow().is_some() || self.follow_build() {
             return;
         }
         let p = self.panel();
@@ -189,8 +278,20 @@ impl Delegate {
             p.message("Unable to read the selected path.");
             return;
         };
+        if self.follow_build() {
+            return;
+        }
+        p.message(if build {
+            "Selection received. Checking build input…"
+        } else {
+            "Selection received. Verifying app signature…"
+        });
         let job = if build {
-            jobs::Job::Build(path, p.bake.state() == 1)
+            jobs::Job::Build {
+                source: path,
+                prebake: p.bake.state() == 1,
+                keep_cache: p.cache.state() == 1,
+            }
         } else {
             jobs::Job::Play(path, p.hud.state() == 1, p.mute.state() == 1)
         };
@@ -198,18 +299,12 @@ impl Delegate {
             Err(e) => p.message(&e.to_string()),
             Ok(running) => {
                 self.ivars().job.replace(Some(running));
-                p.busy(true, build);
-                // The timer retains the delegate and is invalidated on completion.
-                let timer = unsafe {
-                    NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-                        0.5,
-                        self,
-                        sel!(tick:),
-                        None,
-                        true,
-                    )
-                };
-                self.tick(&timer);
+                p.activity(if build {
+                    Activity::Building
+                } else {
+                    Activity::Playing
+                });
+                self.start_timer();
             }
         }
     }
@@ -282,6 +377,8 @@ impl Delegate {
         label("Build for this Mac", 243., 26., 17., true);
         let bake = button("Precompile Metal pipelines", 26., 209., 303., None);
         bake.setState(1);
+        let cache = button("Keep build cache for reuse", 26., 182., 303., None);
+        cache.setState(0);
         let build = button(
             "Build from NUP or Folder…",
             350.,
@@ -295,10 +392,10 @@ impl Delegate {
         let play = button("Play…", 378., 124., 186., Some(sel!(play:)));
         let status = label(
             "Ready. Build only from files you own and trust.",
-            66.,
-            42.,
-            13.,
-            false,
+            61.,
+            52.,
+            15.,
+            true,
         );
         status.setTextColor(Some(&NSColor::labelColor()));
         button("Open Games", 23., 19., 148., Some(sel!(games:)));
@@ -312,6 +409,7 @@ impl Delegate {
             play,
             cancel,
             bake,
+            cache,
             hud,
             mute,
         });

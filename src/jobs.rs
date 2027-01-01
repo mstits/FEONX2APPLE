@@ -17,7 +17,9 @@ use std::{
 
 mod nup;
 mod progress;
+mod watch;
 use progress::{BuildLog, Phase, elapsed};
+pub use watch::Watch;
 const ENGINE: &str = include_str!("../native/engine-id");
 pub fn root() -> Result<PathBuf> {
     Ok(std::env::home_dir()
@@ -195,15 +197,63 @@ fn verify_components(engine: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Result<Command> {
+// A normal build owns a new private working directory alongside its output.
+// Never sweep Games, the shared cache, or a path left by a previous build.
+fn with_build_storage<T>(
+    root: &Path,
+    run: &Path,
+    keep_cache: bool,
+    action: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    use std::os::unix::fs::MetadataExt;
+
+    if keep_cache {
+        let cache = root.join("Cache");
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&cache)?;
+        check_dir(&cache)?;
+        return action(&cache);
+    }
+
+    check_dir(run)?;
+    let work = run.join(".build");
+    DirBuilder::new().mode(0o700).create(&work)?;
+    let owned = work.symlink_metadata()?;
+    let result = action(&work);
+    // Wait until the driver exits (including cancellation) before removing
+    // scratch. A user may have moved a build folder while it was running.
+    let cleanup = match work.symlink_metadata() {
+        Ok(now) if now.is_dir() && (now.dev(), now.ino()) == (owned.dev(), owned.ino()) => {
+            fs::remove_dir_all(&work)
+        }
+        Ok(_) => Err(Error::other("The build folder changed")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    };
+    match (result, cleanup) {
+        (outcome, Ok(())) => outcome,
+        (Err(e), Err(_)) => Err(Error::new(
+            e.kind(),
+            format!("{e} Check Games for leftover build files."),
+        )),
+        (Ok(_), Err(_)) => Err(Error::other(
+            "Unable to clean up temporary files. Check the build folder in Games.",
+        )),
+    }
+}
+
+fn build_command(
+    root: &Path,
+    source: &Path,
+    out: &Path,
+    work: &Path,
+    prebake: bool,
+) -> Result<Command> {
     let engine = installed(root)?;
     verify_components(&engine)?;
-    let cache = root.join("Cache");
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&cache)?;
-    check_dir(&cache)?;
+    check_dir(work)?;
     let bin = root.join("python/bin");
     let mut cmd = Command::new(bin.join("python3"));
     cmd.env_clear()
@@ -231,7 +281,7 @@ fn build_command(root: &Path, source: &Path, out: &Path, prebake: bool) -> Resul
         .args(["--platform", "mac-app", "--out"])
         .arg(out)
         .arg("--build-root")
-        .arg(root.join("Cache"))
+        .arg(work)
         .args(["--progress", "lines"])
         .arg(if prebake { "--prebake" } else { "--no-prebake" });
     Ok(cmd)
@@ -245,6 +295,7 @@ fn cancelled() -> Error {
 fn build(
     source: &Path,
     prebake: bool,
+    keep_cache: bool,
     cancel: Receiver<()>,
     progress: &Progress,
 ) -> Result<String> {
@@ -265,8 +316,9 @@ fn build(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(root.join("build.lock"))?;
-    lock.try_lock()
-        .map_err(|_| Error::other("Another build is active"))?;
+    lock.try_lock().map_err(|_| {
+        Error::other("Another build or setup is running. Open Games to see the build folders.")
+    })?;
     let run = games.join(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -283,24 +335,30 @@ fn build(
         .write(true)
         .mode(0o600)
         .open(run.join("build.log"))?;
-    let mut cmd = build_command(&root, &source, &out, prebake)?;
-    cmd.stdout(log.try_clone()?)
-        .stderr(log.try_clone()?)
-        .stdin(Stdio::null());
-    progress.advance(Phase::Building(None))?;
-    let mut monitor = BuildLog::default();
-    if let Err(error) = run_build(cmd, cancel, || {
-        // Cancellation goes through run_build so the process group is
-        // stopped and reaped before we release the build lock.
-        let _ = progress.advance(Phase::Building(monitor.sample(&log, Instant::now())));
-    }) {
-        if error.kind() != io::ErrorKind::Interrupted
-            && let Ok(reason) = failure_reason(&log)
-        {
-            return Err(Error::other(format!("{reason}. See build.log in Games.")));
+    // Keep this run identifiable during long gaps in driver output. The
+    // root lock owns exclusion. This marker is only a hint to observers.
+    let _ = log.try_lock();
+    with_build_storage(&root, &run, keep_cache, |work| {
+        let mut cmd = build_command(&root, &source, &out, work, prebake)?;
+        cmd.stdout(log.try_clone()?)
+            .stderr(log.try_clone()?)
+            .stdin(Stdio::null());
+        progress.advance(Phase::Building(None))?;
+        let mut monitor = BuildLog::default();
+        if let Err(error) = run_build(cmd, cancel, || {
+            // Cancellation goes through run_build so the process group is
+            // stopped and reaped before we release the build lock.
+            let _ = progress.advance(Phase::Building(monitor.sample(&log, Instant::now())));
+        }) {
+            if error.kind() != io::ErrorKind::Interrupted
+                && let Ok(reason) = failure_reason(&log)
+            {
+                return Err(Error::other(format!("{reason}. See build.log in Games.")));
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+        Ok(())
+    })?;
     progress.advance(Phase::Verifying)?;
     verify(&out)?;
     Ok("Build complete. Choose Play and select the app in Games.".into())
@@ -405,7 +463,11 @@ fn play(app: &Path, hud: bool, mute: bool, progress: &Progress) -> Result<String
 }
 
 pub enum Job {
-    Build(PathBuf, bool),
+    Build {
+        source: PathBuf,
+        prebake: bool,
+        keep_cache: bool,
+    },
     Play(PathBuf, bool, bool),
 }
 // One replaceable snapshot per job. No queue of log updates can accumulate
@@ -477,7 +539,7 @@ impl Job {
         let (cancel, rx) = mpsc::channel();
         let (tx, result) = mpsc::channel();
         let progress = Progress(Arc::new(Mutex::new(match self {
-            Self::Build(..) => Phase::Input,
+            Self::Build { .. } => Phase::Input,
             Self::Play(..) => Phase::Verifying,
         })));
         let worker = progress.clone();
@@ -486,7 +548,11 @@ impl Job {
             .name("nx-worker".into())
             .spawn(move || {
                 let outcome = match self {
-                    Self::Build(path, bake) => build(&path, bake, rx, &worker),
+                    Self::Build {
+                        source,
+                        prebake,
+                        keep_cache,
+                    } => build(&source, prebake, keep_cache, rx, &worker),
                     Self::Play(path, hud, mute) => play(&path, hud, mute, &worker),
                 };
                 let _ = tx.send((outcome, started.elapsed()));
