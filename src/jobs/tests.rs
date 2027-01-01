@@ -51,7 +51,7 @@ fn command_is_mac_only_with_literal_paths() {
     fs::create_dir_all(engine.join("dm/host/gen")).unwrap();
     symlink(&engine, root.join("runtime")).unwrap();
     let path = root.join("$(whoami) & name");
-    assert!(build_command(root, &path, root, true).is_err());
+    assert!(build_command(root, &path, root, root, true).is_err());
     fs::write(engine.join(".engine-id"), ENGINE).unwrap();
     assert!(installed(root).is_err());
     fs::write(engine.join("dm/host/gen/dmhost"), b"test").unwrap();
@@ -60,10 +60,12 @@ fn command_is_mac_only_with_literal_paths() {
     fs::write(engine.join(".feo-revision"), env!("FEO_REVISION")).unwrap();
     fixture_components(&engine);
     for bake in [true, false] {
-        let cmd = build_command(root, &path, root, bake).unwrap();
+        let cmd = build_command(root, &path, root, root, bake).unwrap();
         let args = cmd.get_args().collect::<Vec<_>>();
         assert_eq!(args[3], path.as_os_str());
         assert_eq!(args[5], "mac-app");
+        assert_eq!(args[8], "--build-root");
+        assert_eq!(args[9], root);
         assert_eq!(args[10], "--progress");
         assert_eq!(args[11], "lines");
         assert_eq!(
@@ -153,7 +155,7 @@ fn logs_are_bounded() {
 fn engine_rejects_invalid_dump() {
     let t = Temp::new();
     sample(&t.0);
-    let result = build_command(&root().unwrap(), &t.0, &t.0.join("Game.app"), true)
+    let result = build_command(&root().unwrap(), &t.0, &t.0.join("Game.app"), &t.0, true)
         .unwrap()
         .stdin(Stdio::null())
         .output()
@@ -460,4 +462,169 @@ fn cancellation_is_sticky_and_terminal_outcomes_win() {
             }
         }
     }
+}
+
+#[test]
+fn scratch_cleanup_keeps_inputs_outputs_and_persistent_cache() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new();
+    let root = &temp.0;
+    let keep = root.join("Cache/previous");
+    let source = root.join("source");
+    fs::create_dir(root.join("Cache")).unwrap();
+    fs::write(&source, b"unchanged").unwrap();
+    fs::write(&keep, b"existing").unwrap();
+
+    for i in 0..240 {
+        let run = root.join(format!("run {i}"));
+        fs::create_dir(&run).unwrap();
+        let app = run.join("Game.app");
+        let log = run.join("build.log");
+        fs::write(&log, b"progress").unwrap();
+        let result = with_build_storage(root, &run, false, |work| {
+            assert_eq!(work, run.join(".build"));
+            assert_eq!(work.metadata()?.permissions().mode() & 0o777, 0o700);
+            let scratch = work.join(format!("part {i}/shader/cache"));
+            fs::create_dir_all(&scratch)?;
+            fs::write(scratch.join("compiled"), i.to_string())?;
+            symlink(&source, work.join("input"))?;
+            symlink(root.join("Cache"), work.join("outside"))?;
+            match i % 3 {
+                0 => {
+                    fs::write(&app, b"output")?;
+                    Ok(())
+                }
+                1 => Err(Error::other("driver failed")),
+                _ => Err(cancelled()),
+            }
+        });
+        assert!(!run.join(".build").exists());
+        assert_eq!(fs::read(&source).unwrap(), b"unchanged");
+        assert_eq!(fs::read(&keep).unwrap(), b"existing");
+        assert_eq!(fs::read(&log).unwrap(), b"progress");
+        match i % 3 {
+            0 => {
+                result.unwrap();
+                assert_eq!(fs::read(&app).unwrap(), b"output");
+            }
+            1 => assert_eq!(result.unwrap_err().to_string(), "driver failed"),
+            _ => assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted),
+        }
+    }
+}
+
+#[test]
+fn scratch_does_not_delete_a_replaced_directory_or_follow_redirects() {
+    let temp = Temp::new();
+    let root = &temp.0;
+    let run = root.join("Game");
+    fs::create_dir(&run).unwrap();
+    let moved = root.join("moved");
+    let other = root.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("file"), b"preserve").unwrap();
+    let result = with_build_storage(root, &run, false, |work| {
+        fs::rename(work, &moved)?;
+        symlink(&other, work)
+    });
+    assert!(result.is_err());
+    assert!(moved.is_dir());
+    assert!(run.join(".build").is_symlink());
+    assert_eq!(fs::read(other.join("file")).unwrap(), b"preserve");
+    assert!(
+        with_build_storage(root, &run, false, |_| -> Result<()> {
+            panic!("reused foreign folder")
+        })
+        .is_err()
+    );
+    symlink(&other, root.join("Cache")).unwrap();
+    assert!(
+        with_build_storage(root, &run, true, |_| -> Result<()> {
+            panic!("followed redirect")
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn cache_requires_an_explicit_choice_and_survives_a_later_build() {
+    let temp = Temp::new();
+    let root = &temp.0;
+    let run = root.join("Game");
+    fs::create_dir(&run).unwrap();
+    with_build_storage(root, &run, false, |_| Ok(())).unwrap();
+    assert!(!root.join("Cache").exists());
+    with_build_storage(root, &run, true, |work| {
+        assert_eq!(work, root.join("Cache"));
+        fs::write(work.join("key"), b"reusable")
+    })
+    .unwrap();
+    with_build_storage(root, &run, false, |work| {
+        assert!(!work.join("key").exists());
+        Ok(())
+    })
+    .unwrap();
+    let previous = with_build_storage(root, &run, true, |work| fs::read(work.join("key"))).unwrap();
+    assert_eq!(previous, b"reusable");
+}
+
+#[test]
+fn a_second_launcher_reports_the_locked_build_without_raw_log_text() {
+    use std::io::Write;
+    let temp = Temp::new();
+    let root = &temp.0;
+    let lock = fs::File::create(root.join("build.lock")).unwrap();
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        - 90_000;
+    let run = root.join("Games").join(ms.to_string());
+    fs::create_dir_all(&run).unwrap();
+    let mut log = fs::File::create(run.join("build.log")).unwrap();
+    writeln!(
+        log,
+        "[10:15:05] [5/7] Mac shaders · compiling: 13%, 37/300 private content"
+    )
+    .unwrap();
+    assert!(Watch::at(root).is_none());
+    lock.try_lock().unwrap();
+    let mut observer = Watch::at(root).unwrap();
+    for i in 0..240 {
+        let pct = i % 100;
+        writeln!(
+            log,
+            "[10:15:10] [5/7] Mac shaders · compiling: {pct}%, {i}/300 private content"
+        )
+        .unwrap();
+        let message = observer.status().unwrap();
+        assert!(message.contains(&format!("Stage 5 of 7  ·  {pct}% of this step")));
+        assert!(message.contains("Compiling Metal shaders"));
+        assert!(!message.contains("private"));
+    }
+    lock.unlock().unwrap();
+    assert!(observer.status().is_none());
+    assert!(Watch::at(root).is_none());
+}
+
+#[test]
+fn setup_does_not_replay_old_or_redirected_build_logs() {
+    let t = Temp::new();
+    let root = &t.0;
+    let lock = fs::File::create(root.join("build.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let run = root.join("Games/1000");
+    fs::create_dir_all(&run).unwrap();
+    let log = run.join("build.log");
+    let file = fs::File::create(&log).unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_secs(1))
+        .unwrap();
+    assert!(Watch::at(root).is_none());
+    file.try_lock().unwrap();
+    assert!(Watch::at(root).is_some());
+    file.unlock().unwrap();
+    assert!(Watch::at(root).is_none());
+    fs::remove_file(&log).unwrap();
+    symlink(root.join("build.lock"), &log).unwrap();
+    assert!(Watch::at(root).is_none());
 }
