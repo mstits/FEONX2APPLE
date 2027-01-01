@@ -85,10 +85,22 @@ d.hms = lambda secs:f'{secs}s'
 d.say, d.set_keys, d.rmtree = lambda line:mark('say',line), edit, clear
 d.build_mac_host = lambda repo,host,env,logs,g:mark('build',host,env,g.fields)
 d.boot_mac = boot
-def interrupt(source, dest):
+# Make the real final rename fail in both implementations. Python's
+# os.replace hook cannot intercept an in-process Rust file publication.
+atomic = d.atomic_text
+def interrupt(dest, text):
     assert Path(dest) == profile
-    raise OSError('fixture interruption')
-replace = d.os.replace
+    blocked = folder / 'blocked' / profile.name
+    blocked.mkdir(parents=True, exist_ok=True)
+    before = profile.read_bytes()
+    try:
+        atomic(blocked, text)
+    except IsADirectoryError as error:
+        assert Path(error.filename2) == blocked
+        assert profile.read_bytes() == before
+        assert not list(blocked.parent.glob('.game.tsv.*'))
+        raise OSError('fixture interruption') from error
+    raise AssertionError('replaced a directory with a file')
 d.rfs.source = lambda path: path/'image'
 nso_syms.load = lambda p: mark('sdk', p)
 nso_syms.defined = lambda _: {'StandardAllocator':(0x1000,4)}
@@ -166,7 +178,7 @@ for heap in (True,False):
             else: fixups.unlink(missing_ok=True)
             check, opts = d.region_check, dict(mac_only=bool((i//7)%2), aoc=Path('add on') if i%3 else None)
         fail = i in (19, 52, 180, 250)
-        if fail: d.os.replace = interrupt
+        if fail: d.atomic_text = interrupt
         try:
             g = check(root, source, patched, work, env, logs, g, **opts)
             assert not fail
@@ -176,7 +188,7 @@ for heap in (True,False):
             mark('interrupted', str(e))
             g = Profile(folder)
         finally:
-            d.os.replace = replace
+            d.atomic_text = atomic
         assert env == before and boots
         mark('result', profile.read_text(), g.fields)
         cache(g)
