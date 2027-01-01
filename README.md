@@ -83,18 +83,21 @@ Each column represents one run. Both used pipeline precompilation, reported zero
 
 **Output and storage.** The driver reported 34.8 GB for the earlier game app and 34.9 GB for the rebuild, including game data. The new arm64 runner was 569 KiB and the host executable was 15.6 MiB. We have no earlier executable sizes for comparison. The rebuild left 55.6 GiB of temporary files in the title cache. The app passed strict signature verification again after that cache was removed.
 
-**Playback on the earlier build.** The game ran with a 60 FPS cap. All eight 300-frame windows covering frames 301–2,700 reported **60.0 FPS**. The first 299 frame intervals included a **217.66 ms** stall. The table shows the range of each statistic across the following eight windows.
+**Playback.** Both builds held the 60 FPS cap in all eight 300-frame windows covering frames 301–2,700. The rebuild ran after the title cache was removed. The host took 1.61 s longer to prepare pipelines before the first frame. Both runs used 16 workers. This timing excludes macOS app verification.
 
-| Metric | Earlier M4 Max run |
-| --- | ---: |
-| Median frame interval | 16.66–16.70 ms |
-| 95th percentile frame interval | 17.44–17.58 ms |
-| Longest interval across those windows | 19.65 ms |
-| Median time from enqueue to screen | 81.7–82.1 ms |
+| M4 Max measurement | Earlier run | PR #27 |
+| --- | ---: | ---: |
+| Pipeline preparation at launch | 39.23 s | 40.84 s |
+| Longest of the first 299 frame intervals | 217.66 ms | 160.38 ms |
+| FPS in each subsequent window | 60.0 | 60.0 |
+| Median frame interval per window | 16.66–16.70 ms | 16.68–16.73 ms |
+| 95th percentile frame interval per window | 17.44–17.58 ms | 17.44–17.65 ms |
+| Longest interval across those windows | 19.65 ms | 18.96 ms |
+| Median time from enqueue to screen per window | 81.7–82.1 ms | 81.7–81.8 ms |
 
-These samples predate the rebuild. The last row measures presentation delay after a game submits a frame. No controller input time was recorded. A steady frame rate can coexist with several frames of latency. A comparison needs another run with the same scene, settings, frame cap and output resolution.
+These are short samples from the same game at the same frame cap. The scenes were not controlled. We measured no FPS gain. The last row measures presentation delay after the game submits a frame. It excludes controller input time.
 
-**Upscaling.** The host enabled MetalFX spatial scaling for larger presentation sizes and matching game shaders. The recorded presentation samples used the bilinear pass. One shader had an unsupported resource layout, so the game’s original shader ran. Measuring a MetalFX quality or frame rate change would require matched captures with the scaler on and off.
+**Upscaling.** Both runs enabled MetalFX spatial scaling for larger presentation sizes and matching game shaders. The recorded presentation samples used the bilinear pass. One shader had an unsupported resource layout, so the game’s original shader ran. Measuring a MetalFX quality or frame rate change would require matched captures with the scaler on and off.
 
 **Sharing results.** Share the commit, Mac model, display settings, cache policy and aggregate timings. Keep generated game apps private. They contain the game itself. The launcher is separate and signed locally. Build it on the target Mac. Cross-Mac game app compatibility has not been tested.
 
