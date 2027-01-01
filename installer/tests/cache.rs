@@ -16,14 +16,16 @@ sys.path[:0] = [str(tools), str(root / 'dm/tools')]
 import shader_cache
 installed = sys.argv[2] == 'installed'
 if installed:
+    import dmsh_mtlcache
     from dmsh_abi import _feo_shader as bridge
     calls = collections.Counter()
     def _feo_shader(stage, action, **fields):
-        assert stage == 'cache'
+        assert stage == ('cache_stage' if action == 'outputs' else 'cache')
         calls[action] += 1
         return bridge(stage, action, **fields)
     _feo_shader.cache_key = bridge.cache_key
     _feo_shader.cache_chain = bridge.cache_chain
+    _feo_shader.mtlcache = bridge.mtlcache
 
 source = (tools / 'dmsh_build.py').read_text()
 ast.parse(source)
@@ -156,6 +158,7 @@ fn shader_cache_artifacts() -> Result<()> {
         (".feo-shader", "dm/mac/libfeo_shader.dylib"),
         (".feo-shader-abi", "dm/gfx/tools/dmsh_abi.py"),
         (".feo-shader-batch", "dm/gfx/tools/dmsh_build.py"),
+        (".feo-shader-mtlcache", "dm/gfx/tools/dmsh_mtlcache.py"),
     ])?;
     let reference = run(&h, "reference")?;
     let installed = run(&h, "installed")?;

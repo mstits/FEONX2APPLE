@@ -100,6 +100,17 @@ enum Request {
     Selection(Box<crate::driver_selection::Request>),
     Siblings(Box<crate::driver_siblings::Request>),
     Ue(Box<crate::driver_ue::Request>),
+    Process(Box<crate::driver_process::Request>),
+    Hostplan(Box<crate::driver_hostplan::Request>),
+    Splitops(Box<crate::driver_splitops::Request>),
+    Compileplan(Box<crate::driver_compileplan::Request>),
+    Captureplan(Box<crate::driver_captureplan::Request>),
+    Profileplan(Box<crate::driver_profileplan::Request>),
+    Language(crate::driver_local::Language),
+    Manifest {
+        action: String,
+        request: Value,
+    },
     Versions(Value),
     Library {
         job: Box<crate::driver_lib::Job<NoSplit>>,
@@ -191,6 +202,18 @@ impl Graphics {
 
 #[derive(Deserialize)]
 struct Pipeline {
+    #[serde(default)]
+    output_file: bool,
+    #[serde(default)]
+    patches: bool,
+    #[serde(default)]
+    glcap: bool,
+    #[serde(default)]
+    vkcap: bool,
+    #[serde(default)]
+    dlc: bool,
+    #[serde(default)]
+    raw_input: bool,
     app: u64,
     pack: bool,
     child: bool,
@@ -263,6 +286,12 @@ impl Pipeline {
             (false, false) => "run",
         };
         Ok(json!({
+            "inputs": {
+                "seed":self.seed, "resplit":self.resplit, "output_file":self.output_file,
+                "patches":self.patches, "glslc":self.glslc, "glcap":self.glcap, "vkcap":self.vkcap,
+                "uedec":self.uedec,"dlc":self.dlc,"seen":self.seen, "nvn":nvn, "raw_input":self.raw_input
+            },
+            "initial":{"hybrid":self.hybrid, "wanted":self.gl_want, "decoder":decoder},
             "bundle":bundle, "update":update, "output":output,
             "own":own, "heap":self.provisional && self.heap, "regions":own && self.regions,
             "capture_gl":own && !self.gl_want, "probe_gl":own && self.glslc && !self.hybrid,
@@ -390,6 +419,10 @@ fn plan(bytes: &[u8]) -> Result<Value> {
         Request::Graphics(g) => g.plan(),
         Request::Pipeline(p) => p.plan(),
         Request::Cli(request) => request.plan(),
+        Request::Language(request) => request.plan(),
+        Request::Manifest { action, request } => {
+            crate::driver_local::manifest(&action, &request, bytes.len())
+        }
         Request::Main(request) => request.plan(),
         Request::Mac(request) => request.plan(),
         Request::DriverStep(step) => step.advance(),
@@ -407,6 +440,12 @@ fn plan(bytes: &[u8]) -> Result<Value> {
         Request::Selection(request) => request.plan(),
         Request::Siblings(request) => request.plan(),
         Request::Ue(request) => request.plan(),
+        Request::Profileplan(request) => request.plan(),
+        Request::Captureplan(request) => request.plan(),
+        Request::Compileplan(request) => request.plan(),
+        Request::Splitops(request) => request.plan(),
+        Request::Hostplan(request) => request.plan(),
+        Request::Process(request) => request.plan(),
         Request::Versions(request) => {
             // The bridge injects one additional field into the CLI payload.
             let bound = crate::versions::LIMIT + br#""stage": "versions", "#.len() as u64;
@@ -447,7 +486,8 @@ pub(crate) fn reply(build: impl FnOnce() -> Result<Value> + std::panic::UnwindSa
 }
 
 /// # Safety
-/// Pass only null or a live, unmodified result of feo_driver_build or feo_driver_formats.
+/// Pass only null or a live, unmodified result of feo_driver_build,
+/// feo_profile_headers, feo_driver_shader_rows or feo_driver_formats.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn feo_driver_build_free(value: *mut c_char) {
     if !value.is_null() {

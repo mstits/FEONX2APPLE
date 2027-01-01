@@ -8,14 +8,7 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
             "def set_keys(",
             "\nCHAIN_H = ",
             r#"def _mac_manifest(action, **request):
-    try:
-        proc = subprocess.run([_FEO_PACK, 'mac-manifest', action],
-                              input=json.dumps(request, default=os.fspath, separators=(',', ':')),
-                              capture_output=True, encoding='utf-8', errors='replace')
-    except OSError as e: raise BuildError(str(e)) from e
-    if proc.returncode: raise BuildError(proc.stderr.strip().removeprefix('Error: ') or 'Mac manifest failed')
-    try: return json.loads(proc.stdout)
-    except ValueError as e: raise BuildError('Invalid Mac manifest response') from e
+    return _driver_plan('manifest', action=action, request=request)
 
 
 def set_keys(g, changes, section, edit=None):

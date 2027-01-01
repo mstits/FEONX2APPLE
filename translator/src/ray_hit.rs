@@ -1384,7 +1384,7 @@ pub unsafe extern "C" fn feo_ryu_ray_hit(
 // RayTracingDriver.Emit builds one scheduler for all native entries. Retain
 // the dispatch plan from ray_control and emit ordinary Ryujinx IR, including
 // every bounds, fault and tag check, in a single program-sized batch.
-mod driver {
+pub(super) mod driver {
     use super::{
         ADD, AND, BR_FALSE, BR_TRUE, CALL, EQ, GLOBAL, LOAD, LOCAL, LT_U32, MUL, NE, OR, RETURN,
         SELECT, SHR_U32, STORE,

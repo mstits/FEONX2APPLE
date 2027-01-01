@@ -3,6 +3,7 @@
 //! Ryujinx.Graphics.Shader/Decoders/{Decoder,Block,InstOp,InstDecoders}.cs.
 //! Copyright (c) Ryujinx Team and Contributors, Copyright (c) 2026 seedds.
 
+use crate::decode_graph::{self, Scan, block_flags};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 // InstName and InstProps are pinned with the table that supplies both.
@@ -25,6 +26,7 @@ const RD2: u16 = 2;
 const RB: u16 = 1 << 3;
 const IB: u16 = 1 << 5;
 const TEX: u16 = 1 << 12;
+const TEX_B: u16 = 1 << 13;
 const BRANCH: u16 = 1 << 14;
 const SLOTS: usize = 1 << 14;
 
@@ -237,7 +239,7 @@ impl Function {
         Ok(())
     }
 
-    fn fill(&mut self, image: &Image<'_>, id: usize) -> Result<(), Error> {
+    fn fill(&mut self, image: &Image<'_>, id: usize, scan: &mut Scan<'_>) -> Result<(), Error> {
         let start = self.blocks[id].addr;
         if let Some((_, &left)) = self.sorted.range(..start).next_back()
             && start < self.blocks[left].end
@@ -256,6 +258,10 @@ impl Function {
                 continue;
             }
             let op = image.op(pc)?;
+            // Discovery order is authoritative for patch attributes. A later
+            // split moves existing instructions without revisiting them.
+            let meta = u64::from(op.name) | u64::from(op.props & TEX_B);
+            scan.usage.maxwell(scan.stage, [op.raw, meta], scan.outputs);
             if let Some(pop) = op.pop() {
                 let target = self.enqueue(op.target());
                 self.blocks[id].pushes.push(Push { pc, target, pop });
@@ -517,13 +523,18 @@ impl Function {
         changed
     }
 
-    fn decode(image: &Image<'_>, entry: u64, reads: &mut Reads) -> Result<Self, Error> {
+    fn decode(
+        image: &Image<'_>,
+        entry: u64,
+        reads: &mut Reads,
+        scan: &mut Scan<'_>,
+    ) -> Result<Self, Error> {
         let mut f = Self::default();
         f.enqueue(entry);
         let mut id = 0;
         loop {
             while id < f.blocks.len() {
-                f.fill(image, id)?;
+                f.fill(image, id, scan)?;
                 f.sorted.insert(f.blocks[id].addr, id);
                 id += 1;
             }
@@ -535,7 +546,7 @@ impl Function {
         }
     }
 
-    fn write(&self, out: &mut Vec<u64>) {
+    fn write(&self, out: &mut Vec<u64>) -> Result<(), Error> {
         out.push(self.callers.len() as u64);
         out.extend(self.callers.iter().map(|&id| id as u64));
         out.push(self.blocks.len() as u64);
@@ -544,8 +555,8 @@ impl Function {
             indices[id] = n as u64;
             out.push(addr);
         }
-        // Emit split fragments together, preserving first-seen attribute
-        // order for the batched feature pass on the managed side.
+        // Preserve the original scan order when publishing split fragments.
+        let mut pushes = HashMap::new();
         let mut order: Vec<_> = (0..self.blocks.len()).collect();
         order.sort_unstable_by_key(|&id| (self.blocks[id].order, self.blocks[id].addr));
         for id in order {
@@ -554,8 +565,25 @@ impl Function {
                 indices[id],
                 b.end,
                 b.ops.first().map_or(0, |op| op.pc),
-                b.ops.len() as u64,
+                block_flags(b.ops.len(), b.has_next(), b.pushes.len()),
             ]);
+            // Publish op indices only for stack pushes. Resolve sync links
+            // after all split fragments have their final sorted identities.
+            if !b.pushes.is_empty() {
+                for (i, op) in b.ops.iter().enumerate() {
+                    if op.pop().is_some() {
+                        out.push(i as u64);
+                    }
+                }
+                for (i, push) in b.pushes.iter().enumerate() {
+                    if pushes
+                        .insert(push.pc, (indices[id] << 32) | i as u64)
+                        .is_some()
+                    {
+                        return Err(Error::Input);
+                    }
+                }
+            }
             for edges in [&b.pred, &b.succ] {
                 out.push(edges.len() as u64);
                 out.extend(edges.iter().map(|&to| indices[to]));
@@ -563,18 +591,20 @@ impl Function {
         }
         out.push(self.links.len() as u64);
         for &(pc, id) in &self.links {
-            out.extend([pc, indices[id]]);
+            let push = *pushes.get(&pc).ok_or(Error::Input)?;
+            out.extend([push, indices[id]]);
         }
+        Ok(())
     }
 }
 
-fn decode(image: &Image<'_>) -> Result<Vec<u64>, Error> {
+fn decode(image: &Image<'_>, scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
     let mut reads = Reads::default();
     let mut keys = vec![0];
     let mut ids = HashMap::from([(0, 0)]);
     let mut functions = Vec::new();
     while let Some(&entry) = keys.get(functions.len()) {
-        let f = Function::decode(image, entry, &mut reads)?;
+        let f = Function::decode(image, entry, &mut reads, scan)?;
         for &addr in &f.calls {
             ids.entry(addr).or_insert_with(|| {
                 keys.push(addr);
@@ -598,76 +628,24 @@ fn decode(image: &Image<'_>) -> Result<Vec<u64>, Error> {
     out.push(keys.len() as u64);
     out.extend(keys);
     for f in functions {
-        f.write(&mut out);
+        f.write(&mut out)?;
     }
     Ok(out)
 }
 
-unsafe fn input<'a, T>(ptr: *const T, len: i32) -> Result<&'a [T], Error> {
-    if len == 0 {
-        return Ok(&[]);
-    }
-    if len < 0 || ptr.is_null() || !ptr.is_aligned() {
-        return Err(Error::Input);
-    }
-    // SAFETY: The ABI supplies a pinned nonempty array with i32 length.
-    // All element sizes here fit within isize bytes on arm64.
-    Ok(unsafe { std::slice::from_raw_parts(ptr, len as usize) })
-}
-
-/// Return the required graph length in u64 words. Leave a short span untouched.
-///
-/// # Safety
-/// The caller pins code, constants, dispatch slots and metadata for the
-/// duration of the call, and supplies a disjoint writable output span.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn feo_ryu_decode_cfg(
-    code: *const u8,
-    code_len: i32,
-    start: u64,
-    constants: *const u8,
-    constant_len: i32,
-    slots: *const u16,
-    slot_count: i32,
-    rows: *const u32,
-    row_count: i32,
-    output: *mut u64,
-    capacity: i32,
-) -> i32 {
-    if slot_count != SLOTS as i32
-        || row_count <= 0
-        || capacity < 0
-        || (capacity != 0 && (output.is_null() || !output.is_aligned()))
-    {
-        return Error::Input as i32;
-    }
-    let result = (|| {
-        // SAFETY: The caller pins the four read-only inputs.
-        let (code, constants, slots, rows) = unsafe {
-            (
-                input(code, code_len)?,
-                input(constants, constant_len)?,
-                input(slots, slot_count)?,
-                input(rows, row_count)?,
-            )
-        };
-        decode(&Image {
-            code,
-            start,
-            constants,
-            slots: slots.try_into().map_err(|_| Error::Input)?,
-            rows,
-        })
-    })();
-    let words = match result {
-        Ok(words) => words,
-        Err(error) => return error as i32,
+pub(super) fn graph(
+    input: decode_graph::Image<'_>,
+    rows: &[u32],
+    scan: &mut Scan<'_>,
+) -> Result<Vec<u64>, i32> {
+    let image = Image {
+        code: input.code,
+        start: input.start,
+        constants: input.constants,
+        slots: input.slots.try_into().map_err(|_| Error::Input as i32)?,
+        rows,
     };
-    if words.len() <= capacity as usize {
-        // SAFETY: The caller's separate span has space for all graph words.
-        unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), output, words.len()) };
-    }
-    i32::try_from(words.len()).unwrap_or(Error::Input as i32)
+    decode(&image, scan).map_err(|err| err as i32)
 }
 
 #[cfg(test)]
@@ -717,7 +695,7 @@ mod tests {
         fn run(&self, code: &[u64], start: u64, cb: &[u8], out: &mut [u64]) -> i32 {
             // SAFETY: All buffers are disjoint and live through the call.
             unsafe {
-                feo_ryu_decode_cfg(
+                decode_graph::feo_ryu_decode_graph(
                     code.as_ptr().cast(),
                     size_of_val(code) as i32,
                     start,
@@ -727,6 +705,12 @@ mod tests {
                     SLOTS as i32,
                     self.rows.as_ptr(),
                     self.rows.len() as i32,
+                    null(),
+                    0,
+                    null(),
+                    0,
+                    0,
+                    0,
                     out.as_mut_ptr(),
                     out.len() as i32,
                 )
@@ -763,12 +747,17 @@ mod tests {
                     1,
                     0,
                     0, // self predecessor, self successor, no sync
+                    0,
+                    0,
+                    0,
+                    0,
+                    0, // empty feature and attribute sets
                 ];
-                let mut output = [u64::MAX; 16];
-                for cap in [0, 15, 16] {
+                let mut output = [u64::MAX; 21];
+                for cap in [0, 20, 21] {
                     let n = fixture.run(&code, offset as u64 * 8, &[], &mut output[..cap]);
-                    assert_eq!(n, 16);
-                    assert_eq!(output, if cap < 16 { [u64::MAX; 16] } else { expected });
+                    assert_eq!(n, 21);
+                    assert_eq!(output, if cap < 21 { [u64::MAX; 21] } else { expected });
                 }
             }
         }
@@ -779,8 +768,50 @@ mod tests {
         let fixture = Fixture::new();
         let code = [0, PUSH | relative(1, 5), POP ^ (7 << 16), POP, 0, EXIT_OP];
         let expected = [
-            0, 0, 1, 0, 0, 3, 0, 24, 40, 0, 24, 8, 2, 0, 2, 1, 2, 2, 48, 40, 1, 2, 0, 1, 0, 1, 32,
-            24, 1, 1, 0, 1, 2, 2, 8, 0, 8, 1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            3,
+            0,
+            24,
+            40,
+            0,
+            24,
+            8,
+            0x3_0000_0002,
+            0,
+            0,
+            2,
+            1,
+            2, // one push at op 0, fallthrough
+            2,
+            48,
+            40,
+            1,
+            2,
+            0,
+            1,
+            0,
+            1,
+            32,
+            24,
+            1,
+            1,
+            0,
+            1,
+            2,
+            2,
+            0,
+            0,
+            0,
+            1, // two consumers of block 0's first push
+            0,
+            0,
+            0,
+            0,
+            0,
         ];
         let mut output = [0; 64];
         let n = fixture.run(&code, 0, &[], &mut output);
@@ -841,7 +872,7 @@ mod tests {
         for (size, slots, capacity) in [(-1, SLOTS, 8), (1, SLOTS, 8), (0, 0, 8), (0, SLOTS, -1)] {
             // SAFETY: Null is rejected for every nonempty input before slicing.
             let n = unsafe {
-                feo_ryu_decode_cfg(
+                decode_graph::feo_ryu_decode_graph(
                     null(),
                     size,
                     0,
@@ -851,6 +882,12 @@ mod tests {
                     slots as i32,
                     fixture.rows.as_ptr(),
                     fixture.rows.len() as i32,
+                    null(),
+                    0,
+                    null(),
+                    0,
+                    0,
+                    0,
                     output.as_mut_ptr(),
                     capacity,
                 )

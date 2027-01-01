@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Maxwell texture source ordering, destination routing and surface lowering.
+//! Maxwell and Ampere texture operand scheduling and surface lowering.
+//! Ampere scratch operands follow Instructions/InstEmitAmpereMem.cs.
 //! Adapted from Ryujinx.Graphics.Shader Instructions/InstEmit{Texture,Surface}.cs.
 //! Copyright (c) Ryujinx Team and Contributors.
 
@@ -45,14 +46,19 @@ const TXQ: u32 = 278;
 const TXQ_B: u32 = 279;
 
 // Texture plan header: action, sampler, flags, handle, mask/query, argument
-// count, instruction count, destination count. A zero or negative action
-// alone means discard or log an invalid compact target.
-const SAMPLE: i32 = 1;
-const PACK: i32 = 2;
-const LOD: i32 = 3;
-const SIZE: i32 = 4;
-const SAMPLES: i32 = 5;
-const BAD_QUERY: i32 = 6;
+// count, instruction count, destination count. A single-word record
+// means discard or log an invalid compact target. A bad query still needs
+// its source reads. Destinations use 8 register bits, a local flag, then
+// a signed query component. Optional post-writes use a 16-bit source index
+// above the register, discard and half-packing bits.
+// Pinned IntermediateRepresentation/Instruction.cs.
+const SAMPLE: i32 = 116;
+const LOD: i32 = 80;
+const SIZE: i32 = 118;
+const SAMPLES: i32 = 117;
+const BAD_QUERY: i32 = -3;
+const LOCAL: i32 = 256;
+const PACK: i32 = 512;
 const HEADER: usize = 8;
 
 #[derive(Clone, Copy)]
@@ -77,6 +83,21 @@ const CONSTANT: i32 = 1;
 const HOLD: i32 = 2;
 const EXTRACT: i32 = 4;
 const MASK16: i32 = 6;
+const UNIFORM_HANDLE: i32 = 7;
+const METADATA: i32 = 8;
+const PROBE: i32 = 9;
+const RECORD: i32 = 10;
+const ZERO: i32 = 0xffff;
+
+fn register(index: i32) -> i32 {
+    if index > RZ { ZERO } else { index }
+}
+
+// A descriptor probe is conditional on the sampler still being 'from'.
+// A successful transition drops the trailing dummy argument(s).
+fn probe(from: i32, to: i32, drop: i32) -> i32 {
+    (PROBE << 24) | (from << 16) | (drop << 8) | to
+}
 
 struct Sources<'a> {
     out: &'a mut Vec<i32>,
@@ -109,21 +130,21 @@ impl<'a> Sources<'a> {
     }
 
     fn read_a(&mut self) {
-        self.put(COPY, self.a);
+        self.put(COPY, register(self.a));
         self.a += 1;
     }
 
     fn read_b(&mut self) {
-        self.put(COPY, self.b);
+        self.put(COPY, register(self.b));
         self.b += 1;
     }
 
     fn defer(&mut self, from_a: bool) -> usize {
-        let register = if from_a { &mut self.a } else { &mut self.b };
+        let reg = if from_a { &mut self.a } else { &mut self.b };
         let index = self.out.len();
         // Slot 255 means read without attaching it to the texture.
-        self.out.push((255 << 16) | *register);
-        *register += 1;
+        self.out.push((255 << 16) | register(*reg));
+        *reg += 1;
         index
     }
 
@@ -133,9 +154,9 @@ impl<'a> Sources<'a> {
     }
 
     fn hold(&mut self, from_a: bool, bank: i32) {
-        let register = if from_a { &mut self.a } else { &mut self.b };
-        self.out.push(((HOLD + bank) << 24) | *register);
-        *register += 1;
+        let reg = if from_a { &mut self.a } else { &mut self.b };
+        self.out.push(((HOLD + bank) << 24) | register(*reg));
+        *reg += 1;
     }
 
     fn extract(&mut self, bank: i32, bit: i32, width: i32) {
@@ -143,6 +164,9 @@ impl<'a> Sources<'a> {
     }
 
     fn header(&mut self, action: i32, ty: i32, flags: i32, handle: i32, mask: i32) {
+        if flags & ROW_WRAP != 0 {
+            self.out.push(RECORD << 24);
+        }
         let commands = self.out.len() - self.start - HEADER;
         self.out[self.start..self.start + HEADER].copy_from_slice(&[
             action,
@@ -163,13 +187,14 @@ impl<'a> Sources<'a> {
             }
             let channel = match action {
                 SAMPLE => Some(0),
-                LOD => Some(component ^ 1),
+                LOD if component < 2 => Some(component ^ 1),
+                LOD => Some(-2), // unsupported, emit comment before the zero
                 SIZE => Some(component),
                 SAMPLES if component == 2 => Some(0),
                 _ => None,
             };
             if let Some(channel) = channel {
-                self.out.push(dest | (channel << 8));
+                self.out.push(dest | (channel << 9));
                 self.out[self.start + 7] += 1;
             }
             dest += 1;
@@ -206,6 +231,9 @@ fn texture(row: u32, op: Bits, out: &mut Vec<i32>) {
         } else {
             D2
         };
+        if !bindless {
+            src.out.push(METADATA << 24);
+        }
         src.header(action, ty, flags, handle, query);
         src.outputs(action, mask, dest);
         return;
@@ -250,6 +278,7 @@ fn texture(row: u32, op: Bits, out: &mut Vec<i32>) {
                 // The live descriptor chooses a buffer or a 16384-wide
                 // texture. RowWrap marks this deferred decision.
                 flags |= ROW_WRAP;
+                src.out.push(probe(D2, BUFFER, 2));
             }
         }
     }
@@ -419,7 +448,7 @@ fn compact(row: u32, op: Bits, out: &mut Vec<i32>) {
             flags |= OFFSET;
         }
         if depth {
-            src.out.push((compare << 16) | src.b);
+            src.out.push((compare << 16) | register(src.b));
             ty |= SHADOW;
         } else {
             src.put(CONSTANT, op.get(52, 2));
@@ -427,6 +456,9 @@ fn compact(row: u32, op: Bits, out: &mut Vec<i32>) {
     } else if fetch {
         match target {
             0 | 1 => {
+                if target == 0 {
+                    src.out.push(probe(D2, BUFFER, 2));
+                }
                 src.read_a();
                 src.zero();
                 if target == 0 {
@@ -499,17 +531,13 @@ fn compact(row: u32, op: Bits, out: &mut Vec<i32>) {
         [7, 11, 13, 14, 15, 0, 0, 0][select]
     };
     let half = matches!(row, TEXS_HALF | TLDS_HALF | TLD4S_HALF);
-    src.header(
-        if half { PACK } else { SAMPLE },
-        ty,
-        flags,
-        op.get(36, 13),
-        mask,
-    );
+    src.header(SAMPLE, ty, flags, op.get(36, 13), mask);
     let n = mask.count_ones() as i32;
     src.out[src.start + 7] = n;
     if half {
-        src.out.extend(rd);
+        src.out.extend(std::iter::repeat_n(LOCAL, n as usize));
+        // Both writes are emitted, even if a pair has no source lanes.
+        src.out.extend([PACK | rd[0], PACK | rd[1] | (2 << 16)]);
     } else {
         for i in 0..n {
             src.out.push((rd[i as usize / 2] + (i & 1)).min(RZ));
@@ -517,12 +545,103 @@ fn compact(row: u32, op: Bits, out: &mut Vec<i32>) {
     }
 }
 
+/// Lower Ampere's logical sources into the same ordered instructions as
+/// Maxwell. Keep the existing 4-word handle prefix and early form failures.
+/// At most 11 physical reads (TXD), 18 source selectors (cube array
+/// gather with four offsets), 4 query channels and 4 writes follow the
+/// 11-word header. The temporary fits in a fixed stack buffer.
+pub(crate) fn ampere_texture(start: usize, words: &mut Vec<i32>) {
+    let raw = &words[start..];
+    if raw[0] < 0 {
+        return;
+    }
+    let mut scratch = [0; 11 + 11 + 18 + 4 + 4];
+    let p = &mut scratch[..raw.len()];
+    p.copy_from_slice(raw);
+    words.truncate(start + 4);
+    let inst = match p[0] {
+        0 => SAMPLE,
+        1 => LOD,
+        2 => SIZE,
+        3 => SAMPLES,
+        _ => BAD_QUERY,
+    };
+    let mut ty = p[4];
+    let flags = p[5];
+    let mut src = Sources::new(Bits(0), words);
+    if p[0] >= 2 {
+        if flags & BINDLESS == 0 {
+            src.out.push(METADATA << 24);
+        } else {
+            ty = D2;
+        }
+    }
+
+    // Reserve each physical read in issue order. The selectors below attach
+    // a destination slot or turn that read into a packed offset source.
+    let base = src.out.len();
+    let selectors = 11 + p[7] as usize;
+    for &reg in &p[11..selectors] {
+        let reg = if reg == RZ { ZERO } else { reg };
+        src.out.push((255 << 16) | reg);
+    }
+    if flags & ROW_WRAP != 0 {
+        // Ampere queries after reading the registers. The two successful
+        // probes remove Y padding then the explicit zero level.
+        src.out.extend([probe(D2, 1, 1), probe(1, BUFFER, 1)]);
+    }
+    let mut first_packed = None;
+    let end = selectors + p[8] as usize;
+    for &selector in &p[selectors..end] {
+        if selector == -5 {
+            src.put(UNIFORM_HANDLE, 0);
+        } else if selector < 0 {
+            src.put(CONSTANT, !selector);
+        } else {
+            let index = base + (selector & 255) as usize;
+            let width = selector >> 16;
+            if width == 0 {
+                src.attach(index);
+            } else {
+                let bank = i32::from(*first_packed.get_or_insert(index) != index);
+                src.out[index] = ((HOLD + bank) << 24) | (src.out[index] & 0xffff);
+                if width == 1 {
+                    src.put(MASK16, 0);
+                } else {
+                    src.extract(bank, (selector >> 8) & 255, width);
+                }
+            }
+        }
+    }
+    let mask = if inst == BAD_QUERY { p[0] - 2 } else { p[6] };
+    src.header(inst, ty, flags, 0, mask);
+    src.out[src.start + 7] = p[9];
+    let writes = p.len() - p[10] as usize;
+    if inst == SAMPLE {
+        src.out.extend(std::iter::repeat_n(LOCAL, p[9] as usize));
+    } else {
+        for &channel in &p[end..writes] {
+            src.out.push(LOCAL | (channel << 9));
+        }
+    }
+    for (i, &dest) in p[writes..].iter().enumerate() {
+        let index = i as i32;
+        if dest < 0 {
+            // Pack before discarding a write beyond RZ.
+            let target = if !dest >= RZ { LOCAL } else { !dest };
+            src.out.push(PACK | target | (index << 17));
+        } else if dest < RZ {
+            src.out.push(dest | (index << 16));
+        }
+    }
+}
+
 // Surface loads and stores, atomics and reductions share one layout with
 // Ampere. Resolve metadata, Metal enablement and RT callbacks at emission.
-const LOAD: i32 = 1;
-const STORE: i32 = 2;
-const ATOMIC: i32 = 3;
-const REDUCE: i32 = 4;
+const LOAD: i32 = 75;
+const STORE: i32 = 76;
+const ATOMIC: i32 = 77;
+const REDUCE: i32 = -1;
 const DISCARD_RESULT: i32 = 1 << 22;
 const PREDICATE_RESULT: i32 = 1 << 24;
 
@@ -621,27 +740,54 @@ impl Surface {
         } else {
             count
         };
-        // ApplySurface consumes shape (argument count plus bit 8 to insert
-        // Y=0), byte shift, data count, extension and Metal policy after
-        // the register indices. Preserve raw fields for diagnostics.
+        // The source stream interleaves reads with descriptor queries (-1)
+        // and byte-address conversion (-2 - shift). Atomic source reads
+        // follow the descriptor, whereas formatted stores read data first.
+        let x = i32::from(self.handle_reg >= 0);
+        let lanes = coords & 255;
+        let input = if self.kind == LOAD { 0 } else { count };
+        let atomic = matches!(self.kind, ATOMIC | REDUCE);
+        let rt = self.channels.is_some() && matches!(mask, 1 | 3 | 15);
         out.extend([
-            self.kind,
+            if atomic { ATOMIC } else { self.kind },
             ty,
             flags,
             format,
             mask,
-            self.dest,
-            self.coord,
-            self.value,
-            self.handle_reg,
-            coords,
-            if self.byte_address { shift } else { -1 },
+            if self.kind == REDUCE { -1 } else { self.dest },
+            x + lanes + input,
+            i32::from(rt),
+            x,
             count,
             extend,
             metal,
             self.dim | (self.op << 8),
             self.handle,
         ]);
+        if self.handle_reg >= 0 {
+            out.push(self.handle_reg);
+        }
+        let mut coord = self.coord;
+        for i in 0..lanes {
+            if i == 1 && coords & 256 != 0 {
+                out.push(ZERO);
+            } else {
+                out.push(register(coord));
+                coord += 1;
+            }
+        }
+        if self.byte_address {
+            out.push(-2 - shift);
+        }
+        if atomic {
+            out.push(-1);
+        }
+        for i in 0..input + i32::from(metal == 3) {
+            out.push(register(self.value + i));
+        }
+        if !atomic {
+            out.push(-1);
+        }
     }
 }
 
@@ -686,7 +832,7 @@ fn maxwell_surface(row: u32, op: Bits, out: &mut Vec<i32>) {
     .append(out);
 }
 
-/// Append the same 16-word surface record after Ampere's form checks and
+/// Append the surface source stream after Ampere's form checks and
 /// handle plan. The emitter supplies the remapped handle and cbuf slot.
 pub(crate) fn ampere_surface(lo: u64, hi: u64, words: &mut Vec<i32>) {
     let lo = Bits(lo);
@@ -768,8 +914,10 @@ mod tests {
                     let channels = (0..4).filter(|i| mask & (1 << i) != 0);
                     for (rd, channel) in (dest..255).zip(channels) {
                         match query {
-                            0 => outputs.push(rd as i32 | ((channel ^ 1) << 8)),
-                            1 => outputs.push(rd as i32 | (channel << 8)),
+                            0 => outputs.push(
+                                rd as i32 | ((if channel < 2 { channel ^ 1 } else { -2 }) << 9),
+                            ),
+                            1 => outputs.push(rd as i32 | (channel << 9)),
                             2 if channel == 2 => outputs.push(rd as i32),
                             _ => {}
                         }
@@ -809,11 +957,13 @@ mod tests {
                 0,
                 1,
                 3,
-                3,
+                5,
                 1,
+                probe(D2, BUFFER, 2),
                 12,
                 0x1010000,
                 0x1020000,
+                RECORD << 24,
                 0
             ]
         );
@@ -825,7 +975,7 @@ mod tests {
         let p = maxwell(TLD4S_HALF, lo);
         assert_eq!(
             &p[..HEADER],
-            [PACK, D2 | SHADOW, GATHER | OFFSET, 0, 15, 5, 6, 4]
+            [SAMPLE, D2 | SHADOW, GATHER | OFFSET, 0, 15, 5, 6, 4]
         );
         assert_eq!(
             &p[HEADER..],
@@ -836,8 +986,12 @@ mod tests {
                 (EXTRACT << 24) | (3 << 16) | 0x600,
                 (EXTRACT << 24) | (4 << 16) | 0x608,
                 (2 << 16) | 21,
-                7,
-                15
+                LOCAL,
+                LOCAL,
+                LOCAL,
+                LOCAL,
+                PACK | 7,
+                PACK | (2 << 16) | 15
             ]
         );
     }
@@ -850,9 +1004,9 @@ mod tests {
                     let lo = rd | op << 29 | dim << 33 | 2 << 51;
                     let allowed = rd == 255 && (op == 1 || op == 2) && (3..=5).contains(&dim);
                     let p = maxwell(246, lo);
-                    assert_eq!(p[13], if allowed { 3 } else { 2 });
+                    assert_eq!(p[11], if allowed { 3 } else { 2 });
                     assert_eq!(p[2] & DISCARD_RESULT != 0, rd == 255);
-                    assert_eq!(p[14], (dim | op << 8) as i32);
+                    assert_eq!(p[12], (dim | op << 8) as i32);
                 }
             }
         }
@@ -864,9 +1018,9 @@ mod tests {
             let p = maxwell(251, 253 | size << 20 | 1 << 23 | 1 << 24);
             assert_eq!(p[2], COHERENT);
             assert_eq!(p[4], [1, 1, 1, 1, 1, 3, 15, 15][size as usize]);
-            assert_eq!(p[10], [0, 0, 1, 1, 2, 3, 4, 4][size as usize]);
-            assert_eq!(p[11], if size <= 4 { 1 } else { 2 });
-            assert_eq!(p[12], [255, -8, 65535, -16, 0, 0, 0, 0][size as usize]);
+            assert_eq!(-2 - p[16], [0, 0, 1, 1, 2, 3, 4, 4][size as usize]);
+            assert_eq!(p[9], if size <= 4 { 1 } else { 2 });
+            assert_eq!(p[10], [255, -8, 65535, -16, 0, 0, 0, 0][size as usize]);
         }
     }
 
@@ -886,23 +1040,119 @@ mod tests {
                 -1,
                 15,
                 253,
-                0,
-                0,
-                319,
-                3,
-                -1,
+                4,
+                1,
+                1,
                 2,
                 0,
                 0,
                 4,
-                0
+                0,
+                319,
+                0,
+                1,
+                2,
+                -1
             ]
         );
         p.clear();
         ampere_surface(0x3a0 | 3 << 61, 41 | 2 << 9 | 1 << 23, &mut p);
         assert_eq!(p[0], ATOMIC);
         assert_eq!(p[2], BINDLESS | DISCARD_RESULT | (1 << 16));
-        assert_eq!((p[5], p[8], p[13]), (RZ, 41, 3));
+        assert_eq!((p[5], p[14], p[11]), (RZ, 41, 3));
+    }
+
+    #[test]
+    fn ampere_descriptor_probes_follow_reads_and_preserve_early_failures() {
+        let mut p = vec![
+            42,
+            0,
+            -1,
+            2,
+            12,
+            D2,
+            INTEGER | LEVEL | ROW_WRAP,
+            15,
+            1,
+            3,
+            4,
+            2,
+            4,
+            0,
+            -1,
+            -1,
+            !254,
+            !255,
+        ];
+        ampere_texture(1, &mut p);
+        assert_eq!(&p[..5], [42, 0, -1, 2, 12]);
+        let t = &p[5..];
+        assert_eq!(
+            &t[..8],
+            [SAMPLE, D2, INTEGER | LEVEL | ROW_WRAP, 0, 15, 3, 6, 4]
+        );
+        assert_eq!(
+            &t[8..14],
+            [
+                4,
+                probe(D2, 1, 1),
+                probe(1, BUFFER, 1),
+                (CONSTANT << 24) | (1 << 16),
+                (CONSTANT << 24) | (2 << 16),
+                RECORD << 24
+            ]
+        );
+        assert_eq!(
+            &t[14..],
+            [
+                LOCAL,
+                LOCAL,
+                LOCAL,
+                LOCAL,
+                PACK | 254,
+                PACK | LOCAL | (2 << 16)
+            ]
+        );
+        for error in -6..=-1 {
+            let mut p = vec![88, error, 63, 1];
+            let saved = p.clone();
+            ampere_texture(1, &mut p);
+            assert_eq!(p, saved);
+        }
+    }
+
+    #[test]
+    fn ampere_unbound_queries_read_urz_then_zero_and_use_local_channels() {
+        let mut p = vec![
+            3, 63, -1, 0, CUBE, BINDLESS, 5, 1, 2, 2, 2, RZ, -5, 0, -1, 0, 254, 255,
+        ];
+        ampere_texture(0, &mut p);
+        let t = &p[4..];
+        assert_eq!(&t[..8], [SAMPLES, D2, BINDLESS, 0, 5, 2, 2, 2]);
+        assert_eq!(
+            &t[8..],
+            [
+                (1 << 16) | ZERO,
+                UNIFORM_HANDLE << 24,
+                LOCAL | (-1 << 9),
+                LOCAL,
+                254
+            ]
+        );
+    }
+
+    #[test]
+    fn surface_store_resolves_the_descriptor_after_all_data_reads() {
+        // 1D array store: GPR handle, X, Y padding, array index, shift,
+        // then four data reads including RZ and the literal zero beyond it.
+        let p = maxwell(
+            256,
+            253 | (254 << 8) | (6 << 20) | (1 << 23) | (2 << 33) | (39 << 39),
+        );
+        assert_eq!(p[6], 8);
+        assert_eq!(&p[14..], [39, 254, ZERO, 255, -6, 253, 254, 255, ZERO, -1]);
+        let p = maxwell(246, 1 | (4 << 8) | (8 << 20) | (1 << 28) | (3 << 33));
+        assert_eq!(&p[14..], [4, 5, -4, -1, 8]);
     }
 
     #[test]
@@ -921,17 +1171,25 @@ mod tests {
                 let p = &p[1..];
                 match row {
                     244 | 260 | 275 | 280 => assert!(p.is_empty()),
-                    245..=259 => assert_eq!(p.len(), 16),
-                    _ if p[0] <= 0 => assert_eq!(p.len(), 1),
+                    245..=259 => {
+                        let sources = &p[14..];
+                        assert_eq!(sources.iter().filter(|&&r| r == -1).count(), 1);
+                        assert_eq!(
+                            sources.iter().filter(|&&r| r >= 0).count(),
+                            p[6] as usize + usize::from(p[11] == 3)
+                        );
+                    }
+                    _ if p[0] <= 0 && p[0] != BAD_QUERY => assert_eq!(p.len(), 1),
                     _ => {
                         let end = HEADER + p[6] as usize;
-                        assert_eq!(p.len() - end, if p[0] == PACK { 2 } else { p[7] as usize });
+                        assert!(matches!(p.len() - end - p[7] as usize, 0 | 2));
                         let mut held = [false; 2];
                         let mut slots = 0u32;
                         for cmd in &p[HEADER..end] {
                             let action = cmd >> 24;
                             let slot = (cmd >> 16) & 255;
                             match action {
+                                METADATA | PROBE | RECORD => continue,
                                 COPY if slot == 255 => continue,
                                 2 | 3 => {
                                     held[(action - HOLD) as usize] = true;

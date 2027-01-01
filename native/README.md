@@ -182,6 +182,8 @@ After setup, repeat the translator comparison with other builds idle.
 cargo test --locked --release -p feo-install --test ryu_translator measure_translator_batches -- --ignored --nocapture
 ```
 
+For a comparison with an earlier release, point `FEO_BENCH_RUNTIME` at a trusted copy of that runtime directory. The benchmark checks the saved translator against its recorded digest and rejects the current installation as its own baseline. Set `FEO_BENCH_PER_CLASS=32` for 192 shaders per batch. The default is two per class, or 12 shaders. Each run discards two warmups, alternates launch order for 200 pairs and compares every SPIR-V and resource file. These settings apply only to the timing test.
+
 The [Metal readback test](../installer/tests/ryu_metal.rs) checks the SPIR-V and resource metadata before compiling 400 distinct compute kernels on the Mac. An independent CPU calculation predicts every word. The M4 Max wrote 46,696 words, suppressed 6,240 out-of-range writes and preserved all guard regions. All 67,330 words matched with Metal API validation enabled.
 
 The Rust shader worker also prepares Vulkan modules before translation. Across 640 synthetic inputs, both the ordinary and material paths matched the pinned Python worker. In 224 paired calls per path during concurrent builds, median time for ordinary modules dropped from 336.52 µs to 44.04 µs. Material modules dropped from 710.85 µs to 71.40 µs. These timings cover word preparation only. Repeat the comparison with `cargo test --locked --release -p feo-install --test shader_vk -- --ignored --nocapture`.
@@ -270,7 +272,19 @@ During the Vulkan port, a local M4 Max comparison used the same optimized SPIRV-
 | Two compute entry points | 8.83 µs | 7.25 µs |
 | Dual-source fragment | 98.56 µs | 89.04 µs |
 
-The Metal pass scan had a mixed result. Compared with PR #21, median thread CPU time rose from 1,259 to 1,397 ns per synthetic 128-draw set. In a separate comparison against the original engine, it fell from 1,864 to 1,381 ns. Each comparison used ten alternating pairs of 25,000 sets. Some snapshot workloads also added 0.3–0.6 ns per request. These development measurements came from a shared machine. They do not establish a frame rate.
+### Metal render pass scan
+
+In PR #22 the median CPU time for a synthetic set of 128 clipped draws rose from 1,259 to 1,397 ns compared with PR #21. That 11% increase came from ten alternating pairs during other builds. The new Rust scanner reads consecutive compact and full draw records directly, including indexed draws. It charges the command budget separately for each scissor and draw. It returns control at the first unhandled record so linked lists, callbacks and state changes retain their original order.
+
+Run on an idle M4 Max after setup with the PR #22 merge commit available in local Git history.
+
+```sh
+FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_pass.sh
+```
+
+The test compares 3,603 scenarios before timing. It rotates the pinned renderer, the PR #21 pass with its Rust command cursor, the PR #22 Rust scanner and the current implementation. It reports missing historical baselines explicitly. Each of the 200 rounds checks output checksums and measures thread CPU time for 25,000 clipped draw sets and 2,000 sets for each of nine other command patterns. Process startup and GPU work are outside the measurement.
+
+### Commands and texture sampling
 
 The Rust command reader walks linked NVN command lists. Scanning several commands per call reduces crossings between Objective-C and Rust. The texture sampler reads selected blocks directly from tiled images. It builds a 512-byte table of column offsets, processes eight samples per iteration and uses narrower strips for widely spaced samples.
 

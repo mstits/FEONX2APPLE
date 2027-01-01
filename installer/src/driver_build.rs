@@ -76,6 +76,8 @@ const PIPELINE: &str = r#"    plan = _driver_plan('pipeline', app=app, pack=mac_
                         regions=bool(HEAP_CHECK and not args.no_heap_check), seed=from_seed_arg is not None,
                         resplit=bool(resplit_unkeyed_seed_pkg), gfx=gfx, sources=_driver_sources(src),
                         damaged=bool(ALLOW_DAMAGED), glslc=bool(glslc), gl_want=bool(gl_want), hybrid=bool(nvn_gl),
+                        output_file=bool(out_file), patches=bool(exefs_spec), raw_input=raw_input is not None,
+                        glcap=bool(glcap), vkcap=bool(vkcap), dlc=bool(dlc_roms),
                         uedec=bool(uedec), runtime=bool(use_nvn_runtime), seen=bool(seen_shaders))
     bundle_id, update, output = plan['bundle'], plan['update'], plan['output']
 "#;
@@ -365,8 +367,16 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
         ],
     )?;
     let stamp = crate::hash(include_bytes!("../../packer/src/driver_build.rs"));
+    let mut helpers = String::new();
+    for source in [
+        include_bytes!("../../packer/src/driver_local.rs").as_slice(),
+        include_bytes!("../../packer/src/languages.rs"),
+        include_bytes!("../../packer/src/mac_manifest.rs"),
+    ] {
+        helpers.push_str(&format!("\n# feo driver helpers {}\n", crate::hash(source)));
+    }
     *driver = format!(
-        "{before}# feo build plan {stamp}\n{BRIDGE}def _main(args, cleanup):{main}def _run_build_pipeline({pipeline}NSP_FOLDER = None{after}"
+        "{before}# feo build plan {stamp}\n{BRIDGE}def _main(args, cleanup):{main}def _run_build_pipeline({pipeline}NSP_FOLDER = None{after}{helpers}"
     );
     Ok(())
 }

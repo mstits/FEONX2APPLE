@@ -17,7 +17,10 @@ fn adapt_build(script: &mut String) -> Result<()> {
     crate::shader_finish::adapt(script)?;
     crate::shader_build::adapt(script)?;
     crate::shader_wrap::adapt_build(script)?;
-    crate::shader_compiler::adapt(script)
+    crate::shader_compiler::adapt(script)?;
+    crate::shader_cache_stage::adapt(script)?;
+    crate::shader_compile_stages::adapt(script)?;
+    crate::shader_mesh_output::adapt(script)
 }
 
 fn adapt_reflect(script: &mut String) -> Result<()> {
@@ -29,7 +32,10 @@ fn adapt_reflect(script: &mut String) -> Result<()> {
 fn adapt_rewrite(script: &mut String) -> Result<()> {
     crate::shader_rewrite::adapt(script)?;
     crate::shader_storage::adapt(script)?;
-    crate::shader_discard::adapt(script)
+    crate::shader_discard::adapt(script)?;
+    crate::shader_loops::adapt(script)?;
+    crate::shader_guards::adapt(script)?;
+    crate::shader_fragment::adapt(script)
 }
 
 const PASSES: &[Pass] = &[
@@ -162,6 +168,21 @@ const PASSES: &[Pass] = &[
         "dmsh_pch.py",
         "a8e7fc2420bfdd6f999c7549703c5f0e5cfed63abaf9c4736a488b4abaf6a825",
         crate::shader_pch::adapt,
+    ),
+    (
+        "dmsh_rt.py",
+        "6a12e7a5262c131c04ffcc7cf393c34ef4a8bcfd08d8f5806f89ee66fcddff59",
+        crate::shader_rt::adapt,
+    ),
+    (
+        "dmsh_rt_build.py",
+        "70b3ad2a5ce2e7f2d65e18eafaf825a1b67e3576437304093ddaaeea419312f3",
+        crate::shader_rt_build::adapt,
+    ),
+    (
+        "dmsh_rt_compile.py",
+        "b1578a3683c92429ca32cbb627a280f84a4f353f335e0947805487e903b2816d",
+        crate::shader_rt_compile::adapt,
     ),
     (
         "dmsh_build.py",
@@ -339,6 +360,7 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
     )?;
     abi.push_str(BRIDGE);
     crate::shader_vk::apply(&tools, &mut abi)?;
+    crate::shader_vk_gro::apply(&tools)?;
     crate::shader_groups::adapt_abi(&mut abi)?;
     crate::job_plan::adapt_abi(&mut abi)?;
     crate::shader_ampere::adapt_abi(&mut abi)?;
@@ -355,7 +377,13 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         adapt(&mut source).with_context(|| format!("Adapting {file}"))?;
         if !matches!(
             file,
-            "shader_split.py" | "c1_guard.py" | "cb_extent.py" | "dmsh_chain.py"
+            "shader_split.py"
+                | "c1_guard.py"
+                | "cb_extent.py"
+                | "dmsh_chain.py"
+                | "dmsh_rt.py"
+                | "dmsh_rt_build.py"
+                | "dmsh_rt_compile.py"
         ) {
             source.insert_str(0, "from dmsh_abi import _feo_shader\n");
         }

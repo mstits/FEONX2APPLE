@@ -119,7 +119,14 @@ impl Nvn {
         if self.other_metal {
             env["DM_ALLOW_OTHER_METAL"] = json!("1");
         }
-        Ok(json!({"out":out,"lib":lib,"stamp":stamp,"note":note,"present":present,"env":env}))
+        // Only the compiler callback needs the environment. The other
+        // fields form the initial NVN state, ready for its first advance.
+        Ok(json!({
+            "phase": "inspect", "partial": self.partial, "key": self.key,
+            "out": out, "lib": lib, "stamp": stamp, "note": note,
+            "present": present, "ready": false, "progress": env["DMSH_PROGRESS"],
+            "env": env
+        }))
     }
 }
 
@@ -251,7 +258,7 @@ struct Layer {
 }
 
 impl Layer {
-    fn inspect(&self, finish: bool) -> Result<Value> {
+    fn inspect(&self, finish: bool, schedule: bool) -> Result<Value> {
         let (api, name) = (&self.api, &self.name);
         ensure!(
             matches!(api.as_str(), "gl" | "vk"),
@@ -278,7 +285,15 @@ impl Layer {
             } else {
                 None
             };
-            return Ok(json!([stamp, log, note]));
+            // The command-line protocol also serves older clients which
+            // ask only for paths and the reuse note.
+            if !schedule {
+                return Ok(json!([stamp, log, note]));
+            }
+            let job = note
+                .is_none()
+                .then(|| json!({"step": "translating", "clear": [stamp,folder], "log": log}));
+            return Ok(json!([stamp, note, job]));
         }
         ensure!(
             missing.is_empty(),
@@ -556,7 +571,11 @@ impl Session {
                 }
                 Ok(json!(stats.cache()))
             }
-            Request::Layer { input, finish } => input.inspect(finish),
+            Request::Layer {
+                input,
+                finish,
+                schedule,
+            } => input.inspect(finish, schedule),
             Request::Gpus { gpus } => Ok(json!(gpu_list(&gpus)?)),
             Request::Pso(input) => input.plan(),
             Request::Archive { out } => archive(&out),
@@ -604,6 +623,8 @@ enum Request<A> {
     Layer {
         input: Layer,
         finish: bool,
+        #[serde(default)]
+        schedule: bool,
     },
     Gpus {
         gpus: String,

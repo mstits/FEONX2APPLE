@@ -46,18 +46,17 @@ def layer_mod_roots(mods, api, repo=None):
 
 
 def layer_shaders(py, repo, api, name, roots, sh, key, logs, env, mac, options=(), mac_out=None, from_seed=False):
-    out, script, folder = map(Path, _driver_plan('layers', op='translate', api=api, mac=bool(mac),
-                                               repo=repo, sh=sh, mac_out=mac_out or None))
+    out, script = map(Path, _driver_plan('layers', op='translate', api=api, mac=bool(mac),
+                                        repo=repo, sh=sh, mac_out=mac_out or None))
     fields = dict(api=api, name=name, out=out, key=key, from_seed=bool(from_seed), root=roots[0] if roots else None, logs=logs)
     with _library_stage() as ask:
-        stamp, log, note = ask('layer', input=fields, finish=False)
-        reused = note is not None
-        if not reused:
-            PROG.set(step='translating')
-            rmtree(Path(stamp)); rmtree(folder)
-            run([py, script, *roots, out, *options], Path(log), env=dict(env, TMPDIR=env['WORK']))
+        stamp, note, job = ask('layer', input=fields, finish=False, schedule=True)
+        if job is not None:
+            PROG.set(step=job['step'])
+            for path in job['clear']: rmtree(Path(path))
+            run([py, script, *roots, out, *options], Path(job['log']), env=dict(env, TMPDIR=env['WORK']))
             note = ask('layer', input=fields, finish=True)
-        PROG.end(_driver_plan('layers', op='publish', key=key, stamp=stamp, note=note, reused=reused))
+        PROG.end(_driver_plan('layers', op='publish', key=key, stamp=stamp, note=note, reused=job is None))
         return out
 
 
@@ -67,10 +66,10 @@ def require_glslang(env):
 
 def _build_layer(py, repo, api, roots, sh, env, logs, reuse, mac, provisional, dlc_roms, mods, from_seed, fixed=False, mac_out=None):
     plan = _driver_plan('layers', op='build', api=api, fixed=bool(fixed), reuse=bool(reuse),
-                        from_seed=bool(from_seed), first=roots[0] if roots else None)
-    PROG.stage(plan['stage'], step='checking the inputs')
+                        from_seed=bool(from_seed), first=roots[0] if roots else None, mods=bool(mods))
+    PROG.stage(plan['stage'], step=plan['step'])
     if plan['check']: require_glslang(env)
-    active, inputs = layer_mod_roots(mods, api, repo) if mods and plan['mods'] else ([], [])
+    active, inputs = layer_mod_roots(mods, api, repo) if plan['mods'] else ([], [])
     key = None
     if plan['compiler']:
         key = fingerprint(*layer_root_inputs(roots, dlc_roms, provisional, api=api, repo=repo), *inputs,

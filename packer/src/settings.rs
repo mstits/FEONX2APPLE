@@ -11,30 +11,11 @@ use std::{
     collections::BTreeMap,
     env,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
-pub(crate) const LABELS: [&str; 18] = [
-    "American English",
-    "British English",
-    "Japanese",
-    "French",
-    "German",
-    "Latin American Spanish",
-    "Spanish",
-    "Italian",
-    "Dutch",
-    "Canadian French",
-    "Portuguese",
-    "Russian",
-    "Korean",
-    "Traditional Chinese",
-    "Simplified Chinese",
-    "Brazilian Portuguese",
-    "Polish",
-    "Thai",
-];
+pub(crate) use crate::languages::LABELS;
+use crate::languages::language_mask;
 const UNKNOWN: &str = "This game's files do not list its languages, so some of these may not be in the game. It may then show another one.";
 
 fn text(path: &Path) -> Result<String> {
@@ -44,18 +25,6 @@ fn text(path: &Path) -> Result<String> {
         .read_to_string(&mut result)?;
     ensure!(result.len() <= 4 * 1024 * 1024, "Oversized settings table");
     Ok(result)
-}
-pub(crate) fn language_mask(path: &Path) -> Result<u32> {
-    if !path.try_exists()? {
-        return Ok(0);
-    }
-    let file = regular(path)?;
-    if file.metadata()?.len() < 0x3030 {
-        return Ok(0);
-    }
-    let mut flags = [0; 4];
-    file.read_exact_at(&mut flags, 0x302c)?;
-    Ok(u32::from_le_bytes(flags) & ((1 << LANGS.len()) - 1))
 }
 fn dimensions(input: &str) -> Result<Value> {
     let mut sizes = input.split_whitespace();

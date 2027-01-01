@@ -83,16 +83,18 @@ impl Step {
             }
             Phase::Verified if self.ready => self.finish(true),
             Phase::Inspect | Phase::Seeded | Phase::Verified => {
-                actions.push(json!(["remove", self.stamp]));
+                // Invalidate the stamp before any outputs, then clear the
+                // old progress file before registering a watcher. A partial
+                // build owns its own output and skips full-map diagnostics.
+                let mut clear = vec![&self.stamp];
                 if self.partial {
-                    actions.push(json!(["remove", self.out]));
+                    clear.push(&self.out);
                 }
-                actions.push(json!(["remove", self.progress]));
-                actions.push(json!(["watch", self.progress]));
-                if !self.partial {
-                    actions.push(json!(["diagnostics", null]));
-                }
-                actions.push(json!(["compile", (!self.partial).then_some(self.lib)]));
+                clear.push(&self.progress);
+                actions.push(json!(["compile", {
+                    "clear": clear, "watch": self.progress,
+                    "image": (!self.partial).then_some(&self.lib),
+                }]));
                 if !self.partial {
                     actions.push(json!(["tables", null]));
                 }

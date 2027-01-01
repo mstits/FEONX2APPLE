@@ -8,6 +8,9 @@
 
 use std::cell::RefCell;
 
+#[path = "amp_alu_more.rs"]
+mod amp_alu_more;
+
 const ABS: i32 = 1;
 const ADD: i32 = 2;
 const EXTRACT_S: i32 = 16;
@@ -54,11 +57,10 @@ const SOURCE_HIGH: i32 = -3;
 const FLOAT: i32 = -4;
 const DOUBLE: i32 = -5;
 const GPR: i32 = -6;
-const READ_PRED: i32 = -7;
+pub(crate) const READ_PRED: i32 = -7;
 const SET_REG: i32 = -8;
 const SET_PRED: i32 = -9;
 const FAIL: i32 = -10;
-const PERMUTE: i32 = -11;
 const LUT: i32 = -12;
 const PRED_LUT: i32 = -13;
 const FLUSH_SIGNED: i32 = -14;
@@ -68,20 +70,14 @@ const ADD_ROUNDED: i32 = -17;
 const MUL_RZ_FLAGS: i32 = -18;
 const MUL_ROUNDED: i32 = -19;
 const FMA_ROUNDED: i32 = -20;
-const SET_DOUBLE: i32 = -21;
+pub(crate) const SET_DOUBLE: i32 = -21;
 const FLOAT_MIN_MAX: i32 = -22;
 const FLUSH_PAIR: i32 = -23;
 const SECOND_RESULT: i32 = -24;
 const FLOAT_COMPARE: i32 = -25;
-const HALF_LANE: i32 = -26;
 const DOUBLE_HIGH: i32 = -27;
 const UNPACK_HALF: i32 = -28;
-const SOURCE_MODIFIERS: i32 = -29;
-const FLOAT_TO_FLOAT: i32 = -30;
-const FLOAT_TO_INT: i32 = -31;
-const INT_TO_FLOAT: i32 = -32;
-const HALF_PAIR: i32 = -33;
-const FLUSH_HALF_PAIR: i32 = -34;
+pub(crate) const SOURCE_MODIFIERS: i32 = -29;
 // Conversion corrections assign the same operand they read. Preserve its
 // assignment link instead of looking up a second instance of the same GPR.
 const REASSIGN: i32 = -35;
@@ -90,7 +86,18 @@ const UNIFORM: i32 = 1;
 const ALU_SOURCES: i32 = 2;
 const NO_ABS: i32 = 4;
 
-struct Alu<'a> {
+pub(crate) fn half_mods(lo: u64, hi: u64) -> (u8, u8, u8) {
+    let a = ((hi >> 10) & 3) | (((hi >> 9) & 1) << 2) | (((hi >> 8) & 1) << 3);
+    let slot32 = if matches!((lo >> 9) & 7, 2 | 4) {
+        0
+    } else {
+        lo >> 60
+    };
+    let slot64 = (hi >> 17) & 15;
+    (a as u8, slot32 as u8, slot64 as u8)
+}
+
+pub(crate) struct Alu<'a> {
     bits: u128,
     form: i32,
     uniform: bool,
@@ -98,12 +105,28 @@ struct Alu<'a> {
     words: RefCell<&'a mut Vec<i32>>,
 }
 
-impl Alu<'_> {
-    fn field(&self, start: u32, width: u32) -> i32 {
+impl<'a> Alu<'a> {
+    pub(crate) fn new(lo: u64, hi: u64, words: &'a mut Vec<i32>) -> Self {
+        Self::with_flags(lo, hi, ALU_SOURCES, words)
+    }
+
+    pub(crate) fn with_flags(lo: u64, hi: u64, flags: i32, words: &'a mut Vec<i32>) -> Self {
+        let start = words.len();
+        words.push(flags);
+        Self {
+            bits: u128::from(lo) | (u128::from(hi) << 64),
+            form: ((lo >> 9) & 7) as i32,
+            uniform: flags & UNIFORM != 0,
+            start,
+            words: RefCell::new(words),
+        }
+    }
+
+    pub(crate) fn field(&self, start: u32, width: u32) -> i32 {
         ((self.bits >> start) & ((1u128 << width) - 1)) as i32
     }
 
-    fn bit(&self, index: u32) -> bool {
+    pub(crate) fn bit(&self, index: u32) -> bool {
         self.field(index, 1) != 0
     }
 
@@ -111,7 +134,7 @@ impl Alu<'_> {
         self.field(16, if self.uniform { 6 } else { 8 })
     }
 
-    fn second(&self) -> i32 {
+    pub(crate) fn second(&self) -> i32 {
         if matches!(self.form, 2 | 3 | 7) { 2 } else { 1 }
     }
 
@@ -135,16 +158,16 @@ impl Alu<'_> {
     }
 
     // Borrow only while appending, so nested expressions emit in IR order.
-    fn emit(&self, op: i32, arg: i32) -> i32 {
+    pub(crate) fn emit(&self, op: i32, arg: i32) -> i32 {
         let mut words = self.words.borrow_mut();
         words.extend([op, arg]);
         ((words.len() - self.start) / 2) as i32
     }
 
-    fn c(&self, value: i32) -> i32 {
+    pub(crate) fn c(&self, value: i32) -> i32 {
         self.emit(IMMEDIATE, value)
     }
-    fn get(&self, index: i32) -> i32 {
+    pub(crate) fn get(&self, index: i32) -> i32 {
         self.emit(SOURCE, index)
     }
     fn high(&self, index: i32) -> i32 {
@@ -159,7 +182,7 @@ impl Alu<'_> {
     fn reg(&self, index: i32) -> i32 {
         self.emit(GPR, index)
     }
-    fn pred(&self, lo: u32, uniform: bool) -> i32 {
+    pub(crate) fn pred(&self, lo: u32, uniform: bool) -> i32 {
         let p = self.emit(READ_PRED, self.field(lo, 3) | (i32::from(uniform) << 3));
         if self.bit(lo + 3) {
             self.emit(NOT, p)
@@ -168,10 +191,10 @@ impl Alu<'_> {
         }
     }
 
-    fn set(&self, value: i32) {
+    pub(crate) fn set(&self, value: i32) {
         self.bin(SET_REG, value, self.rd());
     }
-    fn set_pred(&self, lo: u32, value: i32) {
+    pub(crate) fn set_pred(&self, lo: u32, value: i32) {
         let dest = self.field(lo, 3);
         if dest != 7 {
             self.bin(SET_PRED, value, dest);
@@ -192,18 +215,18 @@ impl Alu<'_> {
     fn fail(&self, kind: i32) {
         self.emit(FAIL, kind);
     }
-    fn before_sources(&self, kind: i32) {
+    pub(crate) fn before_sources(&self, kind: i32) {
         self.words.borrow_mut()[self.start] &= !ALU_SOURCES;
         self.fail(kind);
     }
 
-    fn bin(&self, op: i32, a: i32, b: i32) -> i32 {
+    pub(crate) fn bin(&self, op: i32, a: i32, b: i32) -> i32 {
         self.emit(op, a | (b << 8))
     }
-    fn ternary(&self, op: i32, a: i32, b: i32, c: i32) -> i32 {
+    pub(crate) fn ternary(&self, op: i32, a: i32, b: i32, c: i32) -> i32 {
         self.emit(op, a | (b << 8) | (c << 16))
     }
-    fn select(&self, cond: i32, yes: i32, no: i32) -> i32 {
+    pub(crate) fn select(&self, cond: i32, yes: i32, no: i32) -> i32 {
         self.ternary(SELECT, cond, yes, no)
     }
     fn one_if(&self, cond: i32) -> i32 {
@@ -559,13 +582,6 @@ impl Alu<'_> {
                 };
                 self.set(self.ternary(CLAMP, self.get(1), self.c(low), self.c(high)));
             }
-            0x016 | 0x096 => {
-                let mode = self.field(72, 3);
-                if mode > 6 {
-                    return self.fail(8);
-                }
-                self.set(self.four(PERMUTE, self.get(0), self.get(1), self.get(2), mode));
-            }
             0x101 | 0x0be => self.set(self.emit(19, self.get(1))),
             0x109 | 0x0bf | 0x100 | 0x0bd => {
                 let pop = matches!(op, 0x109 | 0x0bf);
@@ -614,7 +630,7 @@ impl Alu<'_> {
         }
     }
 
-    fn four(&self, op: i32, a: i32, b: i32, c: i32, d: i32) -> i32 {
+    pub(crate) fn four(&self, op: i32, a: i32, b: i32, c: i32, d: i32) -> i32 {
         self.emit(op, a | (b << 8) | (c << 16) | (d << 24))
     }
 
@@ -790,7 +806,7 @@ impl Alu<'_> {
             FLOAT_COMPARE,
             a,
             b,
-            self.field(76, 4),
+            crate::compare_more::ampere(self.field(76, 4)),
             i32::from(op == 0x02a),
         );
         if op == 0x00a {
@@ -803,7 +819,10 @@ impl Alu<'_> {
     fn mufu(&self) {
         let half = self.bit(73);
         let src = if half {
-            self.emit(HALF_LANE, 2 + self.field(60, 1))
+            let [lo, hi] = self.half_lanes(1, 2 + self.field(60, 1));
+            let source = self.emit(SOURCE_MODIFIERS, lo);
+            self.emit(SOURCE_MODIFIERS, hi);
+            source
         } else {
             self.float(1)
         };
@@ -908,7 +927,7 @@ impl Alu<'_> {
             _ => self.double(1),
         };
         let normalized = if src == 3 && dst != 1 { 3 } else { 2 };
-        self.four(FLOAT_TO_FLOAT, value, normalized, dst, i32::from(src != 3));
+        crate::conversion_more::f2f(self, value, normalized, dst, src != 3);
         if normalized == 2 && dst == 1 && self.field(78, 2) != 0 && self.rd() != 255 {
             let f = if src == 3 {
                 value
@@ -947,7 +966,7 @@ impl Alu<'_> {
             2 => self.get(1),
             _ => self.double(1),
         };
-        self.four(FLOAT_TO_INT, value, src.max(2), dst_fmt, self.field(78, 2));
+        crate::conversion_more::f2i(self, value, src.max(2), dst_fmt, self.field(78, 2));
         if dst == 0 && self.rd() != 255 {
             let (min, max) = if signed { (-128, 127) } else { (0, 255) };
             let rd = self.reg(self.rd());
@@ -1123,8 +1142,8 @@ impl Alu<'_> {
             self.set(self.directed(f, gt, lt, neg));
         } else {
             let fmt = src | if signed { 4 } else { 0 };
-            self.four(
-                INT_TO_FLOAT,
+            crate::conversion_more::i2f(
+                self,
                 value,
                 fmt,
                 dst,
@@ -1194,6 +1213,94 @@ impl Alu<'_> {
         }
     }
 
+    pub(crate) fn constant32(&self) -> bool {
+        match self.form {
+            1 => self.field(32, 8) == 255,
+            2 | 4 => true,
+            // A bindless access through the zero uniform register returns zero.
+            3 | 5 => self.bit(91) && self.field(32, 6) == 63,
+            6 | 7 => self.field(32, 6) == 63,
+            _ => false,
+        }
+    }
+
+    /// Decode paired half operands without allocating temporary lane arrays.
+    /// Modifiers 0..1 select the swizzle, 2 and 3 select abs and neg, and
+    /// bit 4 selects BF16. Only an immediate lacks a swizzle.
+    pub(crate) fn half_lanes(&self, index: i32, mods: i32) -> [i32; 2] {
+        let value = self.get(index);
+        let bf16 = mods & 16 != 0;
+        let immediate = index == self.second() && matches!(self.form, 2 | 4);
+        let swizzle = if immediate { 0 } else { mods & 3 };
+        let unpack = |hi| {
+            if !bf16 {
+                self.bin(UNPACK_HALF, value, i32::from(hi))
+            } else if hi {
+                self.bin(AND, value, self.c(!0xffff))
+            } else {
+                self.bin(SHL, value, self.c(16))
+            }
+        };
+        let lanes = match swizzle {
+            0 => [unpack(false), unpack(true)],
+            1 => {
+                if bf16 {
+                    self.fail(32);
+                }
+                [value; 2]
+            }
+            _ => [unpack(swizzle == 3); 2],
+        };
+        lanes.map(|lane| {
+            if bf16 {
+                // Keep BF16 subnormal bits intact through integer modifiers.
+                match mods & 12 {
+                    4 => self.bin(AND, lane, self.c(i32::MAX)),
+                    8 => self.bin(XOR, lane, self.c(i32::MIN)),
+                    12 => self.bin(OR, lane, self.c(i32::MIN)),
+                    _ => lane,
+                }
+            } else {
+                let lane = if mods & 4 != 0 {
+                    self.emit(F32 | ABS, lane)
+                } else {
+                    lane
+                };
+                if mods & 8 != 0 {
+                    self.emit(F32 | NEG, lane)
+                } else {
+                    lane
+                }
+            }
+        })
+    }
+
+    pub(crate) fn half_flush(&self, lanes: [i32; 2]) -> [i32; 2] {
+        // Only an unmodified F32 broadcast may be a literal at this point:
+        // an immediate always goes through unpack, which returns a local.
+        if lanes[0] == lanes[1] {
+            let end = self.start + lanes[0] as usize * 2;
+            let source = {
+                let words = self.words.borrow();
+                (words[end - 1] == SOURCE).then_some(words[end])
+            };
+            let zero = match source {
+                Some(0) => self.field(24, 8) == 255,
+                Some(slot) if slot == self.second() => self.constant32(),
+                Some(_) => self.field(64, 8) == 255,
+                None => false,
+            };
+            if zero {
+                return [self.c(0), self.c(0)];
+            }
+        }
+        lanes.map(|lane| {
+            // The F16 minimum normal value is 2^-14, a normal F32.
+            let tiny = self.bin(F32 | LT, self.emit(F32 | ABS, lane), self.c(0x3880_0000));
+            self.select(tiny, self.bin(AND, lane, self.c(i32::MIN)), lane)
+        })
+    }
+
     // Packed half modifiers are nibble encoded as neg, abs and a two-bit
     // swizzle. Immediate data fills the same bits and has no modifiers.
     fn half_pair(&self, op: i32) {
@@ -1204,26 +1311,11 @@ impl Alu<'_> {
         let ftz = self.bit(80);
         let scalar = self.bit(78);
         let bf16 = self.bit(85);
-        let mods = |sw, abs, neg| {
-            self.field(sw, 2) | (self.field(abs, 1) << 2) | (self.field(neg, 1) << 3)
-        };
-        let ma = mods(74, 73, 72);
-        let m32 = if matches!(self.form, 2 | 4) {
-            0
-        } else {
-            mods(60, 62, 63)
-        };
-        let m64 = mods(81, 83, 84);
+        let (ma, m32, m64) = half_mods(self.bits as u64, (self.bits >> 64) as u64);
+        let (ma, m32, m64) = (i32::from(ma), i32::from(m32), i32::from(m64));
         let packed = ma & 3 != 1 && m32 & 3 != 1 && (!fma || m64 & 3 != 1);
         let slot = self.second();
-        let constant32 = match self.form {
-            1 => self.field(32, 8) == 255,
-            2 | 4 => true,
-            // Bindless access through the zero uniform register returns zero.
-            3 | 5 => self.bit(91) && self.field(32, 6) == 63,
-            6 | 7 => self.field(32, 6) == 63,
-            _ => false,
-        };
+        let constant32 = self.constant32();
         let all_const =
             self.field(24, 8) == 255 && constant32 && (!fma || self.field(64, 8) == 255);
         // Keep constant-only operations in scalar IR for constant folding.
@@ -1249,30 +1341,20 @@ impl Alu<'_> {
             };
             return self.set(result);
         }
-        let lanes = |source, mods| {
-            [
-                self.bin(HALF_PAIR, source, mods),
-                self.emit(SECOND_RESULT, 0),
-            ]
-        };
-        let mut a = lanes(0, ma);
-        let mut b = lanes(slot, m32);
+        let mut a = self.half_lanes(0, ma);
+        let mut b = self.half_lanes(slot, m32);
         let mut c = [0; 2];
         if fma {
-            c = lanes(3 - slot, m64);
+            c = self.half_lanes(3 - slot, m64);
             if slot == 2 {
                 std::mem::swap(&mut b, &mut c);
             }
         }
         if ftz {
-            for pair in [&mut a, &mut b, &mut c]
-                .into_iter()
-                .take(if fma { 3 } else { 2 })
-            {
-                *pair = [
-                    self.bin(FLUSH_HALF_PAIR, pair[0], pair[1]),
-                    self.emit(SECOND_RESULT, 0),
-                ];
+            a = self.half_flush(a);
+            b = self.half_flush(b);
+            if fma {
+                c = self.half_flush(c);
             }
         }
         // H0_NH1 rotates the multiplier before multiply-add.
@@ -1417,7 +1499,6 @@ pub(crate) fn plan(_row: u32, lo: u64, hi: u64, words: &mut Vec<i32>) {
         _ => match opcode & 0x1ff {
             op @ (0x007..=0x00c
             | 0x010..=0x014
-            | 0x016
             | 0x017
             | 0x019..=0x01b
             | 0x020
@@ -1433,7 +1514,6 @@ pub(crate) fn plan(_row: u32, lo: u64, hi: u64, words: &mut Vec<i32>) {
             | 0x087
             | 0x08c
             | 0x090..=0x092
-            | 0x096
             | 0x099
             | 0x09a
             | 0x0a4
@@ -1443,7 +1523,7 @@ pub(crate) fn plan(_row: u32, lo: u64, hi: u64, words: &mut Vec<i32>) {
             | 0x101
             | 0x104..=0x109
             | 0x110..=0x113) => op,
-            _ => return,
+            _ => return amp_alu_more::plan(opcode, lo, hi, words),
         },
     };
     let uniform = matches!(op, 0x085..=0x0bf | 0x883 | 0x89c | 0x3c2);
@@ -1454,14 +1534,10 @@ pub(crate) fn plan(_row: u32, lo: u64, hi: u64, words: &mut Vec<i32>) {
     if matches!(op, 0x03e | 0x043) {
         flags |= NO_ABS;
     }
-    let start = words.len();
-    words.push(flags);
-    let a = Alu {
-        bits: u128::from(lo) | (u128::from(hi) << 64),
-        form: ((lo >> 9) & 7) as i32,
-        uniform,
-        start,
-        words: RefCell::new(words),
+    let a = if flags == ALU_SOURCES {
+        Alu::new(lo, hi, words)
+    } else {
+        Alu::with_flags(lo, hi, flags, words)
     };
     match op {
         0x007 | 0x087 | 0x008 => {
@@ -1542,12 +1618,14 @@ mod tests {
                         assert!(d == 0 || pair[0] == 72);
                         assert!([a, b, c, d].iter().all(|&slot| slot as usize <= index));
                     } else {
-                        assert!((-35..=-1).contains(&pair[0]));
+                        assert!(
+                            matches!(pair[0], -51 | -43..=-35 | -29..=-27 | -25..=-12 | -10..=-1)
+                        );
                     }
                 }
             }
         }
-        assert_eq!(matched, 496);
+        assert_eq!(matched, 498);
     }
 
     fn execute_integer(packet: &[i32], src: [u32; 3]) -> (u32, [bool; 2]) {
@@ -1751,6 +1829,72 @@ mod tests {
                 assert_eq!(ops[dest - 1], [GPR, rd as i32]);
                 let read = ops[dest..].iter().find(|p| p[0] > 0).unwrap();
                 assert_eq!(read[1] & 255, dest as i32);
+            }
+        }
+    }
+
+    #[test]
+    fn bf16_unpack_preserves_payloads_and_changes_only_the_sign_bit() {
+        // Include both signs of zero, subnormal numbers, infinities and NaNs.
+        for word in [0x8000_0000u32, 0x8001_0001, 0xff80_7f80, 0xffc1_7f91] {
+            for bits in 0..16 {
+                let mut words = vec![];
+                let pair = Alu::new(0x231, 0, &mut words).half_lanes(1, bits | 16);
+                let ops = words[1..].as_chunks::<2>().0;
+                if bits & 3 == 1 {
+                    assert_eq!(ops[1], [FAIL, 32]);
+                    continue;
+                }
+                let mut values = [0u32; 12];
+                for (i, [op, arg]) in ops.iter().copied().enumerate() {
+                    let [a, b, _, _] = arg.to_le_bytes().map(usize::from);
+                    values[i + 1] = match op {
+                        SOURCE => word,
+                        IMMEDIATE => arg as u32,
+                        SHL => values[a] << values[b],
+                        AND => values[a] & values[b],
+                        XOR => values[a] ^ values[b],
+                        OR => values[a] | values[b],
+                        _ => panic!("floating-point operation in BF16 lane {op}"),
+                    };
+                }
+                for (i, slot) in pair.into_iter().enumerate() {
+                    let high = match bits & 3 {
+                        0 => i == 1,
+                        2 => false,
+                        _ => true,
+                    };
+                    let mut expected = if high { word & 0xffff_0000 } else { word << 16 };
+                    if bits & 4 != 0 {
+                        expected &= 0x7fff_ffff;
+                    }
+                    if bits & 8 != 0 {
+                        expected ^= 0x8000_0000;
+                    }
+                    assert_eq!(values[slot as usize], expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flushing_an_unmodified_zero_register_broadcast_materializes_two_zeros() {
+        for form in 1..8u64 {
+            for reg in 0..256 {
+                let mut words = vec![31, 32, 33];
+                let alu = Alu::new((form << 9) | (reg << 24), 0, &mut words);
+                let pair = alu.half_lanes(0, 1);
+                let [a, b] = alu.half_flush(pair);
+                assert_ne!(a, b);
+                let ops = words[4..].as_chunks::<2>().0;
+                if reg == 255 {
+                    assert_eq!(ops, &[[SOURCE, 0], [IMMEDIATE, 0], [IMMEDIATE, 0]]);
+                } else {
+                    for slot in [a, b] {
+                        assert_eq!(ops[slot as usize - 1][0], SELECT);
+                    }
+                    assert_eq!(ops.iter().filter(|p| p[0] == F32 | LT).count(), 2);
+                }
             }
         }
     }

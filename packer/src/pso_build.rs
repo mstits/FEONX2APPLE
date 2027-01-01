@@ -403,7 +403,7 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
             piece,
         } => Value::Bool(current(&work, &arch, &key, &tag, piece)),
         Request::Groups { counts, sizes } => serde_json::to_value(groups(counts, sizes)?)?,
-        Request::Workers { cpus, memory } => json!((cpus / 3).min(memory / (6 << 30)).max(1)),
+        Request::Workers { cpus, memory } => json!(crate::pso_config::base_jobs(cpus, memory)),
     };
     send(&mut output, result)
 }

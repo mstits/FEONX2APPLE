@@ -214,10 +214,46 @@ pub(crate) fn apply(tree: &Path, cpu: &str) -> Result<()> {
     crate::ryu_scopes::apply(tree)?;
     crate::ryu_backend::apply(tree)?;
     crate::ryu_common::apply(tree)?;
-    // The typed wrappers must see the final adapted call sites. Keep these
-    // after every shader pass and before stamping the source inventory.
+    crate::ryu_bindless_lower::apply(tree)?;
+    crate::ryu_emitter_context::apply(tree)?;
+    crate::ryu_gmem_lower::apply(tree)?;
+    crate::ryu_opt_passes::apply(tree)?;
+    crate::ryu_ray_driver::apply(tree)?;
+    crate::ryu_resource_manager::apply(tree)?;
+    crate::ryu_transform_passes::apply(tree)?;
+    crate::ryu_driver_pass::apply(tree)?;
+    crate::ryu_spv_half::apply(tree)?;
+    crate::ryu_spv_image::apply(tree)?;
+    crate::ryu_spv_sample::apply(tree)?;
+    crate::ryu_spv_store::apply(tree)?;
+    crate::ryu_spv_ray::apply(tree)?;
+    crate::ryu_spv_blocks::apply(tree)?;
     crate::ryu_spv_operands::apply(tree)?;
     crate::ryu_spv_hash::apply(tree)?;
+    crate::ryu_amp_ttu::apply(tree)?;
+    crate::ryu_decode_graph::apply(tree)?;
+    crate::ryu_conversion_more::apply(tree)?;
+    crate::ryu_compare_more::apply(tree)?;
+    crate::ryu_emit_special::apply(tree)?;
+    crate::ryu_amp_alu_more::apply(tree)?;
+    crate::ryu_amp_tensor_more::apply(tree)?;
+    crate::ryu_amp_mem_more::apply(tree)?;
+    crate::ryu_amp_control::apply(tree)?;
+    crate::ryu_flow_lower::apply(tree)?;
+    crate::ryu_memory_more::apply(tree)?;
+    crate::ryu_texture_more::apply(tree)?;
+    crate::ryu_alu_analysis::apply(tree)?;
+    crate::ryu_frontend::apply(tree)?;
+    crate::ryu_decoder_prune::apply(tree)?;
+    // These consume the adapted structured program. Keep the shared
+    // instruction and storage trait tables after the passes pinning their enums.
+    crate::ryu_ir_lowering::apply(tree)?;
+    crate::ryu_ir_formats::apply(tree)?;
+    crate::ryu_ir_phi::apply(tree)?;
+    crate::ryu_ir_ops::apply(tree)?;
+    crate::ryu_ir_traits::apply(tree)?;
+    // The typed wrappers must see the final adapted call sites. Keep these
+    // after every shader pass and before stamping the source inventory.
     crate::ryu_spv_grammar::apply(tree)?;
     crate::ryu_spv_extended::apply(tree)?;
     crate::ryu_spv_enums::apply(tree)?;

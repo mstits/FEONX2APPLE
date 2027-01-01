@@ -23,9 +23,9 @@ const TPD: u16 = 4 << 7;
 const VPD: u16 = 5 << 7;
 const PDN: u16 = 1 << 10;
 const PS: u16 = 1 << 11;
-const TEX: u16 = 1 << 12;
+pub(crate) const TEX: u16 = 1 << 12;
 const TEX_B: u16 = 1 << 13;
-const BRA: u16 = 1 << 14;
+pub(crate) const BRA: u16 = 1 << 14;
 const NO_PRED: u16 = 1 << 15;
 
 #[derive(Clone, Copy)]
@@ -53,7 +53,8 @@ impl Encoding {
 macro_rules! maxwell {
     ($( $name:ident = $id:literal => $( ($value:literal, $mask:literal, $flags:expr) ),+ ; )+) => {
         #[repr(u8)]
-        enum Name { $( $name = $id, )+ }
+        #[derive(Clone, Copy)]
+        pub(crate) enum Name { $( $name = $id, )+ }
         const ENCODINGS: [Encoding; ROWS - 1] = [
             $( $( Encoding::new($value, $mask, Name::$name as u8, $flags), )+ )+
         ];

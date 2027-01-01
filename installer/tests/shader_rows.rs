@@ -208,11 +208,18 @@ import build_ipa_from_nsp as d
 assert Path(d.__file__) == root/'scripts/build_ipa_from_nsp.py'
 calls = 0
 def audit(event, args):
-    global calls
-    if event == 'subprocess.Popen' and args[1][1:2] == ['shader-rows']:
-        assert Path(args[0]) == root/'dm/mac/feo-pack'
-        calls += 1
+    if event == 'subprocess.Popen': raise AssertionError(args[:2])
+    if event == 'ctypes.dlsym' and args[1] == 'feo_driver_shader_rows':
+        assert Path(args[0]._name) == root/'dm/mac/libfeo_module.dylib'
 sys.addaudithook(audit)
+if installed:
+    lib = d._driver_library()
+    evaluate = lib.feo_driver_shader_rows
+    def count(*args):
+        global calls
+        calls += 1
+        return evaluate(*args)
+    lib.feo_driver_shader_rows = count
 
 def reference(g, tables, log, dlc, compute, names):
     if dlc and d.optional_shader_change(g, tables): return 'dlc', ''
@@ -259,7 +266,7 @@ fn decisions(harness: &Harness, dir: &Path, mode: &str) -> Result<String> {
 #[test]
 #[ignore = "requires the pinned engine and installed Rust shader table reader"]
 fn shader_rows() -> Result<()> {
-    let harness = Harness::load(&[])?;
+    let harness = Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let temp = tempfile::tempdir()?;
     for i in 0..CASES {
         trial(temp.path(), i)?;

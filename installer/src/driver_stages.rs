@@ -3,11 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use std::fmt::Write;
 
-const LOOP: &str = r#"    inputs = dict(seed=from_seed_arg is not None, resplit=bool(resplit_unkeyed_seed_pkg),
-                  output_file=bool(out_file), patches=bool(exefs_spec), glslc=bool(glslc),
-                  glcap=bool(glcap), vkcap=bool(vkcap), uedec=bool(uedec), dlc=bool(dlc_roms),
-                  seen=bool(seen_shaders), nvn=gfx == 'nvn', raw_input=raw_input is not None)
-    facts = dict(hybrid=bool(nvn_gl), wanted=bool(gl_want), decoder=plan['decoder'])
+const LOOP: &str = r#"    inputs, facts = plan.pop('inputs'), plan.pop('initial')
     kept = False
     sh, api = work / 'shader', plan['shader']
     observed_glslc = cap = oodle = derive_dlc = derive_compute = seen = trinity_overlay = nvn_runtime = None

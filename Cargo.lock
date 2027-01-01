@@ -217,7 +217,9 @@ dependencies = [
  "anyhow",
  "flate2",
  "libc",
+ "memchr",
  "regex",
+ "ruzstd",
  "serde_json",
  "sha2",
 ]

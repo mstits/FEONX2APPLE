@@ -18,6 +18,7 @@ const SET_RT: u32 = 8;
 const CLEAR_COLOR: u32 = 9;
 const CLEAR_DS: u32 = 10;
 const SCISSOR: u32 = 12;
+const DEPTH_RANGE: u32 = 13;
 const BIND_STATE: u32 = 15;
 const POLY_OFFSET: u32 = 24;
 const COPY_B2T: u32 = 31;
@@ -70,7 +71,71 @@ struct Stream<'a> {
 }
 
 impl Stream<'_> {
-    #[cold]
+    // Walk straight runs of scissor changes and direct draws. A whole
+    // header comparison checks both opcode and stride, so the next record
+    // can be addressed without waiting for a variable-length offset.
+    // Keep the first unhandled record for the general cursor, including
+    // calls, ends, multi-draws and unfamiliar record sizes.
+    #[inline(always)]
+    fn direct<S>(
+        &mut self,
+        remaining: &mut usize,
+        state: &mut S,
+        scissor: impl Fn(&mut S, &Record),
+        mut draw: impl FnMut(&S, &Record) -> bool,
+    ) -> bool {
+        // Sizes include the header. Compact draws omit the indirect tail.
+        const CLIP: u64 = tag(SCISSOR, 24);
+        const ARRAYS: u64 = tag(DRAW, 32);
+        const ELEMENTS: u64 = tag(DRAW_IDX, 40);
+        const FULL_ARRAYS: u64 = tag(DRAW, 56);
+        const FULL_ELEMENTS: u64 = tag(DRAW_IDX, 64);
+
+        let mut position = self.cursor.next;
+        while *remaining != 0 {
+            // Replay keeps headers readable through the end record. Charge
+            // each record separately, even if the budget ends on a scissor.
+            let Some(mut cmd) = (unsafe { Record::at(position) }) else {
+                break;
+            };
+            // Links and list ends go directly to the general cursor.
+            if cmd.op() < SCISSOR {
+                break;
+            }
+            if matches!(cmd.op(), SET_TEX_POOL | SET_SAMP_POOL | DEPTH_RANGE) {
+                position = cmd.following();
+                *remaining -= 1;
+                continue;
+            }
+            if cmd.tag() == CLIP {
+                scissor(state, &cmd);
+                position = position.wrapping_add(24);
+                *remaining -= 1;
+                if *remaining == 0 {
+                    break;
+                }
+                let Some(next) = (unsafe { Record::at(position) }) else {
+                    break;
+                };
+                cmd = next;
+            }
+            position = match cmd.tag() {
+                ARRAYS => position.wrapping_add(32),
+                ELEMENTS => position.wrapping_add(40),
+                FULL_ARRAYS => position.wrapping_add(56),
+                FULL_ELEMENTS => position.wrapping_add(64),
+                _ => break,
+            };
+            *remaining -= 1;
+            if !draw(state, &cmd) {
+                self.cursor.next = position;
+                return false;
+            }
+        }
+        self.cursor.next = position;
+        true
+    }
+
     fn follow(&mut self) -> Option<Command> {
         let rest = Remaining {
             handles: self.rest,
@@ -84,14 +149,10 @@ impl Stream<'_> {
         let previous = self.cursor.handle;
         // Keep the common sequential path independent of the hop budget.
         // Control transfers and indirect draws use the shared cursor.
-        let address = self.cursor.next;
-        if address.is_null() {
-            return None;
-        }
-        let header = unsafe { address.cast::<Header>().read_unaligned() };
-        let cmd = if header.op > CALL && header.op != MULTI_DRAW {
-            self.cursor.next = address.wrapping_add(header.size as usize);
-            Command { address, header }
+        let record = unsafe { Record::at(self.cursor.next) }?;
+        let cmd = if record.op() > CALL && record.op() != MULTI_DRAW {
+            self.cursor.next = record.following();
+            record.0
         } else {
             self.follow()?
         };
@@ -107,9 +168,37 @@ impl Stream<'_> {
     }
 }
 
+const fn tag(op: u32, size: u32) -> u64 {
+    op as u64 | (size as u64) << 32
+}
+
 struct Record(Command);
 
 impl Record {
+    // Replay owns the flattened command lists for the duration of the scan.
+    // A non-null position is a readable record header, even at a list end.
+    // Never step over links, list ends or indirect draws in a linear run.
+    #[inline(always)]
+    unsafe fn at(position: *const u8) -> Option<Self> {
+        if position.is_null() {
+            return None;
+        }
+        let header = unsafe { position.cast::<Header>().read_unaligned() };
+        Some(Self(Command {
+            address: position,
+            header,
+        }))
+    }
+
+    #[inline(always)]
+    fn following(&self) -> *const u8 {
+        self.0.address.wrapping_add(self.0.header.size as usize)
+    }
+
+    fn tag(&self) -> u64 {
+        tag(self.op(), self.0.header.size)
+    }
+
     fn op(&self) -> u32 {
         self.0.header.op
     }
@@ -122,6 +211,10 @@ impl Record {
     // actually present, including for compact draws and state changes.
     fn word<T: Copy>(&self, offset: usize) -> T {
         unsafe { self.data().byte_add(offset).cast::<T>().read_unaligned() }
+    }
+
+    fn mesh_tasks(&self) -> bool {
+        self.op() == DRAW && matches!(self.word::<i32>(0), 64 | 65)
     }
 
     fn small_copy(&self) -> bool {
@@ -207,7 +300,33 @@ extern "C" fn feo_pass_area(
 ) -> i32 {
     let mut unbound = false;
     let mut updated = false;
-    for _ in 0..32768 {
+    let mut remaining = 32768;
+    while remaining != 0 {
+        if !unbound && area.has_viewport == 0 {
+            let mut far = *extent;
+            let fits = stream.direct(
+                &mut remaining,
+                area,
+                |area, cmd| {
+                    area.scissor = cmd.word(0);
+                    area.has_scissor = 1;
+                },
+                |area, _| {
+                    let next = area.far(target, false);
+                    far.width = far.width.max(next.width);
+                    far.height = far.height.max(next.height);
+                    !far.too_large(target)
+                },
+            );
+            *extent = far;
+            if !fits {
+                return 0;
+            }
+            if remaining == 0 {
+                break;
+            }
+        }
+        remaining -= 1;
         let Some(cmd) = stream.next(unbound) else {
             break;
         };
@@ -278,7 +397,23 @@ extern "C" fn feo_pass_depth(
 ) -> *const c_void {
     let mut draws = 0;
     let mut unbound = false;
-    for _ in 0..512 {
+    let mut remaining = 512;
+    while remaining != 0 {
+        if !unbound {
+            let valid = stream.direct(
+                &mut remaining,
+                &mut (),
+                |_, _| (),
+                |_, _| {
+                    draws += 1;
+                    draws <= 32 && splits(programs) == 0
+                },
+            );
+            if !valid || remaining == 0 {
+                break;
+            }
+        }
+        remaining -= 1;
         let Some(cmd) = stream.next(unbound) else {
             break;
         };
@@ -374,7 +509,25 @@ extern "C" fn feo_pass_unused(
     let mut unbound = false;
     let mut draws = 0;
     let mut dirty = false;
-    for _ in 0..16384 {
+    let mut remaining = 16384;
+    while remaining != 0 {
+        // Scissor and viewport changes cannot invalidate the attachment
+        // mask. Any binding change goes through the full scanner below.
+        if !dirty && !unbound {
+            let valid = stream.direct(
+                &mut remaining,
+                &mut (),
+                |_, _| (),
+                |_, cmd| {
+                    draws += 1;
+                    draws <= 1024 && !cmd.mesh_tasks()
+                },
+            );
+            if !valid || remaining == 0 {
+                return 0;
+            }
+        }
+        remaining -= 1;
         let Some(cmd) = stream.next(unbound) else {
             return if stream.cursor.bad != 0 {
                 0
@@ -406,7 +559,7 @@ extern "C" fn feo_pass_unused(
             }
             DRAW | DRAW_IDX | MULTI_DRAW => {
                 draws += 1;
-                if draws > 1024 || (cmd.op() == DRAW && matches!(cmd.word::<i32>(0), 64 | 65)) {
+                if draws > 1024 || cmd.mesh_tasks() {
                     return 0;
                 }
                 if dirty {

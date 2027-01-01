@@ -884,6 +884,12 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("driver_selection", driver_selection::adapt),
     ("driver_siblings", driver_siblings::adapt),
     ("driver_ue", driver_ue::adapt),
+    ("driver_hostplan", driver_hostplan::adapt),
+    ("driver_process", driver_process::adapt),
+    ("driver_splitops", driver_splitops::adapt),
+    ("driver_compileplan", driver_compileplan::adapt),
+    ("driver_captureplan", driver_captureplan::adapt),
+    ("driver_profileplan", driver_profileplan::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {

@@ -13,10 +13,10 @@ const MIB: f64 = 1_048_576.0;
 const GIB: f64 = 1_073_741_824.0;
 
 #[derive(Deserialize)]
-struct Rules {
+pub(crate) struct Rules {
     known: Vec<String>,
     ignore: Vec<String>,
-    most: usize,
+    pub(crate) most: usize,
 }
 
 #[derive(Default)]
@@ -28,7 +28,7 @@ struct Group {
 }
 
 #[derive(Default)]
-struct Headers {
+pub(crate) struct Headers {
     groups: Vec<Group>,
     by_type: HashMap<([u8; 8], String), usize>,
 }
@@ -61,7 +61,7 @@ fn cell(c: char) -> char {
 }
 
 impl Headers {
-    fn add(&mut self, rules: &Rules, path: &str, size: u64, hex: &str) -> Result<()> {
+    pub(crate) fn add(&mut self, rules: &Rules, path: &str, size: u64, hex: &str) -> Result<()> {
         if hex.is_empty() {
             return Ok(());
         }
@@ -140,7 +140,7 @@ impl Headers {
         headers.finish(rules.most)
     }
 
-    fn finish(mut self, most: usize) -> Result<Vec<String>> {
+    pub(crate) fn finish(mut self, most: usize) -> Result<Vec<String>> {
         if self.groups.is_empty() {
             return Ok(vec![]);
         }
@@ -217,7 +217,7 @@ struct Shaders {
 }
 
 #[derive(Deserialize)]
-struct Survey {
+pub(crate) struct Survey {
     app: u64,
     title: String,
     display: String,
@@ -556,7 +556,7 @@ impl Survey {
         Ok(notes)
     }
 
-    fn write(mut self, work: &Path) -> Result<Vec<String>> {
+    pub(crate) fn write(mut self, work: &Path) -> Result<Vec<String>> {
         let mut rows = self.summary(work)?;
         rows.push("\n## Rewrite-site census (insn_census.py)\n\n```".into());
         let logs = work.join("logs");
@@ -619,7 +619,7 @@ fn append_log(rows: &mut Vec<String>, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+pub fn run(args: &[PathBuf]) -> Result<()> {
     let mut input = io::stdin().lock();
     let result = match args {
         [mode, work] if mode == Path::new("survey") => {

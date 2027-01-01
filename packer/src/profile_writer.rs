@@ -205,31 +205,42 @@ fn write_profile(dir: &Path, input: &Value) -> Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
-    let [dir] = args else {
-        bail!("Expected a profile directory")
-    };
-    const LIMIT: u64 = 8 << 20;
-    let mut bytes = Vec::new();
-    io::stdin().lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "Oversized profile request");
-    let input: Value = serde_json::from_slice(&bytes)?;
+pub(crate) const LIMIT: u64 = 8 << 20;
+
+pub(crate) fn publish(dir: &Path, input: &Value) -> Result<Vec<String>> {
     let path = dir.join("game.tsv");
-    if write_profile(dir, &input)? {
-        println!("wrote a provisional game profile: {}", path.display());
+    let mut notes = Vec::new();
+    if write_profile(dir, input)? {
+        notes.push(format!(
+            "wrote a provisional game profile: {}",
+            path.display()
+        ));
         for name in ["modules", "mem_reserve", "op_mode"] {
             let guess = &input["guesses"][name];
             if let (Some(value), Some(why)) = (guess[0].as_str(), guess[1].as_str())
                 && !why.is_empty()
             {
-                println!("  {name} {value}: {why}");
+                notes.push(format!("  {name} {value}: {why}"));
             }
         }
     } else {
-        println!(
+        notes.push(format!(
             "reusing the provisional profile: {} (delete it to regenerate from the survey)",
             path.display()
-        );
+        ));
+    }
+    Ok(notes)
+}
+
+pub fn run(args: &[PathBuf]) -> Result<()> {
+    let [dir] = args else {
+        bail!("Expected a profile directory")
+    };
+    let mut bytes = Vec::new();
+    io::stdin().lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Oversized profile request");
+    for note in publish(dir, &serde_json::from_slice(&bytes)?)? {
+        println!("{note}");
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 //! Compare the complete serialized SPIR-V module and reflection for compute
-//! programs with live scalar, packed half, control flow and atomic operations.
+//! programs with scalar, packed half, control flow and storage image operations.
 #[path = "support/ryu.rs"]
 mod ryu;
 mod support;
@@ -345,6 +345,106 @@ fn compare(reference: &Path, installed: &Path) -> Result<()> {
     Ok(())
 }
 
+// Storage image encodings from the pinned InstTable. The returning
+// atomic's result feeds another atomic so the merge cannot be optimized
+// away. The wide operation deliberately emits the Metal rewrite marker.
+fn surface(i: u32, case: usize) -> (Vec<u8>, &'static str) {
+    let dim = match case {
+        0 => 1,
+        3 => 3 + i % 3,
+        _ => i % 6,
+    };
+    let shape = ["1d", "buffer", "1darray", "2d", "2darray", "3d"][dim as usize];
+    let address = (0x48 << 36) | (u64::from(dim) << 33) | (7 << 16);
+    let mov = |r: u64, value: u32| 0x0100_0000_0007_f000 | (u64::from(value) << 20) | r;
+    let mut body = vec![mov(0, i.wrapping_sub(64)), mov(1, i + 1)];
+    if case == 0 {
+        let word = address | 4 << 20 | 4;
+        body.extend([0xeb18_0000_0000_0000 | word, 0xeb38_0000_0000_0100 | word]);
+    } else {
+        body.extend([mov(2, i / 3), mov(3, i + 17), mov(4, i + 29)]);
+        let atomic = 0xea00_0000_0000_0000 | address;
+        let operation = atomic | (3 << 20);
+        if case == 3 {
+            let mode = u64::from(1 + i % 2);
+            body.push(operation | (mode << 29) | (2 << 51) | 255);
+        } else {
+            // SUATOM.MAX or SUATOM.CAS, followed by SUATOM.ADD.
+            let mode = if case == 1 { 2 << 29 } else { 3 << 54 };
+            body.push(operation | mode | 4);
+            body.extend([mov(0, 0), mov(1, 0), mov(2, 0), atomic | (4 << 20) | 255]);
+        }
+    }
+    let mut code = Vec::new();
+    maxwell(&mut code, &body);
+    (code, shape)
+}
+
+fn compare_images(reference: &Path, installed: &Path) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut jobs = Vec::new();
+    let mut unique = HashSet::new();
+    for i in 0..256 {
+        for case in 0..4 {
+            let (code, shape) = surface(i, case);
+            let key = format!("surface_{case}_{i}");
+            let file = format!("{key}.bin");
+            fs::write(root.join(&file), &code)?;
+            ensure!(unique.insert(code), "repeated image input {key}");
+            jobs.push(json!({
+                "key":key, "code":file, "stage":"cs", "local":local_size(i),
+                "img":{"0":{"type":shape,"fmt":"R32Uint"}}, "debug":i%2 == 0
+            }));
+        }
+    }
+    fs::write(root.join("jobs.json"), serde_json::to_vec(&jobs)?)?;
+    for (exe, dir) in [(reference, "reference"), (installed, "installed")] {
+        translate(exe, root, dir, jobs.len())?;
+    }
+    for (n, job) in jobs.iter().enumerate() {
+        let key = job["key"].as_str().unwrap();
+        let bytes = matching(root, &format!("{key}.spv"))?;
+        let (chunks, tail) = bytes.as_chunks::<4>();
+        ensure!(tail.is_empty(), "{key} incomplete SPIR-V word");
+        let words: Vec<_> = chunks.iter().copied().map(u32::from_le_bytes).collect();
+        let ops = instructions(&words)?;
+        let count = |opcode| ops.iter().filter(|(op, _)| *op == opcode).count();
+        let meta: Value = serde_json::from_slice(&matching(root, &format!("{key}.res.json"))?)?;
+        ensure!(
+            meta["key"] == key
+                && meta["images"]
+                    .as_array()
+                    .is_some_and(|images| !images.is_empty()),
+            "{key} missing image"
+        );
+        match n % 4 {
+            0 => ensure!(
+                count(98) == 1 && count(99) == 1 && meta["images"][0]["tbx"] == 0,
+                "{key} image bias"
+            ),
+            1 | 2 => {
+                let first = if n % 4 == 1 { 239 } else { 230 };
+                ensure!(
+                    count(first) == 1 && count(234) == 1 && count(245) == 1 && count(250) >= 2,
+                    "{key} guarded return"
+                );
+            }
+            _ => {
+                let marker = if (n / 4) % 2 == 0 { 237 } else { 239 };
+                ensure!(
+                    count(marker) == 2 && count(60) == 1 && count(245) == 0,
+                    "{key} wide atomic marker"
+                );
+            }
+        }
+    }
+    println!(
+        "1,024 distinct buffer image, atomic return, compare-exchange and wide atomic programs matched"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires setup and the pinned translator"]
 fn compare_spv_generator() -> Result<()> {
@@ -352,5 +452,8 @@ fn compare_spv_generator() -> Result<()> {
         (".feo-ryu", "dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate"),
         (".feo-ryu-lock", "dm/gfx/tools/dmsh_chain.lock"),
     ])?;
-    compare(&harness.translator(false), &harness.translator(true))
+    let reference = harness.translator(false);
+    let installed = harness.translator(true);
+    compare(&reference, &installed)?;
+    compare_images(&reference, &installed)
 }

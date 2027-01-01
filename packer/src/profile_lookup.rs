@@ -17,7 +17,7 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct Request {
+pub(crate) struct Request {
     app: u64,
     input: PathBuf,
     root: Option<PathBuf>,
@@ -216,7 +216,7 @@ fn adopt(old: &Path, new: &Path) -> Result<bool> {
 }
 
 #[derive(Serialize)]
-struct Plan {
+pub(crate) struct Plan {
     own: Vec<PathBuf>,
     destination: PathBuf,
     copied: Option<PathBuf>,
@@ -224,7 +224,7 @@ struct Plan {
     aliases: Option<Aliases>,
 }
 
-fn plan(request: &[u8]) -> Result<Plan> {
+pub(crate) fn plan(request: Request) -> Result<Plan> {
     let Request {
         app,
         input,
@@ -233,7 +233,7 @@ fn plan(request: &[u8]) -> Result<Plan> {
         output,
         roots,
         prepare,
-    } = serde_json::from_slice(request)?;
+    } = request;
     let relative = PathBuf::from(format!("{app:016X}_build")).join("profile");
     let mut own = vec![input.join(&relative)];
     let mut destination = own[0].clone();
@@ -280,7 +280,10 @@ pub unsafe extern "C" fn feo_profile_lookup(request: *const c_char) -> *mut c_ch
     // SAFETY: ctypes keeps this immutable byte string live during the call.
     let bytes = unsafe { CStr::from_ptr(request) }.to_bytes();
     catch_unwind(|| {
-        let reply = match plan(bytes) {
+        let reply = match serde_json::from_slice(bytes)
+            .map_err(anyhow::Error::from)
+            .and_then(plan)
+        {
             Ok(value) => serde_json::to_vec(&(true, value)),
             Err(error) => serde_json::to_vec(&(false, error.to_string())),
         };

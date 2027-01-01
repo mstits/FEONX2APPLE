@@ -15,6 +15,13 @@ import build_ipa_from_nsp as d
 assert Path(d.__file__) == root / 'scripts/build_ipa_from_nsp.py'
 installed = sys.argv[2] == 'installed'
 workers = []
+planning = []
+if installed:
+    original = d._driver_plan
+    def plan(stage, **facts):
+        if stage == "splitops": planning.append(facts["op"])
+        return original(stage, **facts)
+    d._driver_plan = plan
 def audit(event, args):
     if event != 'subprocess.Popen': return
     if args[1][1:2] == ['driver-lib']:
@@ -191,6 +198,7 @@ for i in range(int(sys.argv[3])):
     w = Path(f'fixture {i}, "漢" 😄')
     w.mkdir()
     upgrade(w, i)
+    before_workers, before_plans = len(workers), len(planning)
     pkg, logs = w/'shader/pkg.v2', w/'logs'
     logs.mkdir()
     put(pkg/'prior',b'old package')
@@ -228,6 +236,9 @@ for i in range(int(sys.argv[3])):
             record('error',str(e))
             break
         if mode==9 and not repeat: (pkg/'shader.bin').write_bytes(b'changed')
+    if installed:
+        assert len(workers) == before_workers, 'unexpected split subprocess'
+        assert len(planning) > before_plans, 'split planner did not run'
     for path in sorted(p for folder in (pkg.parent,g.dir,w/'derived') for p in folder.rglob('*') if p.is_file()):
         data = path.read_bytes()
         if path.name.endswith(('.dlc.key','.compute.key')) and data!=b'stale':

@@ -31,7 +31,6 @@ const USER_END: u32 = 0x280;
 
 // The next stage assigns free locations in HashSet insertion order.
 #[derive(Default, Debug, PartialEq, Eq)]
-#[repr(C)]
 struct PatchSet {
     mask: u32,
     order: [u8; 32],
@@ -48,8 +47,7 @@ impl PatchSet {
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
-#[repr(C)]
-pub struct Usage {
+pub(super) struct Usage {
     inputs: [u64; 2],
     outputs: u32,
     features: u32,
@@ -106,7 +104,7 @@ impl Usage {
         }
     }
 
-    fn maxwell(&mut self, stage: u32, [op, meta]: [u64; 2], outputs: &[i32]) {
+    pub(super) fn maxwell(&mut self, stage: u32, [op, meta]: [u64; 2], outputs: &[i32]) {
         // The low byte is the pinned InstName. TexB is bit 13 of InstProps.
         if meta & (1 << 13) != 0 {
             self.features |= BINDLESS;
@@ -186,114 +184,62 @@ impl Usage {
             _ => {}
         }
     }
-}
-
-/// Append a decoder batch to this shader's usage record. No allocation or
-/// retained pointers. An empty batch is valid.
-///
-/// # Safety
-/// The caller pins count instruction pairs, output_count SPH words, and a
-/// separate zero-initialized (or previously updated) Usage for this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn feo_ryu_decoder_usage(
-    stage: u32,
-    ampere: u32,
-    pairs: *const [u64; 2],
-    count: i32,
-    outputs: *const i32,
-    output_count: i32,
-    usage: *mut Usage,
-    size: i32,
-) -> i32 {
-    if ampere > 1
-        || count < 0
-        || output_count < 0
-        || size != size_of::<Usage>() as i32
-        || usage.is_null()
-        || !usage.is_aligned()
-        || (count != 0 && (pairs.is_null() || !pairs.is_aligned()))
-        || (output_count != 0 && (outputs.is_null() || !outputs.is_aligned()))
-    {
-        return -1;
-    }
-    if count == 0 {
-        return 0;
-    }
-    // SAFETY: Nonempty inputs and the disjoint state are pinned by the
-    // caller. Signed 32-bit lengths fit in isize bytes on the arm64 target.
-    let (usage, pairs) = unsafe {
-        (
-            &mut *usage,
-            std::slice::from_raw_parts(pairs, count as usize),
-        )
-    };
-    if ampere != 0 {
-        for &pair in pairs {
-            usage.ampere(stage, pair);
+    // The low word contains FeatureFlags. Keep the ordered patch lists
+    // separate from the sorted component and output masks.
+    pub(super) fn write(&self, out: &mut Vec<u64>) {
+        out.push(self.features as u64 | (self.clip as u64) << 32 | (self.indexed as u64) << 40);
+        for mut bits in [
+            self.inputs[0] as u128 | (self.inputs[1] as u128) << 64,
+            self.outputs as u128,
+        ] {
+            out.push(bits.count_ones() as u64);
+            while bits != 0 {
+                out.push(bits.trailing_zeros() as u64);
+                bits &= bits - 1;
+            }
         }
-    } else {
-        let words = if output_count == 0 {
-            &[]
-        } else {
-            // SAFETY: Nonempty pinned SPH words as above.
-            unsafe { std::slice::from_raw_parts(outputs, output_count as usize) }
-        };
-        for &pair in pairs {
-            usage.maxwell(stage, pair, words);
+        for patch in [&self.patch_inputs, &self.patch_outputs] {
+            let n = patch.mask.count_ones() as usize;
+            out.push(n as u64);
+            out.extend(patch.order[..n].iter().copied().map(u64::from));
         }
     }
-    0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{mem::offset_of, ptr::null};
 
     fn append(usage: &mut Usage, stage: u32, ampere: bool, pairs: &[[u64; 2]], words: &[i32]) {
-        // SAFETY: The two input slices and exclusive usage belong to the test.
-        let result = unsafe {
-            feo_ryu_decoder_usage(
-                stage,
-                ampere.into(),
-                pairs.as_ptr(),
-                pairs.len() as i32,
-                words.as_ptr(),
-                words.len() as i32,
-                usage,
-                104,
-            )
-        };
-        assert_eq!(result, 0);
+        for &pair in pairs {
+            if ampere {
+                usage.ampere(stage, pair);
+            } else {
+                usage.maxwell(stage, pair, words);
+            }
+        }
     }
 
     #[test]
-    fn managed_layout_and_rejected_batches() {
-        assert_eq!(size_of::<Usage>(), 104);
-        assert_eq!(offset_of!(Usage, outputs), 16);
-        assert_eq!(offset_of!(Usage, features), 20);
-        assert_eq!(offset_of!(Usage, patch_inputs), 24);
-        assert_eq!(offset_of!(Usage, patch_outputs), 60);
-        assert_eq!(offset_of!(Usage, clip), 96);
-        assert_eq!(offset_of!(Usage, indexed), 97);
-        let mut usage = Usage::default();
-        for (mode, len, words, bytes, result) in [
-            (0, 0, 0, 104, 0),
-            (1, 0, 0, 104, 0),
-            (2, 0, 0, 104, -1),
-            (0, -1, 0, 104, -1),
-            (0, 0, -1, 104, -1),
-            (1, 1, 0, 104, -1),
-            (0, 0, 1, 104, -1),
-            (0, 0, 0, 103, -1),
-        ] {
-            // SAFETY: The ABI checks for null before constructing either slice.
-            let status = unsafe {
-                feo_ryu_decoder_usage(0, mode, null(), len, null(), words, &mut usage, bytes)
-            };
-            assert_eq!(status, result);
-            assert_eq!(usage, Usage::default());
+    fn export_orders_sparse_masks_and_keeps_first_patch_encounters() {
+        let mut usage = Usage {
+            inputs: [5, 1 << 63],
+            outputs: (1 << 31) | 2,
+            features: STORE,
+            indexed: 3,
+            clip: 0x81,
+            ..Usage::default()
+        };
+        for i in [30, 1, 4, 30] {
+            usage.patch_inputs.add(i);
         }
+        usage.patch_outputs.add(7);
+        let mut out = vec![];
+        usage.write(&mut out);
+        assert_eq!(
+            out,
+            [0x0381_0000_1000, 3, 0, 2, 127, 2, 1, 31, 3, 30, 1, 4, 1, 7]
+        );
     }
 
     #[test]
@@ -331,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn patch_order_survives_batch_flush_and_indexing() {
+    fn patch_order_survives_repeated_access_and_indexing() {
         let patch = |index: u64| [0x322 | (255 << 24) | ((0x18 + 16 * index) << 40), 1 << 12];
         let mut usage = Usage::default();
         append(

@@ -21,7 +21,7 @@ type Result<T> = std::result::Result<T, Error>;
 
 // Use unaligned byte slices for embedded records. Only records that reach
 // actual translation need a native word buffer.
-fn complete(bytes: &[u8]) -> bool {
+pub(crate) fn complete(bytes: &[u8]) -> bool {
     if bytes.len() < 24
         || !bytes.len().is_multiple_of(4)
         || bytes[..4] != MAGIC.to_le_bytes()
@@ -325,7 +325,7 @@ pub unsafe extern "C" fn feo_vk_words(
 }
 
 /// # Safety
-/// Use only the pointer and word count returned together by feo_vk_words,
+/// Use only a pointer and count returned together by feo_vk_words or feo_vk_mesh,
 /// once, after all reads are complete.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn feo_vk_words_free(out: *mut u32, count: usize) {

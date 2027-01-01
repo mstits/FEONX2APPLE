@@ -42,7 +42,7 @@ fn adapt(source: &str) -> Result<String> {
         "using System.Runtime.InteropServices;\n{header}        private static readonly InstEmitter[] Emitters = [\n"
     );
     // Preserve the exact method references, including duplicate entries,
-    // so trimming can see the roots and Emitter.Method.Name stays intact.
+    // so ryu_frontend can verify the source row before grouping handlers.
     let mut count = 0;
     for line in source.lines().map(str::trim) {
         let Some(row) = line.strip_prefix("new(InstName.") else {

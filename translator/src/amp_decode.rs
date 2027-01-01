@@ -3,6 +3,7 @@
 //! Ryujinx.Graphics.Shader/Decoders/{DecoderAmpere,AmpereOp,Block}.cs.
 //! Copyright (c) Ryujinx Team and Contributors, Copyright (c) 2026 seedds.
 
+use crate::decode_graph::{self, Scan, block_flags};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const SIZE: u64 = 16;
@@ -63,6 +64,7 @@ enum Error {
     Missing = -4,
     Overflow = -5,
     Alignment = -6,
+    Entries = -7,
 }
 
 struct Image<'a> {
@@ -191,7 +193,13 @@ impl Function {
         Ok(())
     }
 
-    fn fill(&mut self, id: usize, image: &Image<'_>, jumps: &HashSet<u64>) -> Result<(), Error> {
+    fn fill(
+        &mut self,
+        id: usize,
+        image: &Image<'_>,
+        jumps: &HashSet<u64>,
+        scan: &mut Scan<'_>,
+    ) -> Result<(), Error> {
         let start = self.nodes[id].addr;
         if let Some((_, &left)) = self.sorted.range(..start).next_back()
             && start < self.nodes[left].end
@@ -221,6 +229,8 @@ impl Function {
                 }
                 break;
             };
+            scan.usage
+                .ampere(scan.stage, [op.0 as u64, (op.0 >> 64) as u64]);
             block.count += 1;
             block.end = addr.wrapping_add(SIZE);
             if op.branch() {
@@ -358,13 +368,14 @@ impl Function {
         entry: u64,
         jumps: &HashSet<u64>,
         tables: &mut Tables,
+        scan: &mut Scan<'_>,
     ) -> Result<Self, Error> {
         let mut f = Self::default();
         f.enqueue(entry);
         let mut id = 0;
         loop {
             while id < f.nodes.len() {
-                f.fill(id, image, jumps)?;
+                f.fill(id, image, jumps, scan)?;
                 f.sorted.insert(f.nodes[id].addr, id);
                 id += 1;
             }
@@ -375,7 +386,7 @@ impl Function {
         Ok(f)
     }
 
-    fn write(&self, out: &mut Vec<u64>) {
+    fn write(&self, out: &mut Vec<u64>, image: &Image<'_>) {
         let mut indices = vec![0; self.nodes.len()];
         out.push(self.callers.len() as u64);
         out.extend(self.callers.iter().map(|&n| n as u64));
@@ -384,13 +395,16 @@ impl Function {
             indices[id] = index as u64;
             out.push(addr);
         }
-        // Emit the original scan order for the feature pass, irrespective
-        // of the sorted block order consumed by the emitters.
+        // Preserve scan order for RT validation, independently of the
+        // sorted block order consumed by the emitters.
         let mut order: Vec<_> = (0..self.nodes.len()).collect();
         order.sort_unstable_by_key(|&id| (self.nodes[id].order, self.nodes[id].first));
         for id in order {
             let b = &self.nodes[id];
-            out.extend([indices[id], b.end, b.first, b.count as u64]);
+            // HasNext describes the instruction, even after a CALL acquired
+            // jump edges on a retry. An empty block has no fallthrough.
+            let next = b.last(image).is_some_and(|(_, op)| op.falls_through(false));
+            out.extend([indices[id], b.end, b.first, block_flags(b.count, next, 0)]);
             for edges in [&b.pred, &b.succ] {
                 out.push(edges.len() as u64);
                 out.extend(edges.iter().map(|&n| indices[n]));
@@ -399,12 +413,12 @@ impl Function {
     }
 }
 
-fn decode(image: &Image<'_>, entries: &[u64]) -> Result<Vec<u64>, Error> {
+fn decode(image: &Image<'_>, entries: &[u64], scan: &mut Scan<'_>) -> Result<Vec<u64>, Error> {
     if image.rt && (entries.is_empty() || entries.iter().any(|addr| addr & 15 != 0)) {
-        return Err(Error::Input);
+        return Err(Error::Entries);
     }
     let mut jumps = HashSet::new();
-    let mut discarded = crate::decoder::Usage::default();
+    let mut prior_indexing = 0u8;
     loop {
         let mut tables = Tables::default();
         let mut keys = Vec::new();
@@ -417,7 +431,7 @@ fn decode(image: &Image<'_>, entries: &[u64]) -> Result<Vec<u64>, Error> {
             });
         }
         while let Some(&entry) = keys.get(functions.len()) {
-            let f = Function::decode(image, entry, &jumps, &mut tables)?;
+            let f = Function::decode(image, entry, &jumps, &mut tables, scan)?;
             for &target in &f.calls {
                 ids.entry(target).or_insert_with(|| {
                     keys.push(target);
@@ -438,17 +452,9 @@ fn decode(image: &Image<'_>, entries: &[u64]) -> Result<Vec<u64>, Error> {
                 }
             }
             if jumps.len() != old {
-                // The previous graph is discarded, but the indexing flags
-                // already enabled on ShaderDefinitions survive the retry.
-                // Stage only affects other features, which are not retained.
-                for block in functions.iter().flat_map(|f| &f.nodes) {
-                    for i in 0..block.count {
-                        let op = image
-                            .op(block.first.wrapping_add(i as u64 * SIZE))
-                            .ok_or(Error::Input)?;
-                        discarded.ampere(0, [op.0 as u64, (op.0 >> 64) as u64]);
-                    }
-                }
+                // Only the indexing side effects survive a retry. The new
+                // graph starts fresh, including its first-seen patch order.
+                prior_indexing |= std::mem::take(&mut scan.usage).indexed;
                 continue;
             }
         }
@@ -460,85 +466,29 @@ fn decode(image: &Image<'_>, entries: &[u64]) -> Result<Vec<u64>, Error> {
                 }
             }
         }
-        let mut out = vec![
-            tables.read as u64,
-            discarded.indexed as u64,
-            keys.len() as u64,
-        ];
+        let mut out = vec![tables.read as u64, prior_indexing as u64, keys.len() as u64];
         out.extend(keys);
         for function in functions {
-            function.write(&mut out);
+            function.write(&mut out, image);
         }
         return Ok(out);
     }
 }
 
-unsafe fn input<'a, T>(ptr: *const T, len: i32) -> Result<&'a [T], Error> {
-    if len == 0 {
-        return Ok(&[]);
-    }
-    if len < 0 || ptr.is_null() || !ptr.is_aligned() {
-        return Err(Error::Input);
-    }
-    // SAFETY: The ABI supplies a pinned nonempty array. All T are at
-    // most eight bytes and signed 32-bit lengths fit on the arm64 host.
-    Ok(unsafe { std::slice::from_raw_parts(ptr, len as usize) })
-}
-
-/// Return the number of 64-bit words required. A short span is untouched.
-/// # Safety
-/// The caller pins the byte buffers, entry array and generated dispatch
-/// slots for the call, and supplies a separate writable output span.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn feo_ryu_amp_decode(
-    code: *const u8,
-    code_len: i32,
-    start: u64,
-    constants: *const u8,
-    constant_len: i32,
-    slots: *const u16,
-    slot_count: i32,
-    entries: *const u64,
-    entry_count: i32,
-    rt: i32,
-    output: *mut u64,
-    capacity: i32,
-) -> i32 {
-    if !matches!(rt, 0 | 1)
-        || slot_count != SLOTS as i32
-        || capacity < 0
-        || (capacity != 0 && (output.is_null() || !output.is_aligned()))
-    {
-        return Error::Input as i32;
-    }
-    let result = (|| {
-        // SAFETY: The four borrowed arrays are pinned by the caller.
-        let (code, constants, slots, entries) = unsafe {
-            (
-                input(code, code_len)?,
-                input(constants, constant_len)?,
-                input(slots, slot_count)?,
-                input(entries, entry_count)?,
-            )
-        };
-        let image = Image {
-            code,
-            constants,
-            start,
-            rt: rt != 0,
-            slots: slots.try_into().map_err(|_| Error::Input)?,
-        };
-        decode(&image, entries)
-    })();
-    let words = match result {
-        Ok(words) => words,
-        Err(error) => return error as i32,
+pub(super) fn graph(
+    input: decode_graph::Image<'_>,
+    entries: &[u64],
+    rt: bool,
+    scan: &mut Scan<'_>,
+) -> Result<Vec<u64>, i32> {
+    let image = Image {
+        code: input.code,
+        start: input.start,
+        constants: input.constants,
+        slots: input.slots.try_into().map_err(|_| Error::Input as i32)?,
+        rt,
     };
-    if words.len() <= capacity as usize {
-        // SAFETY: The separate output span has room for every word.
-        unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), output, words.len()) };
-    }
-    i32::try_from(words.len()).unwrap_or(Error::Input as i32)
+    decode(&image, entries, scan).map_err(|err| err as i32)
 }
 
 #[cfg(test)]
@@ -613,14 +563,14 @@ mod tests {
                 0,
                 16,
                 0,
-                1,
+                0x1_0000_0001, // CALL always permits managed fallthrough
                 0,
                 1,
                 1,
                 1,
                 pc,
                 48,
-                n,
+                (1 << 32) | n,
                 1,
                 0,
                 1,
@@ -634,13 +584,18 @@ mod tests {
                 1,
                 1,
                 2,
+                0,
+                0,
+                0,
+                0,
+                0, // discarded indexing is separate from fresh usage
             ];
             let mut out = [u64::MAX; 48];
             let slots = [0; SLOTS];
             let invoke = |out: &mut [u64]| {
                 // SAFETY: All nonempty slices are disjoint test buffers.
                 unsafe {
-                    feo_ryu_amp_decode(
+                    decode_graph::feo_ryu_decode_graph(
                         code.as_ptr(),
                         code.len() as i32,
                         0,
@@ -650,7 +605,12 @@ mod tests {
                         SLOTS as i32,
                         null(),
                         0,
+                        null(),
                         0,
+                        null(),
+                        0,
+                        0,
+                        1,
                         out.as_mut_ptr(),
                         out.len() as i32,
                     )
@@ -702,6 +662,7 @@ mod tests {
                 0,
                 &HashSet::new(),
                 &mut tables,
+                &mut Scan::default(),
             )
             .unwrap();
             assert_eq!(tables.read, base + 20);
@@ -721,6 +682,7 @@ mod tests {
                 0,
                 &HashSet::new(),
                 &mut tables,
+                &mut Scan::default(),
             )
             .unwrap();
             assert_eq!((blocked.nodes.len(), tables.read), (1, 0));
@@ -731,7 +693,7 @@ mod tests {
     fn invalid_buffers_and_rt_addresses_are_rejected() {
         // SAFETY: Null and negative-length arguments are rejected before use.
         let status = unsafe {
-            feo_ryu_amp_decode(
+            decode_graph::feo_ryu_decode_graph(
                 null(),
                 -1,
                 0,
@@ -741,7 +703,12 @@ mod tests {
                 SLOTS as i32,
                 null(),
                 0,
+                null(),
                 0,
+                null(),
+                0,
+                0,
+                1,
                 null_mut(),
                 0,
             )
@@ -757,10 +724,19 @@ mod tests {
                 rt: true,
                 ..image(&code)
             };
-            assert_eq!(decode(&input, &[0]), Err(error));
-            assert_eq!(decode(&input, &[]), Err(Error::Input));
-            assert_eq!(decode(&input, &[4]), Err(Error::Input));
-            assert_eq!(decode(&input, &[u64::MAX - 15]), Err(Error::Address));
+            assert_eq!(decode(&input, &[0], &mut Scan::default()), Err(error));
+            assert_eq!(
+                decode(&input, &[], &mut Scan::default()),
+                Err(Error::Entries)
+            );
+            assert_eq!(
+                decode(&input, &[4], &mut Scan::default()),
+                Err(Error::Entries)
+            );
+            assert_eq!(
+                decode(&input, &[u64::MAX - 15], &mut Scan::default()),
+                Err(Error::Address)
+            );
         }
     }
 }

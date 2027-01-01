@@ -144,7 +144,7 @@ fn bit0_operand(expr: &str) -> bool {
     !pattern!(r"&&|[|^?,]").is_match(&expr)
 }
 
-fn body_pattern() -> &'static Regex {
+pub(crate) fn body_pattern() -> &'static Regex {
     pattern!(r"(?ms)^\{\n.*?^\}$")
 }
 
@@ -648,7 +648,7 @@ fn uniform_extent(m: &Captures, proof: &Value) -> Option<(u64, u64)> {
 // c1_guard supplies signed, overflow-aware intervals from each function's
 // definitions. Only the matching stage, bank, index and predicate can use
 // that proof. A surviving use of a predicate keeps its declaration alive.
-fn bounded_reads(src: &str, facts: &Value) -> Result<Value> {
+pub(crate) fn bounded_reads(src: &str, facts: &Value) -> Result<Value> {
     let mut facts = facts
         .as_array()
         .context("Missing uniform intervals")?

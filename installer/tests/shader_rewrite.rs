@@ -16,7 +16,7 @@ if installed:
     bridge = rw._feo_shader
     calls = collections.Counter()
     def audit(port, action, **fields):
-        assert port == 'rewrite'
+        assert port == ('guards' if action == 'bounded_uniform_reads' else 'rewrite')
         calls[action] += 1
         return bridge(port, action, **fields)
     rw._feo_shader = audit

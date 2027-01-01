@@ -17,7 +17,7 @@ use tempfile::NamedTempFile;
 
 const MANIFEST: &str = "pso_manifest.tsv";
 const COMPRESSED: &str = "pso_manifest.tsv.gz";
-const REQUEST_LIMIT: u64 = 32 << 20;
+pub(crate) const REQUEST_LIMIT: u64 = 32 << 20;
 
 fn text(item: &Value) -> Result<&str> {
     item.as_str().context("Missing Mac manifest text")
@@ -459,24 +459,30 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         "Oversized manifest request"
     );
     let input: Value = serde_json::from_slice(&buf)?;
-    let output = match action.to_str() {
-        Some("targets") => targets(&input)?,
-        Some("programs") => programs(&input)?,
-        Some("profile") => revise(&input, true)?,
-        Some("keys") => revise(&input, false)?,
+    let output = evaluate(action.to_str(), &input)?;
+    println!("{output}");
+    Ok(())
+}
+
+// The CLI and the in-process driver publish the same manifests. The caller
+// checks the request size before invoking any operation with side effects.
+pub(crate) fn evaluate(action: Option<&str>, input: &Value) -> Result<Value> {
+    Ok(match action {
+        Some("targets") => targets(input)?,
+        Some("programs") => programs(input)?,
+        Some("profile") => revise(input, true)?,
+        Some("keys") => revise(input, false)?,
         Some("prep") => {
-            prepare(&input)?;
+            prepare(input)?;
             Value::Null
         }
-        Some("path") => json!(last_path(&input)?),
+        Some("path") => json!(last_path(input)?),
         Some("last") => {
-            save(&input)?;
+            save(input)?;
             Value::Null
         }
         _ => bail!("Unknown Mac manifest action"),
-    };
-    println!("{output}");
-    Ok(())
+    })
 }
 
 #[cfg(test)]
