@@ -97,7 +97,9 @@ Each column represents one run. Both used pipeline precompilation, reported zero
 
 These are short samples from the same game at the same frame cap. The scenes were not controlled. We measured no FPS gain. The last row measures presentation delay after the game submits a frame. It excludes controller input time.
 
-**Upscaling.** Both runs enabled MetalFX spatial scaling for larger presentation sizes and matching game shaders. The recorded presentation samples used the bilinear pass. One shader had an unsupported resource layout, so the game’s original shader ran. Measuring a MetalFX quality or frame rate change would require matched captures with the scaler on and off.
+**A hitch on the next launch.** With local runtime data available, pipeline preparation took 0.06 s. Of the 19 windows from frame 301 through 6,000, 18 averaged 59.6–60.2 FPS. Frames 2,101–2,400 averaged **33.3 FPS**. The longest interval was **1,113 ms**. The next window returned to 60.0 FPS. The submission thread spent 3,014 ms on pipelines during the slow window. Direct archive lookups across threads took 2,295 ms in total. These counters can overlap. They suggest where to profile next. Developer tests were running concurrently.
+
+**Upscaling.** The first two runs enabled MetalFX but reported bilinear presentation in the sampled windows. The next launch confirmed MetalFX presentation. Median GPU time for the presentation command buffer ranged from 0.595 to 0.971 ms across ten groups of 600 presents. The host also tried replacing individual game shaders and kept the originals for unsupported resource layouts. A quality or frame rate comparison still needs matched captures with scaling on and off.
 
 **Sharing results.** Share the commit, Mac model, display settings, cache policy and aggregate timings. Keep generated game apps private. They contain the game itself. The launcher is separate and signed locally. Build it on the target Mac. Cross-Mac game app compatibility has not been tested.
 
