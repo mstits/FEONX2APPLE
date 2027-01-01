@@ -9,15 +9,15 @@
 
 use std::collections::HashSet;
 
-const DO: i32 = 0;
-const IF: i32 = 1;
-const ELSE: i32 = 2;
+pub(crate) const DO: i32 = 0;
+pub(crate) const IF: i32 = 1;
+pub(crate) const ELSE: i32 = 2;
 const WHILE: i32 = 5;
-const OP: i32 = 6;
-const BINARY: i32 = 7;
-const CONSTANT: i32 = 8;
-const ASSIGN: i32 = 9;
-const OTHER: i32 = 10;
+pub(crate) const OP: i32 = 6;
+pub(crate) const BINARY: i32 = 7;
+pub(crate) const CONSTANT: i32 = 8;
+pub(crate) const ASSIGN: i32 = 9;
+pub(crate) const OTHER: i32 = 10;
 
 // IntermediateRepresentation/Instruction.cs, checked by the installer.
 const BRANCH: i32 = 24;
@@ -57,10 +57,10 @@ pub struct Row {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Jump {
-    branch: u32,
-    label: u32,
-    condition: u32,
-    is_loop: i32,
+    pub(crate) branch: u32,
+    pub(crate) label: u32,
+    pub(crate) condition: u32,
+    pub(crate) is_loop: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,25 +73,33 @@ pub struct Edit {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Node {
-    kind: i32,
-    inst: i32,
+pub(crate) struct Node {
+    pub(crate) kind: i32,
+    pub(crate) inst: i32,
     // A block's condition, or the first two sources of a condition operation.
-    left: usize,
-    right: usize,
-    parent: usize,
-    first: usize,
-    last: usize,
-    prev: usize,
-    next: usize,
+    pub(crate) left: usize,
+    pub(crate) right: usize,
+    pub(crate) parent: usize,
+    pub(crate) first: usize,
+    pub(crate) last: usize,
+    pub(crate) prev: usize,
+    pub(crate) next: usize,
 }
 
-struct Tree {
-    nodes: Vec<Node>,
-    edits: Vec<Edit>,
+pub(crate) struct Tree {
+    pub(crate) nodes: Vec<Node>,
+    // The native emitter consumes the final graph directly. Only the
+    // edit-stream ABI needs a second allocation for the replay log.
+    edits: Option<Vec<Edit>>,
 }
 
 impl Tree {
+    pub(crate) fn new(capacity: usize) -> Self {
+        let mut nodes = Vec::with_capacity(capacity);
+        nodes.push(Node::default()); // index zero is the null link
+        Self { nodes, edits: None }
+    }
+
     fn load(rows: &[Row], jumps: &[Jump]) -> Result<Self> {
         if rows.len() < 2 || rows[0] != Row::default() || rows[1].kind > WHILE || rows[1].next != 0
         {
@@ -156,20 +164,22 @@ impl Tree {
         }
         Ok(Self {
             nodes,
-            edits: Vec::with_capacity(8 * jumps.len()),
+            edits: Some(Vec::with_capacity(8 * jumps.len())),
         })
     }
 
     fn emit(&mut self, kind: i32, a: usize, b: usize, c: usize) {
-        self.edits.push(Edit {
-            kind,
-            a: a as u32,
-            b: b as u32,
-            c: c as u32,
-        });
+        if let Some(edits) = &mut self.edits {
+            edits.push(Edit {
+                kind,
+                a: a as u32,
+                b: b as u32,
+                c: c as u32,
+            });
+        }
     }
 
-    fn new_node(&mut self, kind: i32, inst: i32, left: usize, right: usize) -> usize {
+    pub(crate) fn new_node(&mut self, kind: i32, inst: i32, left: usize, right: usize) -> usize {
         let id = self.nodes.len();
         self.nodes.push(Node {
             kind,
@@ -181,17 +191,17 @@ impl Tree {
         id
     }
 
-    fn block(&mut self, kind: i32, condition: usize) -> usize {
+    pub(crate) fn block(&mut self, kind: i32, condition: usize) -> usize {
         self.emit(kind, condition, 0, 0);
         self.new_node(kind, 0, condition, 0)
     }
 
-    fn inverse(&mut self, condition: usize) -> usize {
+    pub(crate) fn inverse(&mut self, condition: usize) -> usize {
         self.emit(INVERT, condition, 0, 0);
         self.new_node(OP, NOT, condition, 0)
     }
 
-    fn assign(&mut self, dest: usize, source: usize) -> usize {
+    pub(crate) fn assign(&mut self, dest: usize, source: usize) -> usize {
         self.emit(SET, dest, source, 0);
         self.new_node(ASSIGN, 0, dest, source)
     }
@@ -208,7 +218,7 @@ impl Tree {
         self.condition(block, expr)
     }
 
-    fn detach(&mut self, id: usize) {
+    pub(crate) fn detach(&mut self, id: usize) {
         let Node {
             parent, prev, next, ..
         } = self.nodes[id];
@@ -228,7 +238,7 @@ impl Tree {
     }
 
     // A zero anchor means the end of the list.
-    fn insert(&mut self, id: usize, parent: usize, before: usize) {
+    pub(crate) fn insert(&mut self, id: usize, parent: usize, before: usize) {
         if self.nodes[id].parent != 0 {
             self.detach(id);
         }
@@ -458,7 +468,12 @@ impl Tree {
             }
             child = node.parent;
         }
-        let try_else = self.nodes[branch].inst == BRANCH && self.nodes[origin].kind == IF;
+        // A jump in the middle of an arm can be bypassed by an earlier
+        // transfer to a later label in that same arm. That path must still
+        // fall through into the proposed else body.
+        let try_else = self.nodes[branch].inst == BRANCH
+            && self.nodes[branch].next == 0
+            && self.nodes[origin].kind == IF;
         while self.nodes[branch].parent != stop {
             let block = self.nodes[branch].parent;
             if block == 0 {
@@ -553,7 +568,7 @@ impl Tree {
         Ok(())
     }
 
-    fn eliminate(&mut self, jumps: &[Jump]) -> Result<()> {
+    pub(crate) fn eliminate(&mut self, jumps: &[Jump]) -> Result<()> {
         for index in (0..jumps.len()).rev() {
             let mut jump = jumps[index];
             let branch = jump.branch as usize;
@@ -605,7 +620,7 @@ impl Tree {
 fn plan(rows: &[Row], jumps: &[Jump]) -> Result<Vec<Edit>> {
     let mut tree = Tree::load(rows, jumps)?;
     tree.eliminate(jumps)?;
-    Ok(tree.edits)
+    tree.edits.ok_or(INVALID)
 }
 
 /// Return an edit count, even if the caller needs to retry with more room.
@@ -838,6 +853,11 @@ mod tests {
         let has_else = |jumps: &[Jump]| plan(&rows, jumps).unwrap().iter().any(|e| e.kind == ELSE);
         assert!(has_else(&[JUMP]));
         assert!(!has_else(&[prior, JUMP]));
+        // A trailing label inside the then arm can still be reached by
+        // another jump. The rest of that path must execute both arms.
+        rows[2].next = rows.len() as u32;
+        rows.push(row(ASSIGN, 0, 0));
+        assert!(!plan(&rows, &[JUMP]).unwrap().iter().any(|e| e.kind == ELSE));
     }
 
     #[test]

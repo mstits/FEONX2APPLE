@@ -33,18 +33,18 @@ const LIFT: i32 = 6;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Row {
-    op: i32,
-    storage: i32,
-    start: i32,
-    count: i32,
+    pub(crate) op: i32,
+    pub(crate) storage: i32,
+    pub(crate) start: i32,
+    pub(crate) count: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Edge {
     // -1 is a literal, -2 any other operand without an SSA definition.
-    node: i32,
-    value: i32,
+    pub(crate) node: i32,
+    pub(crate) value: i32,
 }
 
 impl Edge {
@@ -55,7 +55,7 @@ impl Edge {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Action(i32, i32);
+pub struct Action(pub(crate) i32, pub(crate) i32);
 
 #[derive(Clone, Copy, Default)]
 struct Address {
@@ -241,6 +241,14 @@ impl Graph<'_> {
         let k = address.word();
         Action(if k >= limit { OUT_OF_RANGE } else { LIFT }, k)
     }
+}
+
+pub(crate) fn actions(header: bool, limit: i32, rows: &[Row], edges: &[Edge]) -> Vec<Action> {
+    let graph = Graph { rows, edges };
+    let mut cache = Cache::default();
+    rows.iter()
+        .map(|&row| graph.plan(row, header, limit, &mut cache))
+        .collect()
 }
 
 /// # Safety

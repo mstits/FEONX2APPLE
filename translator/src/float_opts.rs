@@ -49,35 +49,35 @@ const NEG64: i32 = (2 << 16) | 98;
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Def {
-    kind: i32,
-    value: i32,
-    inst: i32,
-    arity: i32,
-    a: i32,
-    b: i32,
-    c: i32,
+    pub(crate) kind: i32,
+    pub(crate) value: i32,
+    pub(crate) inst: i32,
+    pub(crate) arity: i32,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
+    pub(crate) c: i32,
 }
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Block {
-    parent: i32,
-    end: i32,
+    pub(crate) parent: i32,
+    pub(crate) end: i32,
 }
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Use {
-    dest: i32,
-    user: i32,
+    pub(crate) dest: i32,
+    pub(crate) user: i32,
 }
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Edit {
-    target: i32,
-    slot: i32, // -1 for TurnIntoCopy, otherwise the comparison source
-    source: i32,
+    pub(crate) target: i32,
+    pub(crate) slot: i32, // -1 for TurnIntoCopy, otherwise the comparison source
+    pub(crate) source: i32,
 }
 
 impl Def {
@@ -481,7 +481,7 @@ impl Graph<'_> {
     }
 }
 
-fn optimize(defs: &[Def], blocks: &[Block], uses: &[Use]) -> Option<Vec<Edit>> {
+pub(crate) fn optimize(defs: &[Def], blocks: &[Block], uses: &[Use]) -> Option<Vec<Edit>> {
     let n = blocks.last()?.end as usize;
     let valid = |id: i32| (id as usize) < defs.len();
     if n == 0

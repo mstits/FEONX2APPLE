@@ -216,7 +216,7 @@ struct Push {
 }
 #[derive(Default, Clone, Copy)]
 #[repr(C)]
-struct Recorded {
+pub(crate) struct Recorded {
     compat: u64,
     pushed: Ds,
 }
@@ -225,7 +225,7 @@ struct Pool {
     first: Cb,
 }
 #[repr(C)]
-struct CommandBuffer {
+pub(crate) struct CommandBuffer {
     loader: Handle,
     pool: *mut Pool,
     prev: Cb,
@@ -234,7 +234,7 @@ struct CommandBuffer {
     len: usize,
     cap: usize,
     pushes: *mut Push,
-    sets: [[Recorded; 8]; 2],
+    pub(crate) sets: [[Recorded; 8]; 2],
 }
 #[repr(C)]
 struct AllocateInfo {

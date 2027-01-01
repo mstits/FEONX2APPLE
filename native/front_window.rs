@@ -45,7 +45,9 @@ unsafe extern "C" {
     fn front_mac_window_top(value: Text) -> i32;
     fn front_mac_want_fullscreen(value: Text, top: i32) -> i32;
     fn feo_front_set_layer(layer: Id);
-    fn feo_front_publish_window(window: Id);
+    fn feo_front_set_window(window: Id);
+    fn objc_autoreleasePoolPush() -> Id;
+    fn objc_autoreleasePoolPop(pool: Id);
     fn feo_sync_panel_level();
     static _dispatch_main_q: u8;
     fn dispatch_async_f(queue: Id, context: Id, callback: unsafe extern "C" fn(Id));
@@ -66,6 +68,7 @@ unsafe extern "C" {
 thread_local! {
     static APP_DELEGATE: Cell<Option<Owned>> = const { Cell::new(None) };
     static WIN_DELEGATE: Cell<Option<Owned>> = const { Cell::new(None) };
+    static WINDOW: Cell<Option<Owned>> = const { Cell::new(None) };
     static LAYER: Cell<Option<Owned>> = const { Cell::new(None) };
 }
 
@@ -161,7 +164,10 @@ unsafe fn show(window: Id, view: Id, top: i32, fullscreen: i32, asked: bool) {
         send!(window, c"makeKeyAndOrderFront:", Id => NIL; ());
         screen_refresh(screen(window));
         layer_opaque_sync(screen(window), fullscreen);
-        feo_front_publish_window(window);
+        // The published pointer is borrowed. Keep the window alive across
+        // event pools, including while hidden or switching Spaces.
+        WINDOW.set(Some(Owned(objc_retain(window))));
+        feo_front_set_window(window);
         G_HAS_WINDOW.store(1, Ordering::SeqCst);
         dm_mac_fps_init();
 
@@ -202,7 +208,7 @@ unsafe extern "C" fn begin(context: Id) -> Id {
 }
 
 unsafe fn spawn(guest: Guest) {
-    // Size and alignment of macOS pthread_attr_t are checked by the adapter.
+    // Size and alignment of macOS pthread_attr_t are checked by front_window.sh.
     let mut attrs = [0_u64; 8];
     let attr = attrs.as_mut_ptr().cast();
     unsafe {
@@ -219,6 +225,17 @@ unsafe fn spawn(guest: Guest) {
             dm_log(c"[dm] FATAL pthread_create guest".as_ptr());
             std::process::abort();
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn feo_front_window(guest: Guest) {
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        send!(class(c"NSApplication"), c"sharedApplication"; Id);
+        feo_front_setup(guest);
+        send!(app(), c"run"; ());
+        objc_autoreleasePoolPop(pool);
     }
 }
 

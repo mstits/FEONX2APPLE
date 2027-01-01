@@ -21,25 +21,25 @@ const SHORT: i32 = 5;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Row {
-    block: i32,
-    op: i32,
-    sampler: i32,
-    flags: i32,
-    dest: i32,
-    destinations: i32,
-    predicate_uses: i32,
-    start: i32,
-    end: i32,
-    edit: i32,
+    pub(crate) block: i32,
+    pub(crate) op: i32,
+    pub(crate) sampler: i32,
+    pub(crate) flags: i32,
+    pub(crate) dest: i32,
+    pub(crate) destinations: i32,
+    pub(crate) predicate_uses: i32,
+    pub(crate) start: i32,
+    pub(crate) end: i32,
+    pub(crate) edit: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Edge {
-    id: i32,
-    kind: i32,
-    value: i32,
-    producer: i32,
+    pub(crate) id: i32,
+    pub(crate) kind: i32,
+    pub(crate) value: i32,
+    pub(crate) producer: i32,
 }
 
 impl Edge {
@@ -196,7 +196,7 @@ impl Proof<'_> {
     }
 }
 
-fn plan(rows: &mut [Row], edges: &[Edge], roots: usize) {
+pub(crate) fn plan(rows: &mut [Row], edges: &[Edge], roots: usize) {
     let mut start = None::<usize>;
     let mut known = HashMap::new();
     for i in 0..roots {

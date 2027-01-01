@@ -45,3 +45,27 @@ fn tracks_rust_passes_independently_of_checkout_and_creation_order() -> io::Resu
     assert!(id(a.path()).is_err());
     Ok(())
 }
+
+#[test]
+fn nested_passes_and_tables_are_part_of_the_translator_identity() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = || pass_inputs::revision(root, "translator", "Cargo.lock");
+    let src = root.join("translator/src/backend");
+    fs::create_dir_all(&src)?;
+    fs::write(root.join("translator/Cargo.toml"), b"manifest")?;
+    fs::write(root.join("Cargo.lock"), b"lock")?;
+    let empty = id()?;
+    fs::write(src.join("mod.rs"), b"fn a() {}")?;
+    let pass = id()?;
+    assert_ne!(empty, pass);
+    let table = src.join("opcodes.bin");
+    fs::write(&table, [1, 2])?;
+    let with_data = id()?;
+    assert_ne!(pass, with_data);
+    fs::write(&table, [2, 1])?;
+    assert_ne!(with_data, id()?);
+    std::os::unix::fs::symlink(root, src.join("loop"))?;
+    assert!(id().is_err());
+    Ok(())
+}

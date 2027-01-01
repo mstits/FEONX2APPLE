@@ -413,7 +413,7 @@ fn hmma(id: i32) -> Emitter {
     e
 }
 
-fn build(mode: i32, kind: i32, stage: i32, id: i32) -> Option<Vec<i32>> {
+pub(crate) fn build(mode: i32, kind: i32, stage: i32, id: i32) -> Option<Vec<i32>> {
     let e = match (mode, kind) {
         (0, TO_FLOAT) => to_float(),
         (0, TO_DOUBLE) => to_double(),

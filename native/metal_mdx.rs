@@ -288,3 +288,7 @@ unsafe extern "C" fn mdx_site(p: *const u8, ret: *const *const u8, depth: i32) -
     }
     hash.max(1)
 }
+
+#[cfg(feo_host_msl)]
+#[path = "metal_m6_mdx.rs"]
+mod mask;

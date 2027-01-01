@@ -18,16 +18,16 @@ const END: i32 = i32::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Edit {
-    at: i32,
-    register: i32,
-    value: i32,
-    guard: i32,
-    issue: i32,
+pub(crate) struct Edit {
+    pub(crate) at: i32,
+    pub(crate) register: i32,
+    pub(crate) value: i32,
+    pub(crate) guard: i32,
+    pub(crate) issue: i32,
 }
 
 #[derive(Default)]
-struct Scoreboard {
+pub(crate) struct Scoreboard {
     pending: [Vec<Edit>; BARRIERS],
     free: Vec<i32>,
     next: i32,
@@ -124,7 +124,7 @@ impl Scoreboard {
         Some(())
     }
 
-    fn plan(mut self, mut words: &mut [i32]) -> Option<Vec<Edit>> {
+    pub(crate) fn plan(mut self, mut words: &mut [i32]) -> Option<Vec<Edit>> {
         let mut last = 0;
         while !words.is_empty() {
             let (header, rest) = words.split_first_chunk_mut::<4>()?;
@@ -191,15 +191,15 @@ const INVOCATION: i32 = i32::MIN;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Store {
-    storage: i32,
-    variable: i32,
-    count: i32,
-    indices: [i32; 3],
-    value: i32,
+pub(crate) struct Store {
+    pub(crate) storage: i32,
+    pub(crate) variable: i32,
+    pub(crate) count: i32,
+    pub(crate) indices: [i32; 3],
+    pub(crate) value: i32,
 }
 
-fn stores(
+pub(crate) fn stores(
     stage: i32,
     flags: i32,
     mut components: u128,

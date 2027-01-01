@@ -45,14 +45,14 @@ const VECTOR: i32 = 16;
 const FOUR_DESTS: i32 = 1 << 24;
 
 const RAW: i32 = 0;
-const FIND: i32 = 1;
-const BASE: i32 = 2;
-const INVARIANT: i32 = 3;
-const OFFSET: i32 = 4;
-const FAST: i32 = 1;
-const HOISTED: i32 = 2;
-const HAS_DEST: i32 = 4;
-const GUARDED: i32 = 8;
+pub(crate) const FIND: i32 = 1;
+pub(crate) const BASE: i32 = 2;
+pub(crate) const INVARIANT: i32 = 3;
+pub(crate) const OFFSET: i32 = 4;
+pub(crate) const FAST: i32 = 1;
+pub(crate) const HOISTED: i32 = 2;
+pub(crate) const HAS_DEST: i32 = 4;
+pub(crate) const GUARDED: i32 = 8;
 
 const ENTRIES: i32 = 1 << 14;
 const ENTRY_WORDS: i32 = 8;
@@ -60,18 +60,18 @@ const HEADER_WORDS: i32 = 10;
 const PAGE: i32 = 4096;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct Request {
-    mode: i32,
-    op: i32,
-    kind: i32,
-    lanes: i32,
-    flags: i32,
-    map: i32,
-    log: i32,
-    find: i32,
-    vector: i32,
-    base: [i32; 6],
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Request {
+    pub(crate) mode: i32,
+    pub(crate) op: i32,
+    pub(crate) kind: i32,
+    pub(crate) lanes: i32,
+    pub(crate) flags: i32,
+    pub(crate) map: i32,
+    pub(crate) log: i32,
+    pub(crate) find: i32,
+    pub(crate) vector: i32,
+    pub(crate) base: [i32; 6],
 }
 
 impl Request {
@@ -665,7 +665,7 @@ impl Emitter {
     }
 }
 
-fn plan(req: Request) -> Option<Vec<i32>> {
+pub(crate) fn plan(req: Request) -> Option<Vec<i32>> {
     if !req.valid() {
         return None;
     }

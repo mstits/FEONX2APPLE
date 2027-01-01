@@ -22,34 +22,34 @@ const S32: u8 = 5;
 const U32: u8 = 6;
 
 // Positive opcodes emit ordinary typed instructions. Negative steps are
-// operations on the managed object graph, literal operands or block labels.
-const TYPE: i16 = -1;
-const IMAGE_POINTER: i16 = -2;
-const SOURCE: i16 = -3;
-const NON_UNIFORM: i16 = -4;
-const VECTOR: i16 = -5;
-const BIAS: i16 = -6;
-const READ: i16 = -7;
-const SWIZZLE: i16 = -8;
-const WRITE: i16 = -9;
-const PAD: i16 = -10;
-const LABEL: i16 = -11;
-const MERGE: i16 = -12;
-const CONDITIONAL: i16 = -13;
-const ADD_LABEL: i16 = -14;
-const BRANCH: i16 = -15;
-const CONSTANT: i16 = -16;
-const COMPARE_EXCHANGE: i16 = -17;
-const EXTRACT_LOD: i16 = -18;
+// operations on backend values, literal operands or block labels.
+pub(crate) const TYPE: i16 = -1;
+pub(crate) const IMAGE_POINTER: i16 = -2;
+pub(crate) const SOURCE: i16 = -3;
+pub(crate) const NON_UNIFORM: i16 = -4;
+pub(crate) const VECTOR: i16 = -5;
+pub(crate) const BIAS: i16 = -6;
+pub(crate) const READ: i16 = -7;
+pub(crate) const SWIZZLE: i16 = -8;
+pub(crate) const WRITE: i16 = -9;
+pub(crate) const PAD: i16 = -10;
+pub(crate) const LABEL: i16 = -11;
+pub(crate) const MERGE: i16 = -12;
+pub(crate) const CONDITIONAL: i16 = -13;
+pub(crate) const ADD_LABEL: i16 = -14;
+pub(crate) const BRANCH: i16 = -15;
+pub(crate) const CONSTANT: i16 = -16;
+pub(crate) const COMPARE_EXCHANGE: i16 = -17;
+pub(crate) const EXTRACT_LOD: i16 = -18;
 
 // Slot zero is null. The first three slots arrive from ImageDeclaration.
-const IMAGE: u8 = 1;
-const IMAGE_TYPE: u8 = 2;
-const IMAGE_PTR_TYPE: u8 = 3;
+pub(crate) const IMAGE: u8 = 1;
+pub(crate) const IMAGE_TYPE: u8 = 2;
+pub(crate) const IMAGE_PTR_TYPE: u8 = 3;
 const COMPONENT: u8 = 4;
 const TEXEL_PTR_TYPE: u8 = 5;
 const COORD: u8 = 6;
-const VALUE: u8 = 7;
+pub(crate) const VALUE: u8 = 7;
 const HIGH: u8 = 8;
 const UINT: u8 = 9;
 const BOOLEAN: u8 = 10;
@@ -65,28 +65,28 @@ const INVALID: u8 = 19;
 const POINTER: u8 = 20;
 const SCOPE: u8 = 21;
 const ZERO: u8 = 22;
-const RESULT: u8 = 23;
+pub(crate) const RESULT: u8 = 23;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Step {
-    op: i16,
-    dst: u8,
-    ty: u8,
-    args: [u8; 4],
+pub(crate) struct Step {
+    pub(crate) op: i16,
+    pub(crate) dst: u8,
+    pub(crate) ty: u8,
+    pub(crate) args: [u8; 4],
 }
 const _: () = assert!(size_of::<Step>() == 8);
 
 #[derive(Clone, Copy)]
-struct Image {
-    operation: u32,
-    sampler: u32,
-    format: u32,
-    flags: u32,
-    scalar: u8,
-    sources: u32,
-    indexed: bool,
-    metal: bool,
+pub(crate) struct Image {
+    pub(crate) operation: u32,
+    pub(crate) sampler: u32,
+    pub(crate) format: u32,
+    pub(crate) flags: u32,
+    pub(crate) scalar: u8,
+    pub(crate) sources: u32,
+    pub(crate) indexed: bool,
+    pub(crate) metal: bool,
 }
 
 fn atomic_opcode(operation: u32, scalar: u8) -> i16 {
@@ -106,7 +106,7 @@ fn atomic_opcode(operation: u32, scalar: u8) -> i16 {
     }
 }
 
-fn plan(image: Image, steps: &mut [Step]) -> Result<usize, i32> {
+pub(crate) fn plan(image: Image, steps: &mut [Step]) -> Result<usize, i32> {
     let lod = image.operation == LOD;
     let atomic = image.operation == ATOMIC;
     let bounded = atomic && image.metal;

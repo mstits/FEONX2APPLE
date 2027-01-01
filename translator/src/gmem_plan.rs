@@ -110,7 +110,7 @@ fn resolve(tree: &Tree<'_>, seed: &Load, block: usize) -> Option<bool> {
         .then_some(true)
 }
 
-fn groups(mut input: &[i32]) -> Option<Vec<i32>> {
+pub(crate) fn groups(mut input: &[i32]) -> Option<Vec<i32>> {
     let tree = Tree::read(&mut input)?;
     let (rows, tail) = input.as_chunks::<9>();
     if !tail.is_empty()
@@ -419,7 +419,7 @@ fn ranked(count: usize, weight: impl Fn(usize) -> usize + Copy) -> Vec<usize> {
 // list. Operand definitions follow, then seven words per placement option:
 // target, block, member count, base pair IDs, dynamic definition, flags.
 // Group rows precede the alternative address pairs of individual operations.
-fn hoist(mut input: &[i32]) -> Option<Vec<i32>> {
+pub(crate) fn hoist(mut input: &[i32]) -> Option<Vec<i32>> {
     let tree = Tree::read(&mut input)?;
     let mut loops = Loops::read(&tree, &mut input)?;
     let operands = pop(&mut input)?;

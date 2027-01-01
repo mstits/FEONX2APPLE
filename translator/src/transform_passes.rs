@@ -36,7 +36,7 @@ const SHARED8: i32 = 9;
 const SHARED16: i32 = 10;
 
 #[repr(i32)]
-enum Action {
+pub(crate) enum Action {
     Draw = 1,
     Precise,
     Vector,
@@ -49,22 +49,22 @@ enum Action {
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct Row {
-    inst: i32,
-    storage: i32,
-    sources: i32,
-    dests: i32,
-    flags: i32,
-    a: i32,
-    b: i32,
-    action: i32,
-    next: i32,
+    pub(crate) inst: i32,
+    pub(crate) storage: i32,
+    pub(crate) sources: i32,
+    pub(crate) dests: i32,
+    pub(crate) flags: i32,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
+    pub(crate) action: i32,
+    pub(crate) next: i32,
 }
 
 #[derive(Clone, Copy)]
-struct Target {
-    stage: i32,
-    language: i32,
-    features: i32,
+pub(crate) struct Target {
+    pub(crate) stage: i32,
+    pub(crate) language: i32,
+    pub(crate) features: i32,
 }
 
 impl Row {
@@ -178,7 +178,7 @@ impl Row {
     }
 }
 
-fn plan(rows: &mut [Row], target: Target) -> i32 {
+pub(crate) fn plan(rows: &mut [Row], target: Target) -> i32 {
     // Walk backwards to prepend without auxiliary storage. Concatenate
     // the nonempty lists by remembering each pass's last operation.
     let mut head = [-1; 6];
@@ -236,17 +236,17 @@ pub unsafe extern "C" fn feo_ryu_transform_passes(
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct TexturePlan {
-    dims: i32,
-    handles: i32,
-    normalize: i32,
-    bias: i32,
-    bias_scale: i32,
-    snorm: i32,
-    mode: i32,
-    first: i32,
-    remove: i32,
-    offsets: i32,
-    replay: i32,
+    pub(crate) dims: i32,
+    pub(crate) handles: i32,
+    pub(crate) normalize: i32,
+    pub(crate) bias: i32,
+    pub(crate) bias_scale: i32,
+    pub(crate) snorm: i32,
+    pub(crate) mode: i32,
+    pub(crate) first: i32,
+    pub(crate) remove: i32,
+    pub(crate) offsets: i32,
+    pub(crate) replay: i32,
 }
 
 const TEXEL: i32 = 1;
@@ -278,10 +278,10 @@ fn source(slot: i32) -> i32 {
 #[repr(C)]
 #[derive(Default, Copy, Clone, Debug)]
 pub struct Step {
-    op: i32,
-    a: i32,
-    b: i32,
-    c: i32,
+    pub(crate) op: i32,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
+    pub(crate) c: i32,
 }
 
 struct Emitter<'a> {

@@ -21,13 +21,14 @@ rustc "$@" --edition=2024 --cfg feo_host_msl -Dwarnings -O \
 settings="$host/front_mac_live_settings_mac.inc"
 sed -n '/^static void dm_mac_hud_env_init(/,/^@interface DmSettingsMenuDelegate /{ /^@interface DmSettingsMenuDelegate /!p; }' \
     "$settings" > "$work/reference.h"
+sed -n '/^__attribute__((constructor)) static void hud_env(/p' "$host/front_mac.m" >> "$work/reference.h"
 sed -n '/^    g_hud_on = next;/,/^    if (g_layer) g_layer.developerHUDProperties/p' "$settings" > "$work/set_hud.inc"
 for side in reference rust; do
     if [ "$side" = reference ]; then set -- -DREFERENCE; else set -- "$work/hud.a"; fi
     "$cc" -mcpu="$cpu" -O2 $san -Wall -Wextra -Werror -fobjc-arc -fblocks \
         -I"$work" -iquote "$host" native/checks/front_hud.m "$@" \
         -framework Foundation -Wl,-dead_strip -o "$work/$side"
-    env -i PATH=/usr/bin:/bin HOME="$work" TMPDIR="$work" "$work/$side" > "$work/$side.out"
+    env -i PATH=/usr/bin:/bin HOME="$work" TMPDIR="$work" DM_WINDOW=1 "$work/$side" > "$work/$side.out"
 done
 cmp "$work/reference.out" "$work/rust.out"
 echo 'Mac Metal HUD and FPS overlay matched 625 synthetic settings, window and timer sessions'

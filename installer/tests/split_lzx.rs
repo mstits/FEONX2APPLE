@@ -13,6 +13,7 @@ installed = sys.argv[2] == 'installed'
 __file__ = str(Path(sys.argv[1])/'dm/gfx/tools/shader_split.py')
 script = Path(__file__).read_text()
 if installed:
+    sys.path.insert(0, str(Path(sys.argv[1]) / 'dm/tools'))
     exec(script[script.index('def _scan_data('):script.index('\nSTAGES = ')])
     dispatch = _scan_data
     calls = []

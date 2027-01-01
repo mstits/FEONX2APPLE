@@ -171,44 +171,20 @@ fn inputs(fields: &Value) -> Result<String> {
     Ok(digest(h)[..12].to_owned())
 }
 
-// Preserve os.walk's directory exclusions, file suffixes and lack of
-// symlink descent. Ordering is by relative POSIX name, not path components.
+// The runtime contains only the digest of the complete Rust source set.
+// Require a regular stamp even when only enumerating tool inputs.
 fn sources(gfx: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = vec![
-        gfx.join("tools/dmsh_xlate/Program.cs"),
-        gfx.join("tools/dmsh_xlate/dmsh_xlate.csproj"),
-    ];
-    let root = gfx
-        .parent()
-        .unwrap_or(Path::new(""))
-        .join("third_party/ryujinx");
-    let mut dirs = vec![root];
-    while let Some(dir) = dirs.pop() {
-        let Ok(children) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for child in children {
-            let child = child?;
-            let file = child.file_name();
-            let name = file.to_str().context("Invalid translator filename")?;
-            if name.starts_with('.') {
-                continue;
-            }
-            let path = child.path();
-            if path.is_dir() {
-                if !matches!(name, "bin" | "obj") && !child.file_type()?.is_symlink() {
-                    dirs.push(path);
-                }
-            } else if [".cs", ".csproj", ".glsl", ".props"]
-                .iter()
-                .any(|suffix| name.ends_with(suffix))
-            {
-                files.push(path);
-            }
-        }
-    }
-    files.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
-    Ok(files)
+    let stamp = gfx.join("tools/dmsh_xlate/inputs.sha256");
+    ensure!(
+        stamp.symlink_metadata()?.is_file(),
+        "Invalid translator source stamp"
+    );
+    let bytes = fs::read(&stamp)?;
+    ensure!(
+        bytes.len() == 65 && bytes[64] == b'\n' && bytes[..64].iter().all(u8::is_ascii_hexdigit),
+        "Malformed translator source stamp"
+    );
+    Ok(vec![stamp])
 }
 
 fn xlate(gfx: &Path, files_only: bool) -> Result<Value> {

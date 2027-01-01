@@ -95,6 +95,11 @@ const PASSES: &[Pass] = &[
         adapt_reflect,
     ),
     (
+        "unityfs.py",
+        "986e022febcf2efac9b68cfca6640b7c15e5b1e783473501c7faf4a645ecdd6e",
+        crate::split_unity::helpers,
+    ),
+    (
         "shader_split.py",
         "441aec2a38b7fbdd236cae4e8a38c92cd4b9881b4d9b70c2f1192789eba2def5",
         crate::shader_split::adapt,
@@ -348,7 +353,46 @@ fn revision() -> String {
     )
 }
 
+fn shared_decoders(tree: &Path) -> Result<()> {
+    let path = tree.join("dm/tools/decomp.py");
+    let mut script = pinned(
+        &path,
+        "bb40e7fd4ba68f32da596d247ee4aec5886707794ba71052c241f909344db9c4",
+    )?;
+    crate::split_decomp::helper(&mut script, env!("FEO_SHADER_INPUTS"))?;
+    fs::write(path, script)?;
+
+    let path = tree.join("dm/tools/tool_inputs.py");
+    let mut inputs = pinned(
+        &path,
+        "2b8d06dd82cc1ea18dd1d4684450673ec6efb995581b46f9a50374bdab93cfa9",
+    )?;
+    crate::shader_split::section(
+        &mut inputs,
+        "    # The import walker follows flat modules.",
+        "        repo / 'dm/gfx/tools/lzham_api.cpp',",
+        "    # EASF is a package. LZHAM compiles native sources on demand.\n    native_src = [\n",
+    )?;
+    fs::write(path, inputs)?;
+    for (path, digest) in [
+        (
+            "dm/gfx/tools/yaz0.c",
+            "8468a2a079a828e4e8df7ffdd48bf21f6481d182920123c84cd2ba58577b2f59",
+        ),
+        (
+            "dm/tools/native_c.py",
+            "f3acbcccb40c240a9221f11d4981b5b727f9b02db30968c88c12a30fd2b9ce62",
+        ),
+    ] {
+        let file = tree.join(path);
+        pinned(&file, digest)?;
+        fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn apply(tree: &Path) -> Result<()> {
+    shared_decoders(tree)?;
     let tools = tree.join("dm/gfx/tools");
     crate::shader_dryrun::apply(&tools)?;
     crate::shader_live::apply(&tools)?;
@@ -378,6 +422,7 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         if !matches!(
             file,
             "shader_split.py"
+                | "unityfs.py"
                 | "c1_guard.py"
                 | "cb_extent.py"
                 | "dmsh_chain.py"

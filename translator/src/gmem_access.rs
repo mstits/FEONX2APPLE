@@ -19,10 +19,10 @@ const MUL: i32 = 95;
 const SHL: i32 = 104;
 const SHR: i32 = 106;
 const WINDOW: i32 = 4096;
-const PURE: i32 = 1;
-const RAW: i32 = 2;
-const VECTOR: i32 = 4;
-const LOAD_ACCESS: i32 = 8;
+pub(crate) const PURE: i32 = 1;
+pub(crate) const RAW: i32 = 2;
+pub(crate) const VECTOR: i32 = 4;
+pub(crate) const LOAD_ACCESS: i32 = 8;
 const HEADER: usize = 17;
 
 // IDs are one-based so zero can represent a missing source. A negative ID
@@ -51,9 +51,9 @@ impl Address {
     }
 }
 
-struct Graph<'a> {
-    nodes: &'a [Node],
-    ampere: bool,
+pub(crate) struct Graph<'a> {
+    pub(crate) nodes: &'a [Node],
+    pub(crate) ampere: bool,
 }
 
 impl Graph<'_> {
@@ -98,7 +98,7 @@ impl Graph<'_> {
             None
         }
     }
-    fn strip_adds(&self, mut id: i32) -> i32 {
+    pub(crate) fn strip_adds(&self, mut id: i32) -> i32 {
         for _ in 0..8 {
             id = self.peel(id);
             let [LOCAL, _, ADD, a, b, ..] = self.node(id) else {
@@ -286,7 +286,7 @@ impl Graph<'_> {
                     && self.node(src)[1] == self.node(expected)[1])
     }
     // Bindless handles must be shifted by four and masked to 49 bits.
-    fn handle(&self, [lo, hi]: Pair) -> Option<Pair> {
+    pub(crate) fn handle(&self, [lo, hi]: Pair) -> Option<Pair> {
         let [LOCAL, _, SHL, x, k, ..] = self.node(self.peel(lo)) else {
             return None;
         };
@@ -440,21 +440,29 @@ fn buckets(graph: &Graph<'_>, accesses: &[Access]) -> Vec<Bucket> {
 }
 
 fn plan(mode: i32, input: &[i32], capacity: usize) -> Option<Vec<i32>> {
-    let mut result = Vec::with_capacity(capacity);
-    let len = i32::try_from(input.len()).ok()?;
-    let limit = i32::try_from(capacity).ok()?;
-    // SAFETY: the existing planner reads its input and exclusively writes at
-    // most limit words of this disjoint allocation before returning a length.
-    let written = unsafe {
-        crate::gmem_plan::feo_ryu_gmem_plan(mode, input.as_ptr(), len, result.as_mut_ptr(), limit)
+    let result = match mode {
+        0 => crate::gmem_plan::groups(input)?,
+        1 => crate::gmem_plan::hoist(input)?,
+        _ => return None,
     };
-    let written = usize::try_from(written).ok()?;
-    if written > capacity {
-        return None;
+    (result.len() <= capacity).then_some(result)
+}
+
+pub(crate) fn analyze(
+    graph: Graph<'_>,
+    tree: &[i32],
+    predecessors: Vec<&[i32]>,
+    accesses: &[Access],
+    enabled: bool,
+) -> Option<Vec<i32>> {
+    Function {
+        graph,
+        tree,
+        predecessors,
+        accesses,
+        enabled,
     }
-    // SAFETY: the planner initialized exactly the reported prefix.
-    unsafe { result.set_len(written) };
-    Some(result)
+    .run()
 }
 
 #[derive(Clone, Copy)]
@@ -826,9 +834,9 @@ const S8: i32 = 12;
 const S16: i32 = 13;
 const U8: i32 = 14;
 const U16: i32 = 15;
-const MULTI: i32 = 1;
-const SPIRV: i32 = 2;
-const RETURNS: i32 = 4;
+pub(crate) const MULTI: i32 = 1;
+pub(crate) const SPIRV: i32 = 2;
+pub(crate) const RETURNS: i32 = 4;
 
 #[derive(Clone, Copy)]
 enum Value {
@@ -982,11 +990,30 @@ fn storage_plan(input: &[i32]) -> Option<Vec<i32>> {
         return None;
     };
     let (bindings, tail) = rest.as_chunks::<5>();
+    if !tail.is_empty() {
+        return None;
+    }
+    typed_storage(
+        op,
+        kind,
+        flags,
+        (fallback >= 0).then_some(fallback),
+        bindings,
+    )
+}
+
+// Rust helper IDs can be negative. Keep absence separate from the ID.
+pub(crate) fn typed_storage(
+    op: i32,
+    kind: i32,
+    flags: i32,
+    fallback: Option<i32>,
+    bindings: &[[i32; 5]],
+) -> Option<Vec<i32>> {
     let multi = flags & MULTI != 0;
-    if !tail.is_empty()
-        || bindings.is_empty()
+    if bindings.is_empty()
         || flags & !7 != 0
-        || (!multi && (bindings.len() != 1 || fallback >= 0))
+        || (!multi && (bindings.len() != 1 || fallback.is_some()))
         || !(GLOBAL..=U16).contains(&kind)
         || !(matches!(op, LOAD | STORE) || (3..=12).contains(&op) && kind == GLOBAL)
     {
@@ -1024,7 +1051,7 @@ fn storage_plan(input: &[i32]) -> Option<Vec<i32>> {
     }
     if multi {
         let returns = flags & RETURNS != 0;
-        let miss = if fallback >= 0 {
+        let miss = if let Some(fallback) = fallback {
             let mut args = [Imm(fallback); 5];
             for i in 0..argc {
                 args[i as usize + 1] = emitter.argument(i);
@@ -1176,12 +1203,18 @@ fn collect_words(
 
 // Prefer a low/high pair of adjacent words in one binding. A lone low
 // candidate is usable only when the high side selects no pair.
-fn pointer_sites(mut input: &[i32]) -> Option<Vec<i32>> {
-    let mut out = Vec::new();
+pub(crate) fn visit_pointer_sites(
+    mut input: &[i32],
+    mut record: impl FnMut(usize, [i32; 3]),
+) -> Option<()> {
+    let mut graph = 0;
     let mut nodes = Vec::new();
     let mut seen = Vec::new();
     let (mut low, mut high) = (Vec::new(), Vec::new());
     while !input.is_empty() {
+        // Ambiguous graphs have no site, but still occupy an input position.
+        let index = graph;
+        graph += 1;
         let count = pop(&mut input)?;
         let [lo, hi] = *take(&mut input, 2)?.first_chunk()?;
         let valid = |v: i32| (v as usize) <= count;
@@ -1233,9 +1266,15 @@ fn pointer_sites(mut input: &[i32]) -> Option<Vec<i32>> {
             _ => continue,
         };
         if pick.slot >= 0 && pick.word <= 0xfff8 / 4 {
-            out.extend([pick.slot, pick.index, pick.word * 4]);
+            record(index, [pick.slot, pick.index, pick.word * 4]);
         }
     }
+    Some(())
+}
+
+fn pointer_sites(input: &[i32]) -> Option<Vec<i32>> {
+    let mut out = Vec::new();
+    visit_pointer_sites(input, |_, site| out.extend(site))?;
     Some(out)
 }
 

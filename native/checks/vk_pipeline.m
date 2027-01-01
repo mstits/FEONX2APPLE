@@ -23,9 +23,17 @@ static void trace(const char *fmt, ...) {
     putchar('\n');
 }
 #define die(...) do { trace(__VA_ARGS__); abort(); } while (0)
+#ifdef FEO_VK_DEVICE
+// The production bridge rate-limits diagnostics. Compare the actual encoded
+// descriptors and results here, independently of diagnostic verbosity.
+#define LOG(...) do { if (0) trace(__VA_ARGS__); } while (0)
+#define OLOG(...) ((void)0)
+#define RED1(...) ((void)0)
+#else
 #define LOG(...) trace(__VA_ARGS__)
 #define OLOG(...) trace(__VA_ARGS__)
 #define RED1(...) trace(__VA_ARGS__)
+#endif
 #define VK(name, ret, ...) static ret h_##name(__VA_ARGS__)
 #define VKB VK
 #define VK_RUST(name, ret, ...) extern ret h_##name(__VA_ARGS__); \
@@ -57,6 +65,19 @@ static int vk_live_del(void *p) {
 + (id)function:(MTLFunctionType)type;
 @end
 @implementation Device
+#if defined(FEO_VK_DEVICE) && defined(ADAPTED)
+static bool initializing;
+- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTierNone; }
+- (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier1; }
+- (NSUInteger)maxArgumentBufferSamplerCount { return 16; }
+- (id<MTLCommandQueue>)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)n { assert(n == 64); return nil; }
+- (id<MTLSharedEvent>)newSharedEvent { return nil; }
+- (BOOL)supportsCounterSampling:(MTLCounterSamplingPoint)p { assert(!p); return NO; }
+- (BOOL)supportsFamily:(MTLGPUFamily)family { assert(family == MTLGPUFamilyApple5); return limit > 1; }
+- (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error {
+    (void)error; assert([url.lastPathComponent isEqual:@"vk_shaders.metallib"]); return (id)self;
+}
+#endif
 + (id)function:(MTLFunctionType)type { Device *d = [self new]; d.functionType = type; return d; }
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 256; }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)fn error:(NSError **)error {
@@ -78,6 +99,9 @@ static int vk_live_del(void *p) {
     return (id)self;
 }
 - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d {
+#if defined(FEO_VK_DEVICE) && defined(ADAPTED)
+    if (initializing) return nil; // Default disabled depth state in this double.
+#endif
     word(++depth_builds); word(d.depthCompareFunction); word(d.depthWriteEnabled);
     MTLStencilDescriptor *faces[2] = {d.frontFaceStencil, d.backFaceStencil};
     for (unsigned i = 0; i < 2; i++) {
@@ -108,6 +132,21 @@ static int vk_live_del(void *p) {
     }
     return round_id % 29 ? (id)self : nil;
 }
+#ifdef FEO_VK_DEVICE
+static unsigned meshes;
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithMeshDescriptor:(MTLMeshRenderPipelineDescriptor *)d
+    options:(MTLPipelineOption)opts reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error {
+    (void)error; assert(opts == 0 && !reflection);
+    word(++meshes); word(d.meshFunction.functionType); word(d.fragmentFunction.functionType);
+    word(d.rasterSampleCount); word(d.alphaToCoverageEnabled); word(d.alphaToOneEnabled);
+    word(d.depthAttachmentPixelFormat); word(d.stencilAttachmentPixelFormat);
+    for (unsigned i = 0; i < 8; ++i) {
+        MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[i];
+        word(c.pixelFormat); word(c.writeMask); word(c.blendingEnabled);
+    }
+    return round_id % 19 ? (id)self : nil;
+}
+#endif
 - (NSDictionary *)functionConstantsDictionary { return @{@"k": self}; }
 - (NSUInteger)index { return round_id % 7; }
 - (MTLDataType)type { return round_id % 3 ? MTLDataTypeUInt : MTLDataTypeBool; }
@@ -136,8 +175,14 @@ static id<MTLDepthStencilState> g_dss_off;
 static _Atomic uint32_t g_fan_pipes;
 static _Atomic uint64_t g_n_pso;
 static MTLArgumentBuffersTier g_ab_tier;
+#if !defined(FEO_VK_DEVICE) || !defined(ADAPTED)
 NSUInteger feo_vk_texture_tier(void) { return 0; }
-static void dev_init(void) { word(nlive); }
+#endif
+static void dev_init(void) {
+#ifndef FEO_VK_DEVICE
+    word(nlive);
+#endif
+}
 static uint32_t max_viewports(void) { return limit; }
 static uint32_t umin(uint32_t x, uint32_t y) { return x < y ? x : y; }
 static uint32_t umax(uint32_t x, uint32_t y) { return x > y ? x : y; }
@@ -153,6 +198,28 @@ static id<MTLFunction> rt_dual_function(vk_rt_mod *m, const shinfo *si, id<MTLLi
     (void)m; (void)si; (void)lib; abort();
 }
 #define MTLFunctionConstantValues Constants
+#if defined(FEO_VK_DEVICE) && defined(ADAPTED)
+void *mtl_device_classic(void) { return (__bridge void *)g_dev; }
+void dm_log(const char *fmt, ...) { (void)fmt; }
+void feo_vk_dsl_put(VkDescriptorSetLayout layout) { dsl_put(layout); }
+int feo_vk_ab_init(VkPipeline p, int stage, void *fn, const shinfo *si) {
+    return ab_init(p, stage, (__bridge id<MTLFunction>)fn, si);
+}
+void feo_vk_ab_free(VkPipeline p) { ab_free(p); }
+int feo_vk_argbuf_ok(const shinfo *si, NSUInteger tier) { assert(!tier); return argbuf_ok(si); }
+extern void feo_vk_pipe_init(void);
+extern MTLViewport feo_vk_pipe_viewport(const VkViewport *);
+extern MTLPrimitiveType feo_vk_pipe_primitive(VkPrimitiveTopology, int *);
+extern MTLCullMode feo_vk_pipe_cull(VkCullModeFlags);
+extern int feo_vk_pipe_match(const tess_layout *, const tess_layout *);
+extern unsigned check_live_count(void);
+extern unsigned check_fan_count(void);
+extern uint64_t check_pipeline_count(void);
+extern int check_dss(const dss_key_t *);
+#define nlive check_live_count()
+#define g_n_pso check_pipeline_count()
+#define g_fan_pipes check_fan_count()
+#endif
 #include "pipeline.inc"
 
 static void record(VkPipeline p) {
@@ -185,10 +252,16 @@ static void caches(void) {
     dss_key_t k = { .dtest = rnd() & 1, .dwrite = rnd() & 1, .dcmp = rnd() % 8, .stest = 1,
         .f_cmp = rnd() & 7, .f_rmask = rnd(), .b_wmask = rnd(), .b_fail = rnd() & 7 };
     if (round_id % 19 == 0) k = (dss_key_t){0};
+#if defined(FEO_VK_DEVICE) && defined(ADAPTED)
+    int slot = check_dss(&k);
+    assert(slot == check_dss(&k));
+    if (slot >= 0) word(slot);
+#else
     (void)dss_get(&k); (void)dss_get(&k);
     for (unsigned i = 0; i < 256; i++) {
         if (g_dss_cache[i].used && !memcmp(&k, &g_dss_cache[i].k, sizeof k)) word(i);
     }
+#endif
     tess_layout a1 = {rnd() % 5, "hello"}, b1 = a1;
     b1.signature[rnd() % 17] = 'X';
     if (round_id % 7 == 0) ++b1.stride;
@@ -321,14 +394,37 @@ static void pipelines(unsigned r) {
         record(out[i]);
         h_vkDestroyPipeline(NULL, out[i], NULL);
     }
+#ifdef FEO_VK_DEVICE
+    // Alternate vertex-to-mesh capture and geometry viewport lowering.
+    vs.geom_vtx.stride = 16 + 4 * (r % 8);
+    shinfo gs = {.geom_vp = r % 2 ? (int)(r % 32 + 1) : 0, .geom_in = 3};
+    struct VkShaderModule_T mesh = {.si = &gs, .fn = [Device function:MTLFunctionTypeMesh], .key = "geometry"};
+    VkPipelineShaderStageCreateInfo geo[] = {stages[0], stages[1],
+        {.stage = VK_SHADER_STAGE_GEOMETRY_BIT, .module = &mesh}};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkGraphicsPipelineCreateInfo desc = ci[0];
+    desc.stageCount = 3; desc.pStages = geo; desc.pVertexInputState = NULL;
+    desc.pDynamicState = NULL; desc.pViewportState = NULL;
+    word(h_vkCreateGraphicsPipelines(NULL, NULL, 1, &desc, NULL, out));
+    word(out[0]->geom); record(out[0]);
+    h_vkDestroyPipeline(NULL, out[0], NULL);
+#endif
     h_vkDestroyPipeline(NULL, NULL, NULL);
     assert(!nlive && sets[0].refs == 1 && sets[1].refs == 1);
 }
 
 int main(void) {
     g_lib = (id)[Device new]; g_dev = (id)g_lib;
+#if defined(FEO_VK_DEVICE) && defined(ADAPTED)
+    initializing = true;
+    feo_vk_pipe_init();
+    initializing = false;
+#endif
     for (round_id = 0; round_id < 640; round_id++) @autoreleasepool {
         word(round_id); caches(); pipelines(round_id);
     }
+#ifdef FEO_VK_DEVICE
+    assert(meshes >= 300);
+#endif
     assert(builds > 640 && depth_builds > 640 && constants > 200 && captures > 600);
 }

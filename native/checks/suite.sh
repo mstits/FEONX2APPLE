@@ -12,16 +12,24 @@ for test in metal_attachments metal_hazards metal_manifest metal_pipeline metal_
     nvn_record nvn_sparse nvn_upload nvn_scheduler nvn_movie nvn_vm \
     metal_late_warm metal_late_export metal_late_pool metal_late_image metal_late_buffers \
     metal_late_indices metal_late_defer metal_late_alias metal_late_hdr metal_late_link \
+    metal_m1_res metal_m1_pool metal_m1_encode metal_m1_snap metal_m1_submit metal_m1_frame metal_m1_commit \
+    metal_m2_movie metal_m2_pkg metal_m2_render metal_m2_resolve metal_m2_sparse \
+    metal_m3_draw metal_m3_libraries metal_m3_textures \
+    metal_m4_index metal_m4_captures metal_m4_compiler metal_m4_pso metal_m4_warmup \
+    metal_m5 metal_m5_pool metal_m5_image metal_m5_buffers metal_m5_bind \
+    metal_m6_replay metal_m6_feedback metal_m6_depth metal_m6_index metal_m6_mdx metal_m6_targets \
+    metal_m7_alias metal_m7_clear metal_m7_dispatch metal_m7_draw metal_m7_exec \
+    metal_m8_capture metal_m8_fx metal_m8_link metal_m8_present metal_m8_snap \
     nvn_map nvn_present nvn_present_config nvn_present_display nvn_present_stats \
     nvn_acquire nvn_bind nvn_draw nvn_program nvn_scaler nvn_submit nvn_sync nvn_resource nvn_write \
     nvn_buffer nvn_commands nvn_device nvn_objects nvn_pools nvn_queue nvn_sampler nvn_texture \
-    front front_catalog front_cursor front_devices front_dialog front_display front_fullscreen front_hdr \
+    front front_catalog front_cheats front_cursor front_devices front_dialog front_display front_fullscreen front_hdr \
     front_home front_hud front_input front_keymap front_lifecycle front_menu front_picker front_power \
     front_prefs front_prompt front_screen front_settings front_shot front_view front_window \
     vk_caps vk_cmd vk_desc vk_format vk_record \
     vk_memory vk_image vk_view vk_pipeline vk_submit vk_sync vk_swap vk_lookup \
-    vk_table vk_shader vk_pass vk_bind vk_draw vk_fan vk_transfer vk_replay \
-    gl_buffer gl_capture gl_draw gl_egl gl_encoder gl_fixed gl_framebuffer gl_lookup gl_names gl_program gl_query gl_raster gl_sampler gl_shader gl_texture gl_texture_bind gl_transfer gl_uniform gl_upload \
+    vk_table vk_shader vk_pass vk_bind vk_draw vk_fan vk_transfer vk_replay vk_device vk_encode vk_host \
+    gl_host gl_buffer gl_capture gl_draw gl_egl gl_encoder gl_fixed gl_framebuffer gl_lookup gl_names gl_program gl_query gl_raster gl_sampler gl_shader gl_texture gl_texture_bind gl_transfer gl_uniform gl_upload \
     hapt \
     arm32 audio_host fs guest_file lan_discovery ldn loader loader_sdk loader_maps \
     net_backend regions save_sync svc thread vk_msl gl_state metal_ops nvn_owner nvn_state \

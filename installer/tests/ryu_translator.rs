@@ -2,6 +2,8 @@
 //! The expected metadata and execution models are independent of the baseline.
 #[path = "support/ryu.rs"]
 mod ryu;
+#[path = "../../translator/tests/support/spirv.rs"]
+mod spirv;
 mod support;
 use ryu::{ampere, maxwell};
 
@@ -206,16 +208,34 @@ fn compare_batch(harness: &Harness, root: &Path, jobs: &[Value]) -> Result<()> {
         }
         reference = Some(result.stdout);
     }
+    // Re-run in a fresh process. Both the serialized module and metadata
+    // must be byte-stable, even with different worker scheduling.
+    let repeat = translate(&harness.translator(true), root, "jobs.json", "repeat")?;
+    ensure!(
+        repeat.status.success() && repeat.stderr.is_empty() && Some(repeat.stdout) == reference,
+        "Repeat translation failed"
+    );
+    ensure!(fs::read_dir(root.join("repeat"))?.count() == 2 * jobs.len());
+    for entry in fs::read_dir(root.join("new"))? {
+        let entry = entry?;
+        ensure!(
+            fs::read(entry.path())? == fs::read(root.join("repeat").join(entry.file_name()))?,
+            "Non-deterministic translation of {:?}",
+            entry.file_name()
+        );
+    }
     Ok(())
 }
 
 fn matching_output(root: &Path, key: &str, suffix: &str) -> Result<Vec<u8>> {
     let file = format!("{key}.{suffix}");
     let bytes = fs::read(root.join("new").join(&file))?;
-    ensure!(
-        bytes == fs::read(root.join("old").join(&file))?,
-        "Translated {file} changed"
-    );
+    let expected = fs::read(root.join("old").join(&file))?;
+    if suffix == "spv" {
+        spirv::compare(&expected, &bytes).with_context(|| file.clone())?;
+    } else {
+        ensure!(bytes == expected, "Translated {file} changed");
+    }
     Ok(bytes)
 }
 
@@ -430,7 +450,8 @@ fn compare_translators() -> Result<()> {
         for suffix in ["spv", "res.json"] {
             let file = format!("sm50_cs_0.{suffix}");
             ensure!(
-                fs::read(dir.join(&file))? == fs::read(root.join("old").join(&file))?,
+                fs::read(dir.join(&file))?
+                    == fs::read(root.join(if installed { "new" } else { "old" }).join(&file))?,
                 "Recovery failed for {file}"
             );
         }

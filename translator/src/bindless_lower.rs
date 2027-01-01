@@ -40,7 +40,7 @@ pub extern "C" fn feo_ryu_bindless_edges(op: i32, storage: i32, count: i32) -> i
     }
 }
 
-fn shape(ty: i32) -> i32 {
+pub(crate) fn shape(ty: i32) -> i32 {
     // Ignore shadow, preserve array and multisample, and only alias a bare
     // buffer to a bare 1D texture.
     match ty & 0x3ff {
@@ -251,7 +251,7 @@ fn event(raw: Event) -> Option<Row> {
     }
 }
 
-fn recover(data: &mut [i32]) -> Option<i32> {
+pub(crate) fn recover(data: &mut [i32]) -> Option<i32> {
     // Compact forward in the original span. A read row never overtakes
     // an unprocessed event, and extra predecessor loads carry id -1.
     let mut start = None;

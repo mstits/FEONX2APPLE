@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! Ampere instruction lookup adapted from InstEmitAmpere*.cs (Ryujinx
-//! Team and Contributors, seedds). A single native initialization provides
-//! both operand classification and direct managed callback selectors.
+//! Team and Contributors, seedds). The compile-time table supplies both
+//! operand classification and shared instruction emitter selectors.
 
 use crate::decode_table::{BRA, Name, TEX};
 use crate::dispatch_roots::{AMPERE, CALLBACKS, MAXWELL};
 
 const SLOTS: usize = 4096;
-const GUARD: u16 = 1 << 8;
-const BANK: u16 = 1 << 9;
-const GPR: u16 = 1 << 10;
-const UR: u16 = 1 << 11;
+pub(super) const GUARD: u16 = 1 << 8;
+pub(super) const BANK: u16 = 1 << 9;
+pub(super) const GPR: u16 = 1 << 10;
+pub(super) const UR: u16 = 1 << 11;
 
 // Values below 512 match all eight operand forms. Remaining values are
 // exact instructions which take precedence, regardless of order.
@@ -209,9 +209,9 @@ const FORMS: [(usize, Name, u16, u16); 192] = [
     (0x3d2, Name::Nop, 0, GPR),
 ];
 
-struct Dispatch {
-    slots: [u16; SLOTS],
-    metadata: [u32; AMPERE.len()],
+pub(super) struct Dispatch {
+    pub slots: [u16; SLOTS],
+    pub metadata: [u32; AMPERE.len()],
 }
 
 impl Dispatch {
@@ -255,10 +255,9 @@ impl Dispatch {
     }
 }
 
-static DISPATCH: Dispatch = Dispatch::build();
+pub(super) static DISPATCH: Dispatch = Dispatch::build();
 
-/// Populate the startup tables without creating or retaining any managed
-/// references in Rust.
+/// Copy the immutable dispatch data for clients of the table ABI.
 ///
 /// # Safety
 /// Each output must be a separate writable pinned buffer of the indicated

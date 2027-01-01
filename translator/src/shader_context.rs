@@ -38,7 +38,7 @@ fn topology(input: i32) -> (i32, i32) {
     }
 }
 
-fn shape([input, passthrough, declared, max, targets]: [i32; 5]) -> [i32; 5] {
+pub(crate) fn shape([input, passthrough, declared, max, targets]: [i32; 5]) -> [i32; 5] {
     let (output, vertices) = if passthrough != 0 {
         let (output, n) = topology(input);
         // InputVertexCountNoAdjacency defaults to one for an unknown header.
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn feo_ryu_context_link(data: *mut [i32; 4], count: i32, s
 // Include all helper functions in the single-module threshold, but partition
 // only the entries. Each contiguous batch stores its exclusive end index.
 // An oversized individual entry stays intact.
-fn shards(weights: &mut [i32], entries: usize) -> Option<i32> {
+pub(crate) fn shards(weights: &mut [i32], entries: usize) -> Option<i32> {
     if entries >= weights.len() {
         return None;
     }
@@ -406,12 +406,15 @@ pub unsafe extern "C" fn feo_ryu_context_passthrough(
             std::slice::from_raw_parts_mut(out, capacity as usize),
         )
     };
-    let Some((header, rest)) = data.split_first_chunk_mut::<5>() else {
-        return -1;
-    };
+    passthrough(data, rows).map_or(-1, |n| n as i32)
+}
+
+/// Emit a vertex reader or a geometry passthrough into caller-owned rows.
+pub(crate) fn passthrough(data: &mut [i32], rows: &mut [Row]) -> Option<usize> {
+    let (header, rest) = data.split_first_chunk_mut::<5>()?;
     let (outputs, tail) = rest.as_chunks::<4>();
     if !tail.is_empty() {
-        return -1;
+        return None;
     }
     let mut code = Stream { rows, used: 0 };
     match *header {
@@ -422,13 +425,9 @@ pub unsafe extern "C" fn feo_ryu_context_passthrough(
             header[1] = n;
         }
         [0 | 1, ..] => code.vertex(*header, outputs),
-        _ => return -1,
+        _ => return None,
     }
-    if code.used > code.rows.len() {
-        -1
-    } else {
-        code.used as i32
-    }
+    (code.used <= code.rows.len()).then_some(code.used)
 }
 
 // Resource construction order is observable in descriptor enumeration. Binding

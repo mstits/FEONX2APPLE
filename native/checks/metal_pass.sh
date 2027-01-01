@@ -12,7 +12,7 @@ nvn=engine/dm/gfx/nvn
 stage="$work/dm/gfx/nvn"
 mkdir -p "$stage"
 cp "$nvn/nvn_mtl.m" "$stage/"
-for part in formats metal_ops metal_driver; do
+for part in formats metal_ops metal_driver_pr23; do
     "$install" adapt "$part" "$work"
 done
 
@@ -241,20 +241,28 @@ if [ -z "$san" ] && [ "${FEO_BENCH:-0}" = 1 ]; then
     else
         echo 'Skipping PR 21 timing because the command cursor has changed.' >&2
     fi
-    previous=7d1fb298955a2e3d7774769559d276e0601a092f
-    if git cat-file -e "$previous:native/metal_pass.rs" 2>/dev/null && \
-        [ "$(shasum -a 256 "$work/current.h" | cut -d' ' -f1)" = cff0ce9d4a24ba8945036fedddc8a3e45895d17d32841ec74e2bc989ae6c2f47 ]; then
+    # Both Rust scanners used the same pass shim. Verify it before
+    # linking the historical sources to the current workload generator.
+    shim=$(shasum -a 256 "$work/current.h" | cut -d' ' -f1)
+    for pr in 22 23; do
+        case "$pr" in
+            22) previous=7d1fb298955a2e3d7774769559d276e0601a092f ;;
+            23) previous=0ea386516401c8133a3998f03aca6c6aa2ff2a8f ;;
+        esac
+        if [ "$shim" != cff0ce9d4a24ba8945036fedddc8a3e45895d17d32841ec74e2bc989ae6c2f47 ] || \
+            ! git cat-file -e "$previous:native/metal_pass.rs" 2>/dev/null; then
+            echo "Skipping PR $pr timing because the fixture changed or the revision is unavailable." >&2
+            continue
+        fi
         mkdir -p "$work/native/checks"
         for file in metal_commands.rs metal_pass.rs; do
             git show "$previous:native/$file" > "$work/native/$file"
         done
         cp native/checks/metal_pass.rs "$work/native/checks/"
         rustc --edition 2024 -O -Dwarnings -Cpanic=abort -Ctarget-cpu="$cpu" --cfg feo_host_msl \
-            -Clink-arg="$work/port.o" -lobjc -lframework=Foundation "$work/native/checks/metal_pass.rs" -o "$work/pr22"
-        set -- "$@" pr22
-    else
-        echo 'Skipping PR 22 timing because the fixture changed or the revision is unavailable.' >&2
-    fi
+            -Clink-arg="$work/port.o" -lobjc -lframework=Foundation "$work/native/checks/metal_pass.rs" -o "$work/pr$pr"
+        set -- "$@" "pr$pr"
+    done
     for side in "$@"; do
         "$work/$side" > "$work/$side.out"
         cmp "$work/reference.out" "$work/$side.out"

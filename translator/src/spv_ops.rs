@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Static SPIR-V lowering sequences derived from Ryujinx's
 //! CodeGen/Spirv/Instructions.cs. Copyright (c) Ryujinx Team and Contributors
-//! and copyright (c) 2026 seedds. Input and Khronos enum assignments are pinned
-//! by the installer. The managed generator imports the entire table once.
+//! and copyright (c) 2026 seedds. The backend reads this immutable table
+//! directly using the pinned IR and Khronos enum assignments.
 
 const IR_COUNT: usize = 142;
 const CAPACITY: usize = 160;
@@ -15,7 +15,7 @@ const V2: u16 = 1 << 8;
 const V4: u16 = 3 << 8;
 
 // These steps obtain types, constants, and existing IR objects from the
-// managed context. They never represent SPIR-V opcodes on the wire.
+// code generator. They never represent SPIR-V opcodes on the wire.
 const SOURCE: i16 = -1;
 const TYPE: i16 = -2;
 const FLOAT_TYPE: i16 = -3;
@@ -37,24 +37,24 @@ const MEMORY_ACQ_REL: u16 = WORKGROUP_ACQ_REL | 0x800 | 0x400 | 0x40;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Plan {
-    start: u8,
-    count: u8,
-    result: u8,
-    guard: u8,
+pub(crate) struct Plan {
+    pub(crate) start: u8,
+    pub(crate) count: u8,
+    pub(crate) result: u8,
+    pub(crate) guard: u8,
 }
 
 // Positive opcodes emit SPIR-V. The low byte of data names the result type
 // slot (0 for a side effect), the high byte selects a GLSL.std.450 operation.
-// Negative opcodes request objects from the managed context. Each step's
+// Negative opcodes request objects from the code generator. Each step's
 // result occupies its one-based slot in this invocation, including recursive
 // source generation. Zero terminates the input list.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Step {
-    op: i16,
-    data: u16,
-    args: [u8; 4],
+pub(crate) struct Step {
+    pub(crate) op: i16,
+    pub(crate) data: u16,
+    pub(crate) args: [u8; 4],
 }
 
 const fn step(op: i16, data: u16, args: [u8; 4]) -> Step {
@@ -92,8 +92,8 @@ const fn extract(ty: u16, vector: u8, fixed_high: bool) -> Step {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Templates {
-    plans: [Plan; IR_COUNT],
-    steps: [Step; CAPACITY],
+    pub(crate) plans: [Plan; IR_COUNT],
+    pub(crate) steps: [Step; CAPACITY],
 }
 
 struct Builder {
@@ -365,11 +365,11 @@ const fn compile() -> Templates {
     b.table
 }
 
-static TABLE: Templates = compile();
+pub(crate) static TABLE: Templates = compile();
 
 /// # Safety
 /// A non-null output with matching byte count must be writable for one table.
-/// The managed type initializer owns that storage and keeps the table immutable.
+/// The caller owns the copied table. The backend uses TABLE directly.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn feo_ryu_spv_ops(output: *mut Templates, bytes: i32) -> i32 {
     if output.is_null() || bytes != size_of::<Templates>() as i32 {

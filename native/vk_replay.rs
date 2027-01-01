@@ -52,9 +52,9 @@ struct CommandBuffer {
 }
 
 #[repr(C)]
-struct Header {
-    op: u32,
-    size: u32,
+pub(crate) struct Header {
+    pub(crate) op: u32,
+    pub(crate) size: u32,
 }
 
 // Only these prefixes of the host-owned objects are read.
@@ -73,11 +73,11 @@ struct DescriptorSet {
 }
 
 #[repr(C)]
-struct QueryPool {
-    kind: u32,
-    count: u32,
-    values: *mut AtomicU64,
-    tickets: *mut AtomicU64,
+pub(crate) struct QueryPool {
+    pub(crate) kind: u32,
+    pub(crate) count: u32,
+    pub(crate) values: *mut AtomicU64,
+    pub(crate) tickets: *mut AtomicU64,
 }
 
 #[repr(C)]
@@ -186,12 +186,12 @@ struct Pipeline {
 }
 
 #[repr(C)]
-struct Draw {
-    count: u32,
-    instances: u32,
-    first: u32,
-    offset: i32,
-    first_instance: u32,
+pub(crate) struct Draw {
+    pub(crate) count: u32,
+    pub(crate) instances: u32,
+    pub(crate) first: u32,
+    pub(crate) offset: i32,
+    pub(crate) first_instance: u32,
 }
 
 // Immutable fields in VkPipeline_T. ARC-managed shader and pipeline
@@ -277,11 +277,11 @@ struct Secondary {
 }
 
 #[repr(C)]
-struct Query {
-    pool: *const QueryPool,
-    first: u32,
-    count: u32,
-    stage: u32,
+pub(crate) struct Query {
+    pub(crate) pool: *const QueryPool,
+    pub(crate) first: u32,
+    pub(crate) count: u32,
+    pub(crate) stage: u32,
 }
 
 #[repr(C)]
@@ -639,25 +639,25 @@ unsafe extern "C-unwind" fn feo_vk_replay_ops(state: *mut Replay, cb: Command) {
 }
 
 #[repr(C)]
-struct Image {
-    texture: Handle,
-    format: Input,
-    vk_format: u32,
-    kind: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-    mips: u32,
-    layers: u32,
+pub(crate) struct Image {
+    pub(crate) texture: Handle,
+    pub(crate) format: Input,
+    pub(crate) vk_format: u32,
+    pub(crate) kind: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) mips: u32,
+    pub(crate) layers: u32,
 }
 
 #[repr(C)]
-struct ClearImage {
-    image: *const Image,
-    depth_stencil: i32,
-    value: MaybeUninit<[u32; 4]>,
-    count: u32,
-    ranges: [[u32; 5]; 0],
+pub(crate) struct ClearImage {
+    pub(crate) image: *const Image,
+    pub(crate) depth_stencil: i32,
+    pub(crate) value: MaybeUninit<[u32; 4]>,
+    pub(crate) count: u32,
+    pub(crate) ranges: [[u32; 5]; 0],
 }
 
 #[unsafe(no_mangle)]

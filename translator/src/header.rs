@@ -2,15 +2,15 @@
 //! Ryujinx graphics shader program headers (SPH), as extended by nxnative.
 //! Adapted from Ryujinx.Graphics.Shader/Translation/ShaderHeader.cs.
 //! Copyright (c) Ryujinx Team and Contributors, Copyright (c) 2026 seedds.
-//! The C# translator and the Mac shader builder use the same field decoder.
+//! The native translator and the Mac shader builder use the same field decoder.
 
 pub(crate) const SIZE: usize = 0x50;
 const FRAGMENT: u32 = 5;
 const ATTRIBUTES: usize = 32;
-const SCALARS: usize = 23;
-const OUTPUTS: usize = SCALARS + ATTRIBUTES * 2;
+pub(crate) const SCALARS: usize = 23;
+pub(crate) const OUTPUTS: usize = SCALARS + ATTRIBUTES * 2;
 const MAX_OUTPUTS: usize = 240;
-const CAPACITY: usize = OUTPUTS + MAX_OUTPUTS;
+pub(crate) const CAPACITY: usize = OUTPUTS + MAX_OUTPUTS;
 
 // An SPH stores one of 256 possible interpolation rows in each byte.
 // Keep the first used component next to its coordinates. A branch on each
@@ -71,7 +71,7 @@ impl ShaderHeader<'_> {
     // Scalar order matches the managed properties. Each row stores
     // X, Y, Z and W in byte order and the first used interpolation in
     // its second word. The target ABI is little-endian Apple silicon.
-    fn decode(&self, fields: &mut [i32; CAPACITY]) -> usize {
+    pub(crate) fn decode(&self, fields: &mut [i32; CAPACITY]) -> usize {
         let a = self.word(0);
         let b = self.word(1);
         let c = self.word(2);

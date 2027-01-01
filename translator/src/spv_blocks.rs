@@ -16,31 +16,31 @@ const OUTPUT: i32 = 3;
 #[repr(C)]
 #[derive(Default)]
 pub struct Interface {
-    stage: i32,
-    dual_source: i32,
-    indexed: i32,
-    vertices: i32,
-    threads: i32,
-    passthrough: i32,
-    host_passthrough: i32,
-    reduced_precision: i32,
-    passthrough_mask: i32,
+    pub(crate) stage: i32,
+    pub(crate) dual_source: i32,
+    pub(crate) indexed: i32,
+    pub(crate) vertices: i32,
+    pub(crate) threads: i32,
+    pub(crate) passthrough: i32,
+    pub(crate) host_passthrough: i32,
+    pub(crate) reduced_precision: i32,
+    pub(crate) passthrough_mask: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct VertexBlock {
-    storage: i32,
-    array: i32,
-    length: i32,
-    invariant: i32,
-    passthrough: i32,
+    pub(crate) storage: i32,
+    pub(crate) array: i32,
+    pub(crate) length: i32,
+    pub(crate) invariant: i32,
+    pub(crate) passthrough: i32,
     // SPIR-V BuiltIn and Ryujinx IoVariable for each gl_PerVertex member.
     // An invalid variable suppresses transform feedback for that member.
-    members: [[i32; 2]; 4],
+    pub(crate) members: [[i32; 2]; 4],
 }
 
-fn vertices(state: &Interface, blocks: &mut [VertexBlock; 2]) -> i32 {
+pub(crate) fn vertices(state: &Interface, blocks: &mut [VertexBlock; 2]) -> i32 {
     if !(VERTEX..=GEOMETRY).contains(&state.stage) {
         return 0;
     }
@@ -98,18 +98,18 @@ pub unsafe extern "C" fn feo_ryu_spv_vertices(
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Imap {
-    lanes: [u8; 4],
-    first: i32,
+    pub(crate) lanes: [u8; 4],
+    pub(crate) first: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Interpolation {
-    decoration: i32,
-    mixed: i32,
+    pub(crate) decoration: i32,
+    pub(crate) mixed: i32,
 }
 
-fn interpolation(imap: Imap) -> Interpolation {
+pub(crate) fn interpolation(imap: Imap) -> Interpolation {
     let mixed = imap.first != 0
         && imap
             .lanes
@@ -163,10 +163,10 @@ const BREAK: i32 = 86;
 const CONTINUE: i32 = 87;
 const RETURN: i32 = 102;
 
-const SELECT_PARENT: i32 = 1;
-const SELECT_ELSE: i32 = 2;
+pub(crate) const SELECT_PARENT: i32 = 1;
+pub(crate) const SELECT_ELSE: i32 = 2;
 const REJECT: i32 = 3;
-const LOOP_START: i32 = 4;
+pub(crate) const LOOP_START: i32 = 4;
 const LOOP_BACK: i32 = 5;
 const MERGE: i32 = 6;
 const RETURN_VOID: i32 = 7;

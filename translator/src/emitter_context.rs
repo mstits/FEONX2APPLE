@@ -4,7 +4,7 @@
 //! and Copyright (c) 2026 seedds.
 //!
 //! Plan a complete stage at once. Source references name previous rows so
-//! managed labels, temporaries and shared constants retain object identity.
+//! labels, temporaries and shared constants retain object identity.
 use std::mem::MaybeUninit;
 
 // Pinned Instruction, StorageKind, IoVariable and ShaderStage values.
@@ -78,9 +78,27 @@ fn float(x: f32) -> Source {
     Imm(x.to_bits() as i32)
 }
 
+/// Walk color exports in write order. Every active render target reserves
+/// four consecutive GPRs even when the channel mask is sparse.
+pub(crate) fn fragment_colors(mask: i32, mut emit: impl FnMut(i32, i32, i32)) {
+    let mut base = 0;
+    for rt in 0..8 {
+        let mut channels = (mask as u32 >> (4 * rt)) & 15;
+        if channels == 0 {
+            continue;
+        }
+        while channels != 0 {
+            let component = channels.trailing_zeros() as i32;
+            channels &= channels - 1;
+            emit(rt, component, base + component);
+        }
+        base += 4;
+    }
+}
+
 // Instruction, storage, destination, arity | reference mask, up to four sources.
 // A nonnegative destination reuses a label. Ref(-1) is the shared TFE count.
-type Row = [i32; 8];
+pub(crate) type Row = [i32; 8];
 struct Plan<'a> {
     rows: &'a mut [MaybeUninit<Row>],
     used: usize,
@@ -257,34 +275,23 @@ impl Plan<'_> {
             let pass = self.alu(FP32 | compare, &[alpha, Imm(reference)]);
             self.discard_unless(pass);
         }
-        // Active targets reserve four GPRs even for sparse channel masks.
-        let mut base = 0;
-        for rt in 0..8 {
-            let mut channels = (mask as u32 >> (4 * rt)) & 15;
-            if channels == 0 {
-                continue;
+        fragment_colors(mask, |rt, c, register| {
+            let src = self.value(REGISTER, register);
+            let color = [Imm(COLOR), Imm(rt), Imm(c), src];
+            if bgra == 0 && c & 1 == 0 {
+                let swap = self.load(CBUF, &[Imm(0), Imm(1), Imm(rt)]);
+                let blue = self.label();
+                let done = self.label();
+                self.emit(IF_TRUE, 0, blue, &[swap]);
+                self.store(OUTPUT, &color);
+                self.emit(BRANCH, 0, done, &[]);
+                self.mark(blue);
+                self.store(OUTPUT, &[Imm(COLOR), Imm(rt), Imm(2 - c), src]);
+                self.mark(done);
+            } else {
+                self.store(OUTPUT, &color);
             }
-            while channels != 0 {
-                let c = channels.trailing_zeros() as i32;
-                channels &= channels - 1;
-                let src = self.value(REGISTER, base + c);
-                let color = [Imm(COLOR), Imm(rt), Imm(c), src];
-                if bgra == 0 && c & 1 == 0 {
-                    let swap = self.load(CBUF, &[Imm(0), Imm(1), Imm(rt)]);
-                    let blue = self.label();
-                    let done = self.label();
-                    self.emit(IF_TRUE, 0, blue, &[swap]);
-                    self.store(OUTPUT, &color);
-                    self.emit(BRANCH, 0, done, &[]);
-                    self.mark(blue);
-                    self.store(OUTPUT, &[Imm(COLOR), Imm(rt), Imm(2 - c), src]);
-                    self.mark(done);
-                } else {
-                    self.store(OUTPUT, &color);
-                }
-            }
-            base += 4;
-        }
+        });
         true
     }
 
@@ -446,6 +453,21 @@ impl Plan<'_> {
     }
 }
 
+/// Return the initialized prefix and whether the epilogue can return.
+/// Inline scratch handles ordinary shaders. Geometry may supply a larger arena.
+pub(crate) fn stage_rows<'a>(
+    params: &[i32],
+    locations: &[u8],
+    rows: &'a mut [MaybeUninit<Row>],
+) -> Option<(bool, &'a [Row])> {
+    let mut plan = Plan { rows, used: 0 };
+    let keep = plan.run(params, locations)?;
+    let prefix = plan.rows.get(..plan.used)?;
+    // SAFETY: emit writes every in-bounds record in order, and get checked
+    // that all records in this contiguous prefix fit the destination.
+    Some((keep, unsafe { prefix.assume_init_ref() }))
+}
+
 /// Returns the number of rows, complemented for unconditional fragment discard.
 /// An inconsistent request or undersized destination returns i32::MIN.
 ///
@@ -475,10 +497,9 @@ pub unsafe extern "C" fn feo_ryu_emitter_context(
     // SAFETY: Managed inputs and the destination are separate checked spans.
     let params = unsafe { std::slice::from_raw_parts(params, words as usize) };
     let rows = unsafe { std::slice::from_raw_parts_mut(rows, capacity as usize) };
-    let mut plan = Plan { rows, used: 0 };
-    match plan.run(params, locations) {
-        Some(keep) if plan.used <= plan.rows.len() => {
-            let n = plan.used as i32;
+    match stage_rows(params, locations, rows) {
+        Some((keep, prefix)) => {
+            let n = prefix.len() as i32;
             if keep { n } else { !n }
         }
         _ => i32::MIN,

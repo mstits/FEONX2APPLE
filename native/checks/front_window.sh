@@ -45,8 +45,41 @@ sed -e 's/pthread_create(/test_thread(/g' -e 's/dispatch_async_f(/test_dispatch(
     sed -n '/^        static guest_arg ga;/,/^        pthread_t th;/p' "$host/front_mac.m"
     echo '        pthread_attr_destroy(&a);'
 } > "$work/reference.inc"
-sed -n '/^void feo_front_window(/,/^}$/p' installer/src/front.rs > "$work/entry.inc"
-grep -q 'feo_front_setup(guest);' "$work/entry.inc"
+# The production front end now runs entirely in Rust. Keep the original
+# window, prompt and picker ABI assertions against the installed SDK.
+{
+    sed -n '/^enum .*DM_CLOCK_MAC_FOCUS/p' "$host/dm.h"
+    cat <<'ABI'
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#include <sys/stat.h>
+#include <mach/task_policy.h>
+#include <pthread.h>
+_Static_assert(sizeof(BOOL) == 1 && sizeof(NSRect) == 32 && sizeof(NSSize) == 16, "AppKit ABI");
+_Static_assert(DM_CLOCK_MAC_FOCUS == 6 && TASK_CATEGORY_POLICY == 1 &&
+               TASK_CATEGORY_POLICY_COUNT == 1 && TASK_DEFAULT_APPLICATION == 7, "Host activity policy");
+_Static_assert((NSActivityUserInitiated | NSActivityLatencyCritical) == 0xff00ffffffULL,
+               "Game activity options");
+_Static_assert((NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                NSWindowStyleMaskResizable) == 11 && NSBackingStoreBuffered == 2,
+               "Mac window creation");
+_Static_assert(NSWindowCollectionBehaviorFullScreenPrimary == 128 &&
+               (NSWindowCollectionBehaviorCanJoinAllSpaces |
+                NSWindowCollectionBehaviorFullScreenAuxiliary) == 257 &&
+               NSWindowStyleMaskFullScreen == (1 << 14) && NSWindowOcclusionStateVisible == 2 &&
+               NSFloatingWindowLevel == 3 && NSNormalWindowLevel == 0 &&
+               NSApplicationActivationPolicyRegular == 0, "Mac window policy");
+_Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8, "Mac thread attributes");
+_Static_assert(sizeof(struct stat) == 144 && offsetof(struct stat, st_mode) == 4 &&
+               offsetof(struct stat, st_size) == 96, "Mac picker metadata");
+_Static_assert(NSDirectoryEnumerationSkipsHiddenFiles == 4 && NSModalResponseOK == 1, "Mac picker policy");
+_Static_assert(sizeof(CATransform3D) == 128 && sizeof(NSEdgeInsets) == 32, "Home prompt geometry");
+_Static_assert((NSViewWidthSizable | NSViewHeightSizable) == 18 && NSTextAlignmentCenter == 1 &&
+               NSUserInterfaceLayoutOrientationVertical == 1 && NSLayoutAttributeCenterX == 9 &&
+               NSLineBreakByTruncatingTail == 4 && NSLayoutConstraintOrientationHorizontal == 0 &&
+               NSLayoutPriorityDefaultLow == 250, "Home prompt layout");
+ABI
+} | "$cc" -Werror -fsyntax-only -x objective-c -
 for side in reference rust; do
     if [ "$side" = reference ]; then set -- -DREFERENCE; else set -- "$work/window.a"; fi
     "$cc" -mcpu="$cpu" -O2 $san -Wall -Wextra -Werror -fobjc-arc -fblocks \

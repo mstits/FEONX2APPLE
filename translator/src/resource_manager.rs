@@ -17,15 +17,15 @@ const ARRAY: i32 = 1 << 8;
 type Buffer = [i32; 6];
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, Debug, Clone)]
 pub struct Storage {
-    count: i32,
-    written: u32,
-    bounded: u32,
+    pub(crate) count: i32,
+    pub(crate) written: u32,
+    pub(crate) bounded: u32,
 }
 
 impl Storage {
-    fn bind(
+    pub(crate) fn bind(
         &mut self,
         rows: &mut [Buffer],
         bank: i32,
@@ -124,18 +124,18 @@ pub unsafe extern "C" fn feo_ryu_storage_info(
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Texture {
-    slot: i32,
-    handle: i32,
-    length: i32,
-    separate: i32,
-    key_type: i32,
-    format: i32,
-    set: i32,
-    binding: i32,
-    kind: i32,
-    flags: i32,
-    accurate: i32,
-    bias: i32,
+    pub(crate) slot: i32,
+    pub(crate) handle: i32,
+    pub(crate) length: i32,
+    pub(crate) separate: i32,
+    pub(crate) key_type: i32,
+    pub(crate) format: i32,
+    pub(crate) set: i32,
+    pub(crate) binding: i32,
+    pub(crate) kind: i32,
+    pub(crate) flags: i32,
+    pub(crate) accurate: i32,
+    pub(crate) bias: i32,
 }
 
 impl Texture {
@@ -148,7 +148,7 @@ impl Texture {
             && self.format == other.format
     }
 
-    fn merge(&mut self, rows: &[Self], rule: i32) -> i32 {
+    pub(crate) fn merge(&mut self, rows: &[Self], rule: i32) -> i32 {
         self.key_type = if self.length > 1 { self.kind } else { 0 };
         self.flags = rule & 15;
         self.accurate = i32::from(rule & 32 != 0);
@@ -168,7 +168,7 @@ impl Texture {
         index as i32
     }
 
-    fn handle_at(&self, slot: i32, offset: i32) -> bool {
+    pub(crate) fn handle_at(&self, slot: i32, offset: i32) -> bool {
         self.length == 1
             && self.accurate != 0
             && (self.slot < 0 || self.slot & 0xffff == slot)
@@ -343,7 +343,7 @@ pub unsafe extern "C" fn feo_ryu_texture_order(
     }
 }
 
-fn bias(
+pub(crate) fn bias(
     rows: &mut [Texture],
     set: i32,
     binding: i32,
@@ -413,7 +413,12 @@ const MAP: usize = 144;
 
 // Each half of the inverse map holds system attributes followed by 32
 // four-component user attributes. Zero is absent, an offset is stored +1.
-fn io_index(storage: i32, variable: i32, location: i32, component: i32) -> Option<usize> {
+pub(crate) fn io_index(
+    storage: i32,
+    variable: i32,
+    location: i32,
+    component: i32,
+) -> Option<usize> {
     let start = match storage {
         1 => 0,
         3 => MAP,

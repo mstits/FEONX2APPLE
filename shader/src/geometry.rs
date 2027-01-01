@@ -78,6 +78,17 @@ fn reader(src: &str) -> Result<String> {
         count += 1;
         format!("{MASK} = as_type<uint>({});", &captures[1])
     });
+    // A well-typed SPIR-V reader stores the scalar at element zero of
+    // ViewportMaskNV. SPIRV-Cross can forward the load from the reader's
+    // storage buffer or materialize it as a temporary in debug mode.
+    let element = pattern!(
+        r"\bgl_ViewportMask\[0\] = (?:as_type<int>\((\w+|\(\*spvDescriptorSet0\.vb_input\)\._m0\[_[0-9]+(?: \+ [0-9]+)?\])\)|(_[0-9]+));"
+    );
+    let lower = element.replace_all(&lower, |captures: &regex::Captures<'_>| {
+        count += 1;
+        let value = captures.get(1).or_else(|| captures.get(2)).unwrap();
+        format!("{MASK} = as_type<uint>({});", value.as_str())
+    });
     ensure!(
         count != 0 && !lower.contains("gl_ViewportMask") && !src.contains(MASK),
         "geometry reader: unsupported viewport-mask expression"
@@ -531,6 +542,31 @@ pub(crate) fn run(action: &str, req: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_viewport_mask_elements_are_lowered_in_the_vertex_entry() -> Result<()> {
+        for i in 0..256 {
+            let value = match i % 3 {
+                0 => format!("(*spvDescriptorSet0.vb_input)._m0[_{i} + {}]", 5 + i % 11),
+                _ => format!("_{i}"),
+            };
+            let rhs = if i % 3 == 2 {
+                value.clone()
+            } else {
+                format!("as_type<int>({value})")
+            };
+            let src = format!(
+                "struct main0_out {{ float4 p{i} [[position]]; }};\nvertex main0_out main0() {{\n    main0_out out = {{}};\n    gl_ViewportMask[0] = {rhs};\n    return out;\n}}"
+            );
+            let result = reader(&src)?;
+            assert!(result.contains(&format!("{MASK} = as_type<uint>({value});")));
+            assert!(result.contains(&format!("out.p{i} = float4(2.0, 0.0, 0.0, 1.0)")));
+            assert!(!result.contains("gl_ViewportMask"));
+            assert!(reader(&src.replace("Mask[0]", "Mask[1]")).is_err());
+            assert!(reader(&src.replace("Mask[0]", "Mask[i]")).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn duplicate_clip_outputs_keep_last_value_and_insertion_order() -> Result<()> {
         let src =

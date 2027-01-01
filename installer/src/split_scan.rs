@@ -2,12 +2,12 @@
 //! protocol for mapped archives, without materializing an archive-sized copy.
 use anyhow::Result;
 
-const BRIDGE: &str = r#"
+pub(crate) const BRIDGE: &str = r#"
 def _scan_data(kind, data, **fields):
     import ctypes as c, json
     if not hasattr(_scan_data, 'ffi'):
         from pathlib import Path
-        lib = c.CDLL(str(Path(__file__).resolve().parents[2] / 'mac/libfeo_shader.dylib'))
+        lib = c.CDLL(str(Path(__file__).resolve().parents[1] / 'mac/libfeo_shader.dylib'))
         size, ptr = c.c_size_t, c.c_void_p
         class Buffers(c.Structure):
             _fields_ = [('json',ptr),('length',size),('data',ptr),('size',size)]
@@ -45,5 +45,15 @@ def _scan_data(kind, data, **fields):
 "#;
 
 pub(crate) fn adapt(script: &mut String) -> Result<()> {
-    crate::shader_split::section(script, "\nSTAGES = ", "STAGES = ", BRIDGE)
+    crate::shader_split::section(
+        script,
+        "\nSTAGES = ",
+        "STAGES = ",
+        r#"
+def _scan_data(kind, data, **fields):
+    from decomp import _scan_data as scan
+    return scan(kind, data, **fields)
+
+"#,
+    )
 }

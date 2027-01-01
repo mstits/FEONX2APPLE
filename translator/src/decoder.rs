@@ -31,12 +31,16 @@ const USER_END: u32 = 0x280;
 
 // The next stage assigns free locations in HashSet insertion order.
 #[derive(Default, Debug, PartialEq, Eq)]
-struct PatchSet {
+pub(super) struct PatchSet {
     mask: u32,
     order: [u8; 32],
 }
 
 impl PatchSet {
+    pub(super) fn locations(&self) -> &[u8] {
+        &self.order[..self.mask.count_ones() as usize]
+    }
+
     fn add(&mut self, index: u32) {
         let bit = 1 << index;
         if self.mask & bit == 0 {
@@ -48,13 +52,13 @@ impl PatchSet {
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Usage {
-    inputs: [u64; 2],
-    outputs: u32,
-    features: u32,
-    patch_inputs: PatchSet,
-    patch_outputs: PatchSet,
-    clip: u8,
-    pub(super) indexed: u8,
+    pub inputs: [u64; 2],
+    pub outputs: u32,
+    pub features: u32,
+    pub patch_inputs: PatchSet,
+    pub patch_outputs: PatchSet,
+    pub clip: u8,
+    pub indexed: u8,
 }
 
 impl Usage {
@@ -199,9 +203,9 @@ impl Usage {
             }
         }
         for patch in [&self.patch_inputs, &self.patch_outputs] {
-            let n = patch.mask.count_ones() as usize;
-            out.push(n as u64);
-            out.extend(patch.order[..n].iter().copied().map(u64::from));
+            let locations = patch.locations();
+            out.push(locations.len() as u64);
+            out.extend(locations.iter().copied().map(u64::from));
         }
     }
 }

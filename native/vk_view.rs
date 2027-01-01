@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nxnative contributors
-//! Vulkan image-view and sampler creation. Metal retains the resources in
-//! the shared handles. Only the calls that manipulate ARC objects run in ObjC.
+//! Vulkan image-view and sampler planning. The device bridge owns the
+//! Metal references shared by views, descriptors and sampler variants.
 use std::{ffi::c_void, mem::MaybeUninit};
 
 type Handle = *mut c_void;
@@ -25,10 +25,10 @@ struct Format {
     pixel: usize,
 }
 #[repr(C)]
-struct Image {
-    texture: Handle,
+pub(crate) struct Image {
+    pub(crate) texture: Handle,
     format: *const Format,
-    vk: u32,
+    pub(crate) vk: u32,
     kind: u32,
     dimensions: [u32; 3],
     mips: u32,
@@ -36,9 +36,9 @@ struct Image {
     samples: u32,
 }
 #[repr(C)]
-struct View {
-    texture: Handle,
-    image: *const Image,
+pub(crate) struct View {
+    pub(crate) texture: Handle,
+    pub(crate) image: *const Image,
     format: u32,
 }
 #[repr(C)]
@@ -57,15 +57,15 @@ struct ViewInfo {
     layers: u32,
 }
 #[repr(C)]
-struct ViewPlan {
-    pixel: usize,
-    kind: usize,
-    base_level: u32,
-    levels: u32,
-    base_layer: u32,
-    layers: u32,
-    swizzle: [u8; 4],
-    whole: u32,
+pub(crate) struct ViewPlan {
+    pub(crate) pixel: usize,
+    pub(crate) kind: usize,
+    pub(crate) base_level: u32,
+    pub(crate) levels: u32,
+    pub(crate) base_layer: u32,
+    pub(crate) layers: u32,
+    pub(crate) swizzle: [u8; 4],
+    pub(crate) whole: u32,
 }
 
 fn texture_kind(view: u32, multisample: bool) -> usize {
@@ -179,19 +179,19 @@ struct SamplerInfo {
 }
 
 #[repr(C)]
-struct SamplerPlan {
-    mag: u32,
-    min: u32,
-    mip: u32,
-    address: [u32; 3],
-    anisotropy: u32,
-    compare: u32,
-    op: u32,
-    border: u32,
-    normalized: u32,
-    bias: f32,
-    min_lod: f32,
-    max_lod: f32,
+pub(crate) struct SamplerPlan {
+    pub(crate) mag: u32,
+    pub(crate) min: u32,
+    pub(crate) mip: u32,
+    pub(crate) address: [u32; 3],
+    pub(crate) anisotropy: u32,
+    pub(crate) compare: u32,
+    pub(crate) op: u32,
+    pub(crate) border: u32,
+    pub(crate) normalized: u32,
+    pub(crate) bias: f32,
+    pub(crate) min_lod: f32,
+    pub(crate) max_lod: f32,
 }
 
 fn address(mode: u32) -> u32 {

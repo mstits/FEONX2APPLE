@@ -9,26 +9,26 @@
 
 use std::{ops::Range, slice};
 
-const ORDER: i32 = -1;
-const WRITE: i32 = -2;
-const READ: i32 = -3;
-const ATOMIC: i32 = -4;
+pub(crate) const ORDER: i32 = -1;
+pub(crate) const WRITE: i32 = -2;
+pub(crate) const READ: i32 = -3;
+pub(crate) const ATOMIC: i32 = -4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Body {
-    first: i32,
-    end: i32,
-    kind: i32,
+    pub(crate) first: i32,
+    pub(crate) end: i32,
+    pub(crate) kind: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Block {
-    first: i32,
-    end: i32,
-    next: i32,
-    branch: i32,
+    pub(crate) first: i32,
+    pub(crate) end: i32,
+    pub(crate) next: i32,
+    pub(crate) branch: i32,
 }
 
 impl Body {
@@ -81,7 +81,7 @@ impl Effect {
 }
 
 #[derive(Default)]
-struct Analysis {
+pub(crate) struct Analysis {
     // An active call uses the conservative read+write answer. Unseen
     // functions stay absent until the first call in original IR order.
     calls: Vec<Option<Effect>>,
@@ -161,7 +161,13 @@ impl Analysis {
         }
     }
 
-    fn resolve(&mut self, bodies: &[Body], own: usize, blocks: &[Block], events: &[i32]) {
+    pub(crate) fn resolve(
+        &mut self,
+        bodies: &[Body],
+        own: usize,
+        blocks: &[Block],
+        events: &[i32],
+    ) {
         self.calls.extend(bodies.iter().map(|body| match body.kind {
             0 if body.first == body.end => Some(Effect::default()),
             0 => None,
@@ -194,7 +200,7 @@ impl Analysis {
         }
     }
 
-    fn plan(&mut self, bodies: &[Body], blocks: &[Block], events: &mut [i32]) -> i32 {
+    pub(crate) fn plan(&mut self, bodies: &[Body], blocks: &[Block], events: &mut [i32]) -> i32 {
         // All summaries are final. Output indices fit in the already
         // consumed portion of the input, in original insertion order.
         let mut used = 0;
@@ -217,7 +223,7 @@ impl Analysis {
     }
 }
 
-fn valid(bodies: &[Body], blocks: &[Block], events: &[i32]) -> bool {
+pub(crate) fn valid(bodies: &[Body], blocks: &[Block], events: &[i32]) -> bool {
     let mut block = 0;
     let mut event = 0;
     for &body in bodies {

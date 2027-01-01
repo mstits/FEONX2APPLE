@@ -15,7 +15,7 @@ const BREAK: i32 = 86;
 const CONTINUE: i32 = 87;
 const RETURN: i32 = 102;
 
-fn subgroup(inst: i32) -> bool {
+pub(crate) fn subgroup(inst: i32) -> bool {
     matches!(
         inst & MASK,
         13 | 107..=110 | 123..=125 | 127 | 134..=135 // Ballot, Shuffle*, Vote*, barrier, quad ops
@@ -25,9 +25,9 @@ fn subgroup(inst: i32) -> bool {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Row {
-    owner: i32,
-    kind: i32,
-    value: i32,
+    pub(crate) owner: i32,
+    pub(crate) kind: i32,
+    pub(crate) value: i32,
 }
 
 /// Mark functions using subgroup operations directly or through constant calls.
@@ -53,6 +53,11 @@ pub unsafe extern "C" fn feo_ryu_subgroup_functions(
     }
     // SAFETY: The disjoint output span has one initialized byte per function.
     let flags = unsafe { std::slice::from_raw_parts_mut(flags, functions as usize) };
+    subgroup_functions(rows, flags);
+    0
+}
+
+pub(crate) fn subgroup_functions(rows: &[Row], flags: &mut [u8]) {
     flags.fill(0);
     let mut callers = vec![Vec::new(); flags.len()];
     let mut work = Vec::new();
@@ -75,7 +80,6 @@ pub unsafe extern "C" fn feo_ryu_subgroup_functions(
             }
         }
     }
-    0
 }
 
 // Kinds 0..=5 mirror AstBlockType. Value is a literal, an identity (first
@@ -87,21 +91,21 @@ const ELSE: i32 = 2;
 const ELSE_IF: i32 = 3;
 const MAIN: i32 = 4;
 const WHILE: i32 = 5;
-const ASSIGN: i32 = 6;
-const CONST: i32 = 7;
-const BOOL: i32 = 8;
-const OP: i32 = 9;
-const SUBGROUP_CALL: i32 = 10;
-const OTHER: i32 = 11;
+pub(crate) const ASSIGN: i32 = 6;
+pub(crate) const CONST: i32 = 7;
+pub(crate) const BOOL: i32 = 8;
+pub(crate) const OP: i32 = 9;
+pub(crate) const SUBGROUP_CALL: i32 = 10;
+pub(crate) const OTHER: i32 = 11;
 const DEF: i32 = 12;
 
 #[repr(C)]
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 pub struct Edit {
-    target: i32,
-    label: i32,
-    break_if: i32,
-    remove_break: i32,
+    pub(crate) target: i32,
+    pub(crate) label: i32,
+    pub(crate) break_if: i32,
+    pub(crate) remove_break: i32,
 }
 
 // A single arena avoids a separate allocation for every expression's
@@ -372,6 +376,20 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// Keep the simulated tree and apply each splice to the native graph in
+/// the same preorder as the original edit-stream interface.
+pub(crate) fn relocate(rows: &[Row], mut apply: impl FnMut(Edit)) -> Option<()> {
+    let mut tree = Tree::load(rows)?;
+    for (id, row) in rows.iter().enumerate() {
+        if row.kind == DO
+            && let Some(edit) = tree.relocate(id)
+        {
+            apply(edit);
+        }
+    }
+    Some(())
+}
+
 /// Return the number of ordered splices or -1 for a malformed tree or capacity.
 /// The first child of each block is its condition, even when absent.
 ///
@@ -393,20 +411,13 @@ pub unsafe extern "C" fn feo_ryu_loop_exit_cohort(
     if rows.iter().filter(|r| r.kind == DO).count() > capacity as usize {
         return -1;
     }
-    let Some(mut tree) = Tree::load(rows) else {
-        return -1;
-    };
     let mut written = 0;
-    for (id, row) in rows.iter().enumerate() {
-        if row.kind == DO
-            && let Some(edit) = tree.relocate(id)
-        {
-            // SAFETY: One edit at most per do-while, checked above.
-            unsafe { edits.add(written).write(edit) };
-            written += 1;
-        }
-    }
-    written as i32
+    let result = relocate(rows, |edit| {
+        // SAFETY: One edit at most per do-while, checked above.
+        unsafe { edits.add(written).write(edit) };
+        written += 1;
+    });
+    if result.is_some() { written as i32 } else { -1 }
 }
 
 #[cfg(test)]

@@ -41,72 +41,72 @@ const FORMAT_VIEW: usize = 16;
 const DEPTH32_STENCIL8: usize = 260;
 
 #[repr(C)]
-struct Format {
+pub(crate) struct Format {
     vk: u32,
-    pixel: usize,
+    pub(crate) pixel: usize,
     vertex: usize,
     bytes: u8,
     block_width: u8,
     block_height: u8,
     kind: u8,
-    conversion: u8,
+    pub(crate) conversion: u8,
 }
 
 const COLOR: u8 = 0;
 const INTEGER: u8 = 1;
 
 #[repr(C)]
-struct Image {
-    texture: Handle,
-    format: *const Format,
-    vk: u32,
-    image_type: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-    mips: u32,
-    layers: u32,
-    samples: u32,
-    size: u64,
-    serial: u64,
-    usage: u32,
-    pitch: u32,
-    buffer: Handle,
-    offset: u64,
-    shadow: *mut u8,
-    synced: u8,
-    swap: i32,
+pub(crate) struct Image {
+    pub(crate) texture: Handle,
+    pub(crate) format: *const Format,
+    pub(crate) vk: u32,
+    pub(crate) image_type: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) mips: u32,
+    pub(crate) layers: u32,
+    pub(crate) samples: u32,
+    pub(crate) size: u64,
+    pub(crate) serial: u64,
+    pub(crate) usage: u32,
+    pub(crate) pitch: u32,
+    pub(crate) buffer: Handle,
+    pub(crate) offset: u64,
+    pub(crate) shadow: *mut u8,
+    pub(crate) synced: u8,
+    pub(crate) swap: i32,
 }
 
 // Prefix of VkImageCreateInfo through usage.
 #[repr(C)]
-struct CreateInfo {
+pub(crate) struct CreateInfo {
     tag: u32,
     next: Input,
     flags: u32,
     image_type: u32,
-    vk: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-    mips: u32,
-    layers: u32,
+    pub(crate) vk: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) mips: u32,
+    pub(crate) layers: u32,
     samples: u32,
-    tiling: u32,
+    pub(crate) tiling: u32,
     usage: u32,
 }
 
 #[repr(C)]
-struct Plan {
-    width: u32,
-    height: u32,
-    depth: u32,
-    mips: u32,
-    layers: u32,
-    samples: u32,
-    texture_type: usize,
-    array_length: usize,
-    usage: usize,
+pub(crate) struct Plan {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) mips: u32,
+    pub(crate) layers: u32,
+    pub(crate) samples: u32,
+    pub(crate) texture_type: usize,
+    pub(crate) array_length: usize,
+    pub(crate) usage: usize,
 }
 
 #[repr(C)]
@@ -477,7 +477,7 @@ type ImageHandle = *mut Image;
 // The renderer and teardown share the list under g_convmu. Keep its C
 // allocation and capacity, with unordered removal and no shrink on release.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_image_slots(
+pub(crate) unsafe extern "C" fn feo_vk_image_slots(
     image: ImageHandle,
     add: i32,
     list: &mut *mut ImageHandle,
@@ -506,7 +506,7 @@ unsafe extern "C" fn feo_vk_image_slots(
 // locked submit path holds the backing buffer and reuses scratch storage
 // between images. Compare the whole pitched allocation, including padding.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_image_stage(
+pub(crate) unsafe extern "C" fn feo_vk_image_stage(
     image: &Image,
     backing: *const u8,
     length: usize,

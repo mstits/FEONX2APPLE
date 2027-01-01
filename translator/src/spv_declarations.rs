@@ -14,14 +14,14 @@ const VEC4_F32: i32 = (3 << 8) | 3;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Field {
-    ty: i32,
-    length: i32,
-    layout: i32, // first field carries BufferLayout, subsequent fields use -1
-    offset: i32,
-    stride: i32, // -1 for scalar/vector (no ArrayStride)
+    pub(crate) ty: i32,
+    pub(crate) length: i32,
+    pub(crate) layout: i32, // first field carries BufferLayout, subsequent fields use -1
+    pub(crate) offset: i32,
+    pub(crate) stride: i32, // -1 for scalar/vector (no ArrayStride)
 }
 
-fn layout(fields: &mut [Field]) {
+pub(crate) fn layout(fields: &mut [Field]) {
     let mut offset = 0i32;
     let mut mask = 3;
     for field in fields {
@@ -58,24 +58,24 @@ const PER_VERTEX: i32 = 49;
 #[repr(C)]
 #[derive(Default)]
 pub struct Interface {
-    stage: i32,
-    dual_source: i32,
-    indexed: i32,
-    vertices: i32,
-    threads: i32,
-    gp_passthrough: i32,
-    supports_passthrough: i32,
-    reduced_precision: i32,
-    passthrough_mask: i32,
+    pub(crate) stage: i32,
+    pub(crate) dual_source: i32,
+    pub(crate) indexed: i32,
+    pub(crate) vertices: i32,
+    pub(crate) threads: i32,
+    pub(crate) gp_passthrough: i32,
+    pub(crate) supports_passthrough: i32,
+    pub(crate) reduced_precision: i32,
+    pub(crate) passthrough_mask: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Plan {
-    action: i32,
-    ty: i32,
-    outer_length: i32,
-    decorations: [[i32; 2]; 4],
+pub(crate) struct Plan {
+    pub(crate) action: i32,
+    pub(crate) ty: i32,
+    pub(crate) outer_length: i32,
+    pub(crate) decorations: [[i32; 2]; 4],
 }
 
 // IoDefinition and EnumConversion.Io come directly from the translator.
@@ -83,30 +83,30 @@ struct Plan {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Io {
-    storage: i32,
-    variable: i32,
-    location: i32,
-    component: i32,
-    built_in: i32,
-    builtin_type: i32,
-    length: i32,
-    vertex: i32,
-    member: i32,
-    custom_type: i32,
-    mode: i32,
-    feedback_width: i32,
-    patch_location: i32,
-    plan: Plan,
+    pub(crate) storage: i32,
+    pub(crate) variable: i32,
+    pub(crate) location: i32,
+    pub(crate) component: i32,
+    pub(crate) built_in: i32,
+    pub(crate) builtin_type: i32,
+    pub(crate) length: i32,
+    pub(crate) vertex: i32,
+    pub(crate) member: i32,
+    pub(crate) custom_type: i32,
+    pub(crate) mode: i32,
+    pub(crate) feedback_width: i32,
+    pub(crate) patch_location: i32,
+    pub(crate) plan: Plan,
 }
 
-const SKIP: i32 = 0;
+pub(crate) const SKIP: i32 = 0;
 const DECLARE: i32 = 1;
-const WRAP_ARRAY: i32 = 2;
-const SPLIT: i32 = 3;
+pub(crate) const WRAP_ARRAY: i32 = 2;
+pub(crate) const SPLIT: i32 = 3;
 
 // Operand-bearing SPIR-V decorations use positive codes, flags use their
 // negation. Zero terminates the list. LDTRAM's debug name has its own opcode.
-const LDTRAM_NAME: i32 = -1;
+pub(crate) const LDTRAM_NAME: i32 = -1;
 const BUILT_IN: i32 = 11;
 const NO_PERSPECTIVE: i32 = -13;
 const FLAT: i32 = -14;
@@ -233,7 +233,7 @@ fn plan_io(state: &Interface, io: &Io, first_color: Option<i32>) -> Option<Plan>
     Some(plan)
 }
 
-fn interface(state: &Interface, rows: &mut [Io]) -> bool {
+pub(crate) fn interface(state: &Interface, rows: &mut [Io]) -> bool {
     let first_color = if state.stage == FRAGMENT && state.dual_source != 0 {
         rows.iter()
             .filter(|r| r.variable == COLOR)

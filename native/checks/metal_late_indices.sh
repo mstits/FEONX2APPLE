@@ -11,7 +11,7 @@ nvn=engine/dm/gfx/nvn
 stage="$work/dm/gfx/nvn"
 mkdir -p "$stage"
 cp "$nvn/nvn_mtl.m" "$stage/"
-for part in formats metal_ops metal_driver; do "$install" adapt "$part" "$work"; done
+for part in formats metal_ops metal_driver_pr23; do "$install" adapt "$part" "$work"; done
 unset DM_NVN_IXCLOG
 
 # Use each driver's own replay cursor. Replace only the lazy shader loads

@@ -164,7 +164,7 @@ The offline WebKit test queues a new session, then delivers messages and complet
 
 During the control-flow port, 8,192 synthetic graph constructions matched the pinned translator across 1,236,117 operations. Another 4,096 graphs with 199,879 blocks matched the structured statements, labels and jumps. The instruction comparison checked operand identity, use and assignment links and diagnostics for 75,264 Maxwell words and 1,048,576 Ampere words. These were development comparisons. The installed `ryu_spv_generator` test checks emitted SPIR-V and metadata against the pinned executable.
 
-The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
+The Rust translator runs the complete job in one arm64 process. The comparison harness checks deterministic output on repeat runs and compares reflection bytes with the pin. An independent interpreter checks synthetic SPIR-V behavior across different result IDs, temporary storage and optimized expressions. The standalone serialization test checks 256 modules against the original generator’s digest.
 
 For the [PR #20 baseline](https://github.com/mstits/FEONX2APPLE/pull/20), the M4 Max ran three sets of 200 alternating pairs after other builds finished. Each batch translated 12 shaders. Timings include process startup and exclude Metal compilation. Every SPIR-V and resource file matched.
 
@@ -184,7 +184,7 @@ cargo test --locked --release -p feo-install --test ryu_translator measure_trans
 
 For a comparison with an earlier release, point `FEO_BENCH_RUNTIME` at a trusted copy of that runtime directory. The benchmark checks the saved translator against its recorded digest and rejects the current installation as its own baseline. Set `FEO_BENCH_PER_CLASS=32` for 192 shaders per batch. The default is two per class, or 12 shaders. Each run discards two warmups, alternates launch order for 200 pairs and compares every SPIR-V and resource file. These settings apply only to the timing test.
 
-The [Metal readback test](../installer/tests/ryu_metal.rs) checks the SPIR-V and resource metadata before compiling 400 distinct compute kernels on the Mac. An independent CPU calculation predicts every word. The M4 Max wrote 46,696 words, suppressed 6,240 out-of-range writes and preserved all guard regions. All 67,330 words matched with Metal API validation enabled.
+The [Metal readback test](../installer/tests/ryu_metal.rs) runs 200 Maxwell and 200 Ampere compute programs through both the original and Rust translators. SPIRV-Cross produces Metal source for each output. The harness compares reflection bytes and dispatches both versions against a CPU calculation. On M4 Max, all 67,330 words matched with Metal API validation enabled, including 46,696 writes and 6,240 suppressed out-of-range writes.
 
 The Rust shader worker also prepares Vulkan modules before translation. Across 640 synthetic inputs, both the ordinary and material paths matched the pinned Python worker. In 224 paired calls per path during concurrent builds, median time for ordinary modules dropped from 336.52 µs to 44.04 µs. Material modules dropped from 710.85 µs to 71.40 µs. These timings cover word preparation only. Repeat the comparison with `cargo test --locked --release -p feo-install --test shader_vk -- --ignored --nocapture`.
 
@@ -276,13 +276,13 @@ During the Vulkan port, a local M4 Max comparison used the same optimized SPIRV-
 
 In PR #22 the median CPU time for a synthetic set of 128 clipped draws rose from 1,259 to 1,397 ns compared with PR #21. That 11% increase came from ten alternating pairs during other builds. The new Rust scanner reads consecutive compact and full draw records directly, including indexed draws. It charges the command budget separately for each scissor and draw. It returns control at the first unhandled record so linked lists, callbacks and state changes retain their original order.
 
-Run on an idle M4 Max after setup with the PR #22 merge commit available in local Git history.
+Run on an idle M4 Max after setup with the PR #22 and #23 merge commits available in local Git history.
 
 ```sh
 FEO_CPU=apple-m4 FEO_BENCH=1 native/checks/metal_pass.sh
 ```
 
-The test compares 3,603 scenarios before timing. It rotates the pinned renderer, the PR #21 pass with its Rust command cursor, the PR #22 Rust scanner and the current implementation. It reports missing historical baselines explicitly. Each of the 200 rounds checks output checksums and measures thread CPU time for 25,000 clipped draw sets and 2,000 sets for each of nine other command patterns. Process startup and GPU work are outside the measurement.
+The test checks 8,227 scenarios before timing. It rotates the pinned renderer, the scanners from PRs #21, #22 and #23, and the current implementation in balanced forward and reverse order. It reports unavailable baselines. Each of 200 rounds checks output checksums and measures thread CPU time for 25,000 clipped draw sets and 2,000 sets for each of nine other command patterns. Process startup and GPU work are outside the measurement.
 
 ### Commands and texture sampling
 

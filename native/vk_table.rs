@@ -484,7 +484,7 @@ unsafe extern "C" fn feo_vk_table_read(file: File, out: *mut *mut ShaderInfo, le
 // Match the midpoint selected by Darwin bsearch, including duplicate keys.
 // The caller supplies exactly 16 readable key bytes, not necessarily a NUL.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_table_find(
+pub(crate) unsafe extern "C" fn feo_vk_table_find(
     rows: *const ShaderInfo,
     len: i32,
     key: Text,
@@ -511,7 +511,7 @@ unsafe extern "C" fn feo_vk_table_find(
 // The same FILE abstraction serves disk tables and memory-backed trailers.
 // Only the trailer case transfers a backing allocation, live until fclose.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_table_load(
+pub(crate) unsafe extern "C" fn feo_vk_table_load(
     dir: Text,
     path: *mut c_char,
     capacity: usize,

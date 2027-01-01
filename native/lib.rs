@@ -57,6 +57,8 @@ mod front;
 #[cfg(feo_host_msl)]
 mod front_catalog;
 #[cfg(feo_host_msl)]
+mod front_cheats;
+#[cfg(feo_host_msl)]
 mod front_cursor;
 #[cfg(feo_host_msl)]
 mod front_devices;
@@ -116,6 +118,8 @@ mod gl_encoder;
 mod gl_fixed;
 #[cfg(feo_host_msl)]
 mod gl_framebuffer;
+#[cfg(feo_host_msl)]
+mod gl_host;
 #[cfg(feo_host_msl)]
 mod gl_lookup;
 #[cfg(feo_host_msl)]
@@ -220,6 +224,108 @@ mod metal_late_warm;
 mod metal_learning;
 #[cfg(feo_host_msl)]
 mod metal_library;
+#[cfg(feo_host_msl)]
+mod metal_m1_commit;
+#[cfg(feo_host_msl)]
+mod metal_m1_encode;
+#[cfg(feo_host_msl)]
+mod metal_m1_frame;
+#[cfg(feo_host_msl)]
+mod metal_m1_pool;
+#[cfg(feo_host_msl)]
+mod metal_m1_res;
+#[cfg(feo_host_msl)]
+mod metal_m1_snap;
+#[cfg(feo_host_msl)]
+mod metal_m1_submit;
+#[cfg(feo_host_msl)]
+mod metal_m1_upload;
+#[cfg(feo_host_msl)]
+mod metal_m2_movie;
+#[cfg(feo_host_msl)]
+mod metal_m2_pkg;
+#[cfg(feo_host_msl)]
+mod metal_m2_render;
+#[cfg(feo_host_msl)]
+mod metal_m2_resolve;
+#[cfg(feo_host_msl)]
+mod metal_m2_sparse;
+#[cfg(feo_host_msl)]
+mod metal_m2_timing;
+#[cfg(feo_host_msl)]
+mod metal_m3_align;
+#[cfg(feo_host_msl)]
+mod metal_m3_arena;
+#[cfg(feo_host_msl)]
+mod metal_m3_convert;
+#[cfg(feo_host_msl)]
+mod metal_m3_descriptor;
+#[cfg(feo_host_msl)]
+mod metal_m3_draw;
+#[cfg(feo_host_msl)]
+mod metal_m3_fetch;
+#[cfg(feo_host_msl)]
+mod metal_m3_functions;
+#[cfg(feo_host_msl)]
+mod metal_m3_handles;
+#[cfg(feo_host_msl)]
+mod metal_m3_libraries;
+#[cfg(feo_host_msl)]
+mod metal_m3_queue;
+#[cfg(feo_host_msl)]
+mod metal_m3_textures;
+#[cfg(feo_host_msl)]
+mod metal_m3_views;
+#[cfg(feo_host_msl)]
+mod metal_m4_captures;
+#[cfg(feo_host_msl)]
+mod metal_m4_compiler;
+#[cfg(feo_host_msl)]
+mod metal_m4_index;
+#[cfg(feo_host_msl)]
+mod metal_m4_pso;
+#[cfg(feo_host_msl)]
+mod metal_m4_warmup;
+#[cfg(feo_host_msl)]
+mod metal_m5;
+#[cfg(feo_host_msl)]
+mod metal_m5_bind;
+#[cfg(feo_host_msl)]
+mod metal_m5_buffers;
+#[cfg(feo_host_msl)]
+mod metal_m5_image;
+#[cfg(feo_host_msl)]
+mod metal_m5_pool;
+#[cfg(feo_host_msl)]
+mod metal_m6_depth;
+#[cfg(feo_host_msl)]
+mod metal_m6_feedback;
+#[cfg(feo_host_msl)]
+mod metal_m6_index;
+#[cfg(feo_host_msl)]
+mod metal_m6_replay;
+#[cfg(feo_host_msl)]
+mod metal_m6_targets;
+#[cfg(feo_host_msl)]
+mod metal_m7_alias;
+#[cfg(feo_host_msl)]
+mod metal_m7_clear;
+#[cfg(feo_host_msl)]
+mod metal_m7_dispatch;
+#[cfg(feo_host_msl)]
+mod metal_m7_draw;
+#[cfg(feo_host_msl)]
+mod metal_m7_exec;
+#[cfg(feo_host_msl)]
+mod metal_m8_capture;
+#[cfg(feo_host_msl)]
+mod metal_m8_fx;
+#[cfg(feo_host_msl)]
+mod metal_m8_link;
+#[cfg(feo_host_msl)]
+mod metal_m8_present;
+#[cfg(feo_host_msl)]
+mod metal_m8_snap;
 #[cfg(feo_host_msl)]
 mod metal_manifest;
 #[cfg(feo_host_msl)]
@@ -429,17 +535,25 @@ mod vk_cmd;
 #[cfg(feo_host_msl)]
 mod vk_desc;
 #[cfg(feo_host_msl)]
+mod vk_device;
+#[cfg(feo_host_msl)]
 mod vk_draw;
+#[cfg(feo_host_msl)]
+mod vk_encode;
 #[cfg(feo_host_msl)]
 mod vk_fan;
 #[cfg(feo_host_msl)]
 mod vk_format;
+#[cfg(feo_host_msl)]
+mod vk_host;
 #[cfg(feo_host_msl)]
 mod vk_image;
 #[cfg(feo_host_msl)]
 mod vk_lookup;
 #[cfg(feo_host_msl)]
 mod vk_memory;
+#[cfg(feo_host_msl)]
+mod vk_metal;
 #[cfg(feo_host_msl)]
 mod vk_msl;
 #[cfg(feo_host_msl)]
@@ -452,6 +566,8 @@ mod vk_prepare;
 mod vk_record;
 #[cfg(feo_host_msl)]
 mod vk_replay;
+#[cfg(feo_host_msl)]
+mod vk_services;
 #[cfg(feo_host_msl)]
 mod vk_shader;
 #[cfg(feo_host_msl)]

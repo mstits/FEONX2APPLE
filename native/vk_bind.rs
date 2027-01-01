@@ -133,16 +133,16 @@ struct BoundSet {
 }
 
 #[repr(C)]
-struct Argument {
+pub(crate) struct Argument {
     slot: u8,
     set: u8,
     encoder: Id,
     source: *const Set,
     generation: u64,
     encoder_id: u64,
-    serial: u64,
-    buffer: Id,
-    offset: usize,
+    pub(crate) serial: u64,
+    pub(crate) buffer: Id,
+    pub(crate) offset: usize,
     keep: Id,
     resources: [*mut Id; 2],
     counts: [u32; 2],

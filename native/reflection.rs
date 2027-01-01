@@ -1288,6 +1288,45 @@ fn position(expr: Value<'_>, dst: &mut Position) -> bool {
     true
 }
 
+// NvShader's ordinary initializer reserves reusable storage for synthetic
+// and manually built shaders. Compact shaders let the JSON reader allocate
+// exactly the arrays they need. The renderer zeroes all ivars before init.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn feo_m3_shader_init(r: &mut Reflection) {
+    unsafe {
+        r.b = calloc(255, size_of::<Binding>()).cast();
+        if !r.b.is_null() {
+            r.b_cap = 255;
+        }
+        r.bf = calloc(1, size_of::<Fetch>()).cast();
+        if let Some(fetch) = r.bf.as_mut() {
+            r.bf_owned = 1;
+            fetch.uv.fill(-1);
+            fetch.affine.fill(-1);
+        }
+        r.gptr = calloc(64, size_of::<Source>()).cast();
+        if !r.gptr.is_null() {
+            r.gptr_cap = 64;
+        }
+    }
+}
+
+// The caller holds a live reflection with nb bindings. Each argument slot
+// is one GPU address, including the implicit element of a scalar binding.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn feo_m3_shader_arguments(r: &Reflection) -> usize {
+    if r.nb <= 0 {
+        return 0;
+    }
+    let bindings = unsafe { std::slice::from_raw_parts(r.b, r.nb as usize) };
+    bindings
+        .iter()
+        .map(|b| usize::from(b.aid) + usize::from(b.n.max(1)))
+        .max()
+        .unwrap_or_default()
+        * size_of::<u64>()
+}
+
 /// # Safety
 /// The caller borrows an immutable Foundation JSON graph for this call, a fresh
 /// writable nvn_refl and an optional disjoint error buffer of the stated size.

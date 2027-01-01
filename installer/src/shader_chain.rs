@@ -3,7 +3,23 @@
 use anyhow::{Context, Result, ensure};
 
 pub(crate) fn adapt(script: &mut String) -> Result<()> {
+    let projects = "'tools/dmsh_xlate/Program.cs', 'tools/dmsh_xlate/dmsh_xlate.csproj'";
+    ensure!(
+        script.matches(projects).count() == 1,
+        "Unexpected translator inventory"
+    );
+    *script = script.replace(projects, "'tools/dmsh_xlate/inputs.sha256'");
     for (start, end, body) in [
+        (
+            "# This target-specific lowering",
+            "FILES += ['tools/' + f for f in ('dmsh_rt.py'",
+            "",
+        ),
+        (
+            "FILES += ['../third_party/ryujinx/src/Ryujinx.Graphics.Shader/'",
+            "FILES += ['../mac/min_os.mk']",
+            "",
+        ),
         (
             "def version():",
             "def code_form(",
@@ -54,7 +70,7 @@ def write_stamp(lib, game_id, digest):
 "#,
         ),
         (
-            "def xlate_source_files(",
+            "XLATE_RYU_SUFFIXES = ",
             "def header_text(",
             r#"def xlate_source_files(gfx_dir=None):
     gfx = os.fsdecode(Path(GFX if gfx_dir is None else gfx_dir))

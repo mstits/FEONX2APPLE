@@ -48,6 +48,18 @@ const PINS: &[(&str, &str)] = &[
         "ec96f0b282a3f27c200ded3b4f09087dcf20f3e160bd37519f7a89f28c513334",
     ),
     (
+        "gfx/gl/hle_gl.m",
+        "46d694ba54facf698ad8760849125ee229cb2176ed15fdb35885d6473a8b3729",
+    ),
+    (
+        "gfx/gl/hle_gl_teardown.inc",
+        "ccd3087eab2319b26cf0711aaa06ffdd67c187bdd5b2e825db2a58c4e99ce0db",
+    ),
+    (
+        "gfx/gl/gl_aliases.h",
+        "42f1c81d1adbe06cabb990ba9b33615c1ffa86fe94e8b288f02f55cf36840470",
+    ),
+    (
         "gfx/vk/hle_vk.m",
         "090eb43be743482734ef0964c9203447a977b367dd227098ac72a960b2026dbd",
     ),
@@ -1244,8 +1256,12 @@ fn build_tools(tree: &Path, cpu: &str) -> Result<()> {
     if !flags.is_empty() {
         flags.push("\x1f");
     }
-    flags.push(format!("-Ctarget-cpu={cpu}"));
+    flags.push(format!(
+        "-Ctarget-cpu={cpu}\x1f-Clink-arg=-Wl,-reproducible"
+    ));
     run(Command::new("cargo")
+        .env("FEONX_XLATE_SOURCE_SHA", translator::source_id())
+        .env("ZERO_AR_DATE", "1")
         .env("MACOSX_DEPLOYMENT_TARGET", "26.6")
         .env("CARGO_ENCODED_RUSTFLAGS", flags)
         .args([
@@ -1263,6 +1279,8 @@ fn build_tools(tree: &Path, cpu: &str) -> Result<()> {
             "feo-pack",
             "-p",
             "feo-shader",
+            "-p",
+            "feo-ryu",
         ]))?;
     let outputs = Path::new("target").join(TARGET).join("runtime");
     for name in [
@@ -1273,7 +1291,7 @@ fn build_tools(tree: &Path, cpu: &str) -> Result<()> {
     ] {
         fs::copy(outputs.join(name), folder.join(name))?;
     }
-    Ok(())
+    translator::install(tree, &outputs.join("dmsh_xlate"))
 }
 pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
     let host = tree.join("dm/host");
@@ -1284,21 +1302,7 @@ pub fn prepare(tree: &Path, cpu: &str) -> Result<()> {
         adapt(tree, unit).with_context(|| format!("Adapting {unit}"))?;
     }
     patch_packer(tree)?;
-    // The runtime tools write dm/mac, while NativeAOT builds the translator
-    // in its own staging directory. Both must finish before sealing the chain.
-    if cpu == "apple-m4" && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 12) {
-        std::thread::scope(|scope| -> Result<()> {
-            let tools = scope.spawn(|| build_tools(tree, cpu));
-            let translator = translator::apply(tree, cpu);
-            tools
-                .join()
-                .map_err(|_| anyhow::anyhow!("Runtime tool build panicked"))??;
-            translator
-        })?;
-    } else {
-        build_tools(tree, cpu)?;
-        translator::apply(tree, cpu)?;
-    }
+    build_tools(tree, cpu)?;
     shader::apply(tree)?;
     redirect(
         &host.join("front_mac_present.h"),
@@ -1397,6 +1401,7 @@ _Static_assert(sizeof(s2_report)==40 && sizeof(s2_cal)==32 && sizeof(s2_dev)==12
     let lib = host.join("libfeo.a");
     run(Command::new("rustc")
         .env("FEO_MSL_TABLE", &table)
+        .env("FEO_VK_MSL", tree.join("dm/gfx/vk"))
         .env("FEO_ARM32_BRIDGES", host.join("gen/arm32_bridges_gen.rs"))
         .env("FEO_SHADER_CHAIN", &chain[1])
         .env("FEO_WEB_SHIM", web_shim)

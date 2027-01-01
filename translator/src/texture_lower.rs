@@ -34,46 +34,46 @@ const SPLIT: u32 = 5;
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Sample {
-    ty: u32,
-    flags: u32,
-    index: u32,
-    sources: u32,
-    dests: u32,
-    constants: u32,
-    facts: u32,
-    precision: u32,
-    format: u32,
-    plan: Plan,
+    pub(crate) ty: u32,
+    pub(crate) flags: u32,
+    pub(crate) index: u32,
+    pub(crate) sources: u32,
+    pub(crate) dests: u32,
+    pub(crate) constants: u32,
+    pub(crate) facts: u32,
+    pub(crate) precision: u32,
+    pub(crate) format: u32,
+    pub(crate) plan: Plan,
 }
 
 #[repr(C)]
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
-struct Plan {
-    dims: u32,
-    handles: u32,
-    normalize: u32,
-    bias: u32,
-    bias_scale: u32,
-    snorm: u32,
-    mode: u32,
-    first: u32,
-    remove: u32,
-    offsets: u32,
-    replay: u32,
+pub(crate) struct Plan {
+    pub(crate) dims: u32,
+    pub(crate) handles: u32,
+    pub(crate) normalize: u32,
+    pub(crate) bias: u32,
+    pub(crate) bias_scale: u32,
+    pub(crate) snorm: u32,
+    pub(crate) mode: u32,
+    pub(crate) first: u32,
+    pub(crate) remove: u32,
+    pub(crate) offsets: u32,
+    pub(crate) replay: u32,
 }
 
 // Preserve the exception category from the pinned IR walker when a
 // malformed instruction reaches lowering. These follow the five modes.
 #[derive(Debug)]
 #[repr(u32)]
-enum Fault {
+pub(crate) enum Fault {
     Sampler = 6,
     Bounds,
     Overflow,
     Missing,
 }
 
-fn lower(s: &Sample) -> Result<Plan, Fault> {
+pub(crate) fn lower(s: &Sample) -> Result<Plan, Fault> {
     let flag = |f| s.flags & f != 0;
     let has = |f| s.facts & f != 0;
     let base = s.ty & 255;

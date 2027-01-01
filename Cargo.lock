@@ -209,6 +209,12 @@ dependencies = [
 [[package]]
 name = "feo-ryu"
 version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
 
 [[package]]
 name = "feo-shader"
@@ -217,6 +223,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "libc",
+ "lz4_flex",
  "memchr",
  "regex",
  "ruzstd",

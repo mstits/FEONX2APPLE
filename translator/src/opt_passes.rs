@@ -27,33 +27,33 @@ const NEED_SUCCESSORS: i32 = -2;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Link {
-    dom: Id,
-    prev: Id,
-    next: Id,
-    branch: Id,
+    pub(crate) dom: Id,
+    pub(crate) prev: Id,
+    pub(crate) next: Id,
+    pub(crate) branch: Id,
     // Last instruction and its condition in the sole predecessor.
-    inst: i32,
-    condition: Id,
+    pub(crate) inst: i32,
+    pub(crate) condition: Id,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Definition {
-    kind: i32,
-    value: i32,
-    producer: Id,
-    inst: i32,
-    storage: i32,
-    merge: Id,
-    first: u32,
-    count: u32,
+    pub(crate) kind: i32,
+    pub(crate) value: i32,
+    pub(crate) producer: Id,
+    pub(crate) inst: i32,
+    pub(crate) storage: i32,
+    pub(crate) merge: Id,
+    pub(crate) first: u32,
+    pub(crate) count: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Input {
-    block: Id,
-    value: Id,
+    pub(crate) block: Id,
+    pub(crate) value: Id,
 }
 
 const _: () = {

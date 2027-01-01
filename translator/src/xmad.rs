@@ -20,18 +20,18 @@ const NONE: i32 = -1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Def {
-    inst: i32,
-    a: i32,
-    b: i32,
+    pub(crate) inst: i32,
+    pub(crate) a: i32,
+    pub(crate) b: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Edit {
-    dest: i32,
-    x: i32,
-    y: i32,
-    addend: i32,
+    pub(crate) dest: i32,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) addend: i32,
 }
 
 #[derive(PartialEq)]
@@ -136,7 +136,7 @@ impl Graph<'_> {
     }
 }
 
-fn plan(rows: &mut [Def], roots: &mut [Edit]) -> i32 {
+pub(crate) fn plan(rows: &mut [Def], roots: &mut [Edit]) -> i32 {
     let count = rows.len() - roots.len();
     let valid = |id: i32| (id as usize) < count;
     if rows[..count].iter().any(|d| match d.inst {

@@ -98,7 +98,7 @@ fn binary(inst: usize, x: Input, y: Input) -> Action {
     }
 }
 
-fn compile(bank: usize, inst: usize, row: &mut [u8; WIDTH]) {
+pub(crate) fn compile(bank: usize, inst: usize, row: &mut [u8; WIDTH]) {
     use Action::{CopyInner, CopyY, CopyZ, Keep, NotNan, OrderedFalse, Swap};
     if bank != 0 {
         let action = match inst {

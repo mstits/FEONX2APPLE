@@ -85,6 +85,12 @@ def probe_tools(i):
         write(gfx/name, bytes([j,i]) * (2**(i%16)))
     os.environ.update(XLATE_DEBUG=str(i%3), XLATE_REDUCED=str(i%2), DMSH_SCONST='λ'+str(i))
     version = chain.version()
+    import hashlib
+    stamp = xlate / 'inputs.sha256'
+    write(stamp, (hashlib.sha256(bytes([i]) * (i+1)).hexdigest() + '\n').encode())
+    if not installed:
+        # Use the pinned hashing implementation with the new single-file inventory.
+        chain.xlate_source_files = lambda gfx: [stamp]
     if i:
         for j,name in enumerate(['A/x.cs', 'A.glsl', 'A-.csproj', '.ignore.cs', 'bin/B.cs', 'a/obj/o.props',
                                  'a/.hide/C.cs', 'A.S', 'Sub/λ.props', 'Sub/β.glsl', 'Sub/β.glsl.bak']):

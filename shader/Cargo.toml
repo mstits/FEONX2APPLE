@@ -14,6 +14,7 @@ anyhow = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 memchr = "2"
 libc = "0.2"
+lz4_flex = { version = "1.0.1", default-features = false, features = ["std"] }
 regex = "1"
 serde_json = { version = "1", features = ["raw_value"] }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }

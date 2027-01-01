@@ -56,7 +56,7 @@ fn offsets(dst: &mut [i32], usage: [i32; 3], fixed: bool) -> i32 {
     next as i32
 }
 
-fn reservations(data: &mut [i32]) -> Option<()> {
+pub(crate) fn reservations(data: &mut [i32]) -> Option<()> {
     let (header, maps) = data.split_first_chunk_mut::<HEADER>()?;
     let [tfe, vertex, input_mode, ..] = *header;
     let input_usage = [header[3], header[4], header[5]];
@@ -140,7 +140,7 @@ struct Uses {
 
 // Inspect all functions together. A descriptor array already consumes its
 // first operand as an index. Only a single texture can acquire a layer here.
-fn unify(rows: &mut [Row]) {
+pub(crate) fn unify(rows: &mut [Row]) {
     let mut groups: HashMap<(i32, i32), Uses> = HashMap::new();
     for row in rows.iter_mut() {
         let [set, binding, ty, inst, flags, length] = *row;
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn feo_ryu_unify_arrays(data: *mut i32, count: i32) -> i32
     0
 }
 
-fn descriptors(rows: &mut [Row], storage: bool, written: u32, bounded: u32) -> i32 {
+pub(crate) fn descriptors(rows: &mut [Row], storage: bool, written: u32, bounded: u32) -> i32 {
     let mut count = 0;
     for index in 0..rows.len() {
         let [set, binding, slot, key, used, _] = rows[index];

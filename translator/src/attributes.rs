@@ -87,13 +87,13 @@ const RANGES: &[(usize, usize, Io, u8, u8)] = {
 // keeps the original variable for diagnostics and has StorageKind.None.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Entry {
-    variable: u8,
-    storage: u8,
+pub(crate) struct Entry {
+    pub(crate) variable: u8,
+    pub(crate) storage: u8,
     host_check: u8,
-    shape: u8,
-    location: u8,
-    index: u8,
+    pub(crate) shape: u8,
+    pub(crate) location: u8,
+    pub(crate) index: u8,
 }
 
 const EMPTY: Entry = Entry {
@@ -166,6 +166,23 @@ const fn build() -> [Entry; ROWS] {
 
 static TABLE: [Entry; ROWS] = build();
 
+/// Select a stage and direction before indexing the ordinary or patch words.
+/// An unknown stage has the same empty access mask as compute.
+pub(crate) fn lookup(stage: i32, offset: i32, output: bool, patch: bool) -> Entry {
+    let offset = offset as usize;
+    let limit = if patch { WORDS * 4 - PATCH } else { PATCH };
+    if offset >= limit || !offset.is_multiple_of(4) {
+        return EMPTY;
+    }
+    let group = if (stage as usize) < STAGES {
+        stage as usize * 2 + usize::from(output)
+    } else {
+        0
+    };
+    let base = if patch { PATCH } else { 0 };
+    TABLE[group * WORDS + (base + offset) / 4]
+}
+
 /// Initialize the managed attribute table once. Each stage has an input
 /// and an output group, each containing ordinary words then patch words.
 ///
@@ -195,7 +212,7 @@ pub struct Layout {
     patch_slots: [i8; 32],
 }
 
-fn slots(used: u32, fixed: bool) -> [i8; 32] {
+pub(crate) fn slots(used: u32, fixed: bool) -> [i8; 32] {
     let mut free = !used;
     let mut last = -1;
     std::array::from_fn(|_| {

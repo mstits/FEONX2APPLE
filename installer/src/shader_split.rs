@@ -21,15 +21,30 @@ pub(crate) fn adapt(script: &mut String) -> Result<()> {
     crate::split_scan::adapt(script)?;
     crate::split_aplib::adapt(script)?;
     crate::split_archives::adapt(script)?;
+    crate::split_bnd::adapt(script)?;
+    crate::split_decomp::adapt(script)?;
     crate::split_effects::adapt(script)?;
+    crate::split_falcom::adapt(script)?;
+    crate::split_godot::adapt(script)?;
     crate::split_loose::adapt(script)?;
     crate::split_lzx::adapt(script)?;
+    crate::split_mt::adapt(script)?;
     crate::split_networks::adapt(script)?;
+    crate::split_nlg::adapt(script)?;
     crate::split_nvn::adapt(script)?;
+    crate::split_package::adapt(script)?;
+    crate::split_phyre::adapt(script)?;
     crate::split_programs::adapt(script)?;
+    crate::split_noire::adapt(script)?;
     crate::split_rdhs::adapt(script)?;
+    crate::split_bsa::adapt(script)?;
+    crate::split_retro::adapt(script)?;
     crate::split_snows::adapt(script)?;
     crate::split_snvn::adapt(script)?;
+    crate::split_sources::adapt(script)?;
+    crate::split_ue3::adapt(script)?;
+    crate::split_unity::adapt(script)?;
+    crate::split_unreal::adapt(script)?;
     section(
         script,
         "def pixel_input_cover(shaders):",

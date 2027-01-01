@@ -4,9 +4,8 @@
 //! TextureUsageFlags.cs. Copyright (c) Ryujinx Team and Contributors and
 //! Copyright (c) 2026 seedds.
 //!
-//! Plan all descriptors in emission order. The managed emitter owns the
-//! instruction pool and dictionaries, whose keys use the original set even
-//! when the API requires zero in the DescriptorSet decoration.
+//! Plan all descriptors in emission order. The backend indexes declarations
+//! by the original set even when the API requires zero in DescriptorSet.
 
 const FORMATS: [[i32; 2]; 40] = crate::spirv_types::images();
 const VULKAN: i32 = 1;
@@ -15,50 +14,50 @@ const IMAGE_COHERENT: i32 = 1 << 3;
 
 const CONSTANT: i32 = 0;
 const STORAGE: i32 = 1;
-const TEXTURE: i32 = 2;
-const IMAGE: i32 = 3;
+pub(crate) const TEXTURE: i32 = 2;
+pub(crate) const IMAGE: i32 = 3;
 
 // Negative selections preserve the original failure point during emission.
 // A malformed image following valid samplers must not abort the batch early.
 const INVALID_SAMPLER: i32 = -1;
 const INVALID_IMAGE: i32 = -2;
-const INVALID_FORMAT: i32 = -3;
-const SAMPLER: i32 = 1;
-const COMBINED: i32 = 2;
+pub(crate) const INVALID_FORMAT: i32 = -3;
+pub(crate) const SAMPLER: i32 = 1;
+pub(crate) const COMBINED: i32 = 2;
 const SEPARATE: i32 = 3;
-const STORAGE_IMAGE: i32 = 4;
+pub(crate) const STORAGE_IMAGE: i32 = 4;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(C)]
-struct Plan {
-    set: i32,
-    block: i32,
-    coherent: i32,
-    selection: i32,
-    array: i32,
-    extended_formats: i32,
-    component: i32,
-    dimension: i32,
-    depth: i32,
-    arrayed: i32,
-    multisample: i32,
-    sampled: i32,
-    format: i32,
+pub(crate) struct Plan {
+    pub(crate) set: i32,
+    pub(crate) block: i32,
+    pub(crate) coherent: i32,
+    pub(crate) selection: i32,
+    pub(crate) array: i32,
+    pub(crate) extended_formats: i32,
+    pub(crate) component: i32,
+    pub(crate) dimension: i32,
+    pub(crate) depth: i32,
+    pub(crate) arrayed: i32,
+    pub(crate) multisample: i32,
+    pub(crate) sampled: i32,
+    pub(crate) format: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(C)]
 pub struct Descriptor {
-    kind: i32,
-    set: i32,
+    pub(crate) kind: i32,
+    pub(crate) set: i32,
     // Storage buffers carry membership of CoherentStorageBuffers.
     // Textures and images carry the complete TextureUsageFlags instead.
-    flags: i32,
-    sampler: i32,
-    format: i32,
-    length: i32,
-    separate: i32,
-    plan: Plan,
+    pub(crate) flags: i32,
+    pub(crate) sampler: i32,
+    pub(crate) format: i32,
+    pub(crate) length: i32,
+    pub(crate) separate: i32,
+    pub(crate) plan: Plan,
 }
 
 fn texture_plan(row: &Descriptor, plan: &mut Plan, need_extended: &mut bool) {
@@ -122,7 +121,7 @@ fn texture_plan(row: &Descriptor, plan: &mut Plan, need_extended: &mut bool) {
     }
 }
 
-fn plan_resources(rows: &mut [Descriptor], api: i32, metal_atomics: bool) {
+pub(crate) fn plan_resources(rows: &mut [Descriptor], api: i32, metal_atomics: bool) {
     let mut need_extended = metal_atomics;
     for row in rows {
         let mut plan = Plan {

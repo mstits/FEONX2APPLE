@@ -244,6 +244,9 @@ static void run(int i) {
     printf("hidden %d\n", test_flags());
 }
 int main(void) {
+    // The first Metal device can be created before front_run.
+    assert(getenv("MTL_HUD_ENABLED") && !strcmp(getenv("MTL_HUD_ENABLED"), "1"));
+    assert(getenv("DM_HUD_PER_LAYER") && !strcmp(getenv("DM_HUD_PER_LAYER"), "1"));
     for (int i = 0; i < 625; i++) {
         @autoreleasepool { run(i); }
         assert(!lastBadge && !lastLabel);

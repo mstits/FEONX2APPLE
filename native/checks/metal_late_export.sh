@@ -9,7 +9,7 @@ src=engine/dm/gfx/nvn/nvn_mtl.m
 stage="$work/dm/gfx/nvn/nvn_mtl.m"
 mkdir -p "$(dirname "$stage")"
 cp "$src" "$stage"
-for part in formats metal_ops metal_driver; do
+for part in formats metal_ops metal_driver_pr23; do
     "${FEO_INSTALL:-target/release/feo-install}" adapt "$part" "$work"
 done
 

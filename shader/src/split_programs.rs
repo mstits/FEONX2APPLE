@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 const MAGIC: &[u8; 4] = b"\x91\x68\x86\x19";
 
 /// Total length, section count, header offset, section stride.
-fn layout(d: &[u8], h: usize) -> [usize; 4] {
+pub(crate) fn layout(d: &[u8], h: usize) -> [usize; 4] {
     let header = d.get(h..).unwrap_or_default();
     if header.len() >= 0x68 && word(header, 0x30) == 0xc9 && word(header, 0x44) == 0 {
         [word(header, 0x5c), word(header, 0x64), 0xa8, 0x98]

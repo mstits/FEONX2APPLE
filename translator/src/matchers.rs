@@ -8,7 +8,7 @@ use std::collections::HashMap;
 // Every node in the source tree is a root or feeds a later node. Expanding
 // even shared operands separately, the largest pattern (FSI end) has 19
 // nodes. The bridge omits longer functions before copying any opcodes.
-const MAX_NODES: usize = 19;
+pub(crate) const MAX_NODES: usize = 19;
 const UNUSED: u8 = 1;
 const BEGIN: u8 = 2;
 const END: u8 = 3;
@@ -16,23 +16,23 @@ const END: u8 = 3;
 #[derive(Default, Clone, Copy)]
 #[repr(C)]
 pub struct Function {
-    address: u64,
-    target: u64,
-    end: i32,
-    main: u8,
-    generated: u8,
-    first_call: u8,
-    result: u8,
+    pub(crate) address: u64,
+    pub(crate) target: u64,
+    pub(crate) end: i32,
+    pub(crate) main: u8,
+    pub(crate) generated: u8,
+    pub(crate) first_call: u8,
+    pub(crate) result: u8,
 }
 
 #[derive(Default, Clone, Copy)]
 #[repr(C)]
 pub struct Instruction {
-    raw: u64,
-    address: u64,
-    props: u16,
-    name: u8,
-    label: u8,
+    pub(crate) raw: u64,
+    pub(crate) address: u64,
+    pub(crate) props: u16,
+    pub(crate) name: u8,
+    pub(crate) label: u8,
 }
 
 // Decoders/InstProps.cs
@@ -372,7 +372,7 @@ fn identify(ops: &[Instruction]) -> Option<Helper> {
     }
 }
 
-fn classify(functions: &mut [Function], rows: &[Instruction]) -> i32 {
+pub(crate) fn classify(functions: &mut [Function], rows: &[Instruction]) -> i32 {
     let mut address = None;
     let mut warps = HashMap::new();
     let mut callers = Vec::new();

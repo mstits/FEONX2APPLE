@@ -119,6 +119,20 @@ fn create(dest: &Path, data: &[u8], mode: u32) -> Result<()> {
 }
 
 fn mac_input(name: &str) -> bool {
+    // The Rust translator replaces both the managed build and the upstream
+    // executable. Preserve the original licensing and attribution files.
+    if let Some(file) = name.strip_prefix("dm/third_party/ryujinx/") {
+        return matches!(
+            file,
+            "LICENSE.txt" | "README.md" | "src/Spv.Generator/LICENSE"
+        );
+    }
+    if name.starts_with("dm/gfx/tools/dmsh_xlate/")
+        || name == "dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate"
+        || name == "dm/tools/native_tools.sh"
+    {
+        return false;
+    }
     if name.starts_with("dm/ios/") {
         // Mac GL and Vulkan tools import this module. Its bytes also
         // participate in the shader chain ID checked by the host.
@@ -322,6 +336,12 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let tree = temp.path();
         let omitted = [
+            "dm/gfx/tools/dmsh_xlate/Program.cs",
+            "dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj",
+            "dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate",
+            "dm/third_party/ryujinx/src/Test.cs",
+            "dm/third_party/ryujinx/Directory.Build.props",
+            "dm/tools/native_tools.sh",
             "dm/mac/Launcher.swift",
             "dm/mac/launcher.c",
             "dm/mac/pack_app.py",
@@ -353,6 +373,9 @@ mod tests {
             "scripts/push_romfs.sh",
         ];
         let kept = [
+            "dm/gfx/tools/dmsh_xlate_bin/THIRD-PARTY-NOTICES.txt",
+            "dm/third_party/ryujinx/LICENSE.txt",
+            "dm/third_party/ryujinx/src/Spv.Generator/LICENSE",
             "dm/fork_patches.txt",
             "dm/gfx/tools/dmsh_ampere.py",
             "dm/host/audio_input_mac.m",
@@ -381,7 +404,9 @@ mod tests {
             concat!(
                 ".engine-id\n.upstream-date\n.upstream-ref\ndm/fork_patches.txt\n",
                 "dm/gfx/tools/dmsh_ampere.py\n",
+                "dm/gfx/tools/dmsh_xlate_bin/THIRD-PARTY-NOTICES.txt\n",
                 "dm/host/audio_input_mac.m\ndm/ios/tools/ios_metal.py\ndm/mac/min_os.mk\n",
+                "dm/third_party/ryujinx/LICENSE.txt\ndm/third_party/ryujinx/src/Spv.Generator/LICENSE\n",
                 "dm/tools/nx_extract_bin/THIRD-PARTY-NOTICES.txt\n",
                 "scripts/build_ipa_from_nsp.py\n"
             )

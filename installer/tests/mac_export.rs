@@ -33,7 +33,8 @@ fn unwanted(path: &str) -> bool {
         };
         matches!(
             ext.to_ascii_lowercase().as_str(),
-            "swift"
+            "cs" | "csproj"
+                | "swift"
                 | "swiftmodule"
                 | "ipa"
                 | "app"

@@ -27,17 +27,17 @@ const STORE_RESOLVE: usize = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Extent {
-    width: u32,
-    height: u32,
+pub(crate) struct Extent {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rect {
-    x: i32,
-    y: i32,
-    size: Extent,
+pub(crate) struct Rect {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) size: Extent,
 }
 
 impl Rect {
@@ -59,7 +59,12 @@ impl Rect {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_pass_clip(rect: Rect, w: u32, h: u32, out: *mut [usize; 4]) -> i32 {
+pub(crate) unsafe extern "C" fn feo_vk_pass_clip(
+    rect: Rect,
+    w: u32,
+    h: u32,
+    out: *mut [usize; 4],
+) -> i32 {
     let (x, y) = (rect.x.max(0) as i64, rect.y.max(0) as i64);
     let (right, bottom) = rect.end();
     let (width, height) = (right.min(w as i64) - x, bottom.min(h as i64) - y);
@@ -71,7 +76,7 @@ unsafe extern "C" fn feo_vk_pass_clip(rect: Rect, w: u32, h: u32, out: *mut [usi
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn feo_vk_pass_keep(action: usize) -> usize {
+pub(crate) extern "C" fn feo_vk_pass_keep(action: usize) -> usize {
     // A split encoder can still be the last one if the pass never draws again.
     match action {
         RESOLVE | STORE_RESOLVE => STORE_RESOLVE,
@@ -249,30 +254,30 @@ struct Rendering {
 }
 
 #[repr(C)]
-struct Slot {
-    texture: Handle,
-    resolve: Handle,
-    clear: *const Clear,
-    filter: u32,
-    deferred: u32,
+pub(crate) struct Slot {
+    pub(crate) texture: Handle,
+    pub(crate) resolve: Handle,
+    pub(crate) clear: *const Clear,
+    pub(crate) filter: u32,
+    pub(crate) deferred: u32,
 }
 
 #[repr(C)]
-struct Partial {
-    aspects: u32,
-    index: u32,
-    value: Clear,
+pub(crate) struct Partial {
+    pub(crate) aspects: u32,
+    pub(crate) index: u32,
+    pub(crate) value: Clear,
 }
 
 #[repr(C)]
-struct Plan {
-    slots: [Slot; 10],
-    mask: u32,
-    explicit_size: u32,
-    array_length: u32,
-    unsupported: u32,
-    count: u32,
-    clears: [Partial; 10],
+pub(crate) struct Plan {
+    pub(crate) slots: [Slot; 10],
+    pub(crate) mask: u32,
+    pub(crate) explicit_size: u32,
+    pub(crate) array_length: u32,
+    pub(crate) unsupported: u32,
+    pub(crate) count: u32,
+    pub(crate) clears: [Partial; 10],
 }
 
 fn store(op: u32, full: bool) -> usize {

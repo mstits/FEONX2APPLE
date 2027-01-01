@@ -17,41 +17,41 @@ const OFFSET: u32 = 64;
 const OFFSETS: u32 = 128;
 const ROW_WRAP: u32 = 512;
 
-// Indices into the per-invocation managed instruction slots. A zero nibble
+// Indices into the per-invocation instruction slots. A zero nibble
 // terminates an order. The first slot to be read occupies the lowest bits.
-const DREF: u8 = 1;
-const DX: u8 = 2;
-const DY: u8 = 3;
-const SAMPLE: u8 = 4;
-const LEVEL: u8 = 5;
-const OFFSET_0: u8 = 6;
-const BIAS: u8 = 10;
-const COMPONENT: u8 = 11;
-const ZERO: u8 = 12;
-const QUAD: u8 = 13;
+pub(crate) const DREF: u8 = 1;
+pub(crate) const DX: u8 = 2;
+pub(crate) const DY: u8 = 3;
+pub(crate) const SAMPLE: u8 = 4;
+pub(crate) const LEVEL: u8 = 5;
+pub(crate) const OFFSET_0: u8 = 6;
+pub(crate) const BIAS: u8 = 10;
+pub(crate) const COMPONENT: u8 = 11;
+pub(crate) const ZERO: u8 = 12;
+pub(crate) const QUAD: u8 = 13;
 
-// Coordinate and result actions for the managed instruction pool.
-const VECTOR: u8 = 1;
-const BIAS_BUFFER: u8 = 2;
-const WRAP: u8 = 4;
-const SPLIT_GATHER: u8 = 8;
-const CONFLICTING_OFFSETS: u8 = 16;
+// Coordinate and result actions for the SPIR-V emitter.
+pub(crate) const VECTOR: u8 = 1;
+pub(crate) const BIAS_BUFFER: u8 = 2;
+pub(crate) const WRAP: u8 = 4;
+pub(crate) const SPLIT_GATHER: u8 = 8;
+pub(crate) const CONFLICTING_OFFSETS: u8 = 16;
 
 #[repr(C)]
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SamplePlan {
-    sources: u64,
-    constant_order: u32,
-    dynamic_order: u32,
-    opcode: u8,
-    dimensions: u8,
-    width: u8,
-    scalar: u8,
-    actions: u8,
-    extra: u8,
-    constant_mask: u8,
-    dynamic_mask: u8,
-    cache_tag: u8,
+    pub(crate) sources: u64,
+    pub(crate) constant_order: u32,
+    pub(crate) dynamic_order: u32,
+    pub(crate) opcode: u8,
+    pub(crate) dimensions: u8,
+    pub(crate) width: u8,
+    pub(crate) scalar: u8,
+    pub(crate) actions: u8,
+    pub(crate) extra: u8,
+    pub(crate) constant_mask: u8,
+    pub(crate) dynamic_mask: u8,
+    pub(crate) cache_tag: u8,
 }
 
 const _: () = assert!(size_of::<SamplePlan>() == 32);
@@ -81,7 +81,7 @@ impl Operands {
     }
 }
 
-fn sample(sampler: u32, flags: u32, fragment: bool) -> Option<SamplePlan> {
+pub(crate) fn sample(sampler: u32, flags: u32, fragment: bool) -> Option<SamplePlan> {
     let dim = dimensions(sampler, false);
     if dim == 0 {
         return None;
@@ -180,8 +180,8 @@ fn sample(sampler: u32, flags: u32, fragment: bool) -> Option<SamplePlan> {
         read(COMPONENT);
     }
 
-    // Only the managed source evaluation knows which offsets become
-    // OpConstant. Prepare both encodings so no second native call is needed.
+    // Only source evaluation knows which offsets become OpConstant.
+    // Prepare both encodings so the emitter can select after evaluation.
     let operands = |constant: bool| {
         let mut ids = Operands::default();
         if force_level {
@@ -224,7 +224,7 @@ fn sample(sampler: u32, flags: u32, fragment: bool) -> Option<SamplePlan> {
 
 /// # Safety
 /// A valid, aligned output pointer must provide space for one writable plan.
-/// The managed caller supplies its record size to check the native ABI.
+/// The caller supplies its record size to check the native ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn feo_ryu_spv_sample(
     sampler: u32,
@@ -272,7 +272,7 @@ pub extern "C" fn feo_ryu_spv_query(sampler: u32, index: i32, samples: i32) -> u
 }
 
 // A nonnegative result names the children that must themselves be proven
-// non-NaN. The AST stays in managed memory. Unknown limits arrive as NaN.
+// non-NaN. Unknown limits arrive as NaN.
 #[unsafe(no_mangle)]
 pub extern "C" fn feo_ryu_spv_proof(instruction: u32, lo: u32, hi: u32) -> i32 {
     match instruction {
