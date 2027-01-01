@@ -7,7 +7,8 @@
 //! are decoded before execution, so unsupported forms must be recorded here
 //! and diagnosed only if the corresponding emitter is reached.
 
-use crate::emit_memory;
+use crate::amp_mem_more::{self, Action, Global};
+use crate::{emit_memory, emit_texture, memory_more};
 
 #[derive(Clone, Copy)]
 struct Op(u128);
@@ -57,8 +58,6 @@ impl Op {
 const RZ: i32 = 255;
 const URZ: i32 = 63;
 const GLOBAL: i32 = 11;
-const SHARED: i32 = 8;
-const LOCAL: i32 = 7;
 
 const BINDLESS: i32 = 1;
 const GATHER: i32 = 2;
@@ -361,24 +360,18 @@ fn address(x: Op, pair_bit: u32, ur_bit: u32, desc_bit: u32) -> [i32; 5] {
     [x.ra(), high, ur, ur_hi, x.offset()]
 }
 
-fn global(x: Op, words: &mut Vec<i32>) {
+fn global(x: Op) -> Result<Global, [i32; 2]> {
     let uniform = x.code() == 0x8b8;
     let store = matches!(x.code(), 0x386 | 0x986);
     let size = x.size();
     if uniform && (!x.bit(91) || x.bits(64, 73) != 0 || x.bits(76, 87) != 0 || x.bits(92, 96) != 0)
     {
-        words.extend([-1, (x.0 >> 64) as i32]);
-        return;
+        return Err([-1, (x.0 >> 64) as i32]);
     }
     if store && size == 7 {
-        words.extend([-2, size]);
-        return;
+        return Err([-2, size]);
     }
-    let count = match size {
-        5 => 2,
-        6 | 7 => 4,
-        _ => 1,
-    };
+    let count = memory_more::width(size);
     let kind = match size {
         0 => 14,
         1 => 12,
@@ -388,38 +381,38 @@ fn global(x: Op, words: &mut Vec<i32>) {
     };
     let coherent = !uniform && matches!(x.bits(77, 81), 7 | 10);
     let mut predicate = -1;
-    let (reg, limit) = if uniform {
+    let (reg, limit, address) = if uniform {
         let ra = x.ra() & 63;
-        words.extend([ra, (ra + 1).min(URZ), URZ, URZ, (x.0 >> 32) as i32]);
+        let pair = [ra, (ra + 1).min(URZ), URZ, URZ, (x.0 >> 32) as i32];
         let up = x.bits(87, 91);
         if up != 15 {
             predicate = up;
         }
-        (x.rd() & 63, URZ)
+        (x.rd() & 63, URZ, pair)
     } else {
-        words.extend(address(x, 90, if store { 64 } else { 32 }, 76));
+        let pair = address(x, 90, if store { 64 } else { 32 }, 76);
         if x.code() == 0x981 {
             let p = x.bits(64, 68) ^ 7;
             if p != 7 {
                 predicate = p;
             }
         }
-        (if store { x.rb() } else { x.rd() }, RZ)
+        (if store { x.rb() } else { x.rd() }, RZ, pair)
     };
     // Load addresses are all captured before writing the first destination,
     // even if the last lanes run into RZ. Only complete loads form a vector.
     let live = if store { count } else { count.min(limit - reg) };
-    let vector = if count > 1 && live == count { count } else { 0 };
-    words.extend([
+    Ok(Global {
+        address,
         kind,
         count,
         live,
-        vector,
-        i32::from(coherent),
+        coherent,
         predicate,
         reg,
-        i32::from(uniform),
-    ]);
+        uniform,
+        store,
+    })
 }
 
 fn local_base(x: Op, ur_bit: u32) -> [i32; 3] {
@@ -440,16 +433,27 @@ fn local_base(x: Op, ur_bit: u32) -> [i32; 3] {
 fn local(x: Op, words: &mut Vec<i32>) {
     let store = !matches!(x.code(), 0x983 | 0x984);
     let shared = matches!(x.code(), 0x984 | 0x388 | 0x988);
-    words.extend(local_base(x, if store { 64 } else { 32 }));
-    words.push(if shared { SHARED } else { LOCAL });
-    emit_memory::local(
+    amp_mem_more::local(
         words,
+        local_base(x, if store { 64 } else { 32 }),
         shared,
         store,
         x.size(),
         if store { x.rb() } else { x.rd() },
         x.offset(),
     );
+}
+
+fn action(x: Op, op: i32) -> Action {
+    match x.code() {
+        0x38d | 0x3a9 => Action::CompareSwap {
+            predicate: x.code() == 0x38d && x.bit(87),
+        },
+        0xf8c => Action::AddOne,
+        _ if op == 3 && x.size() & 3 <= 1 => Action::Increment,
+        _ if op == 4 && x.size() & 3 <= 1 => Action::Decrement,
+        _ => Action::Atomic(op),
+    }
 }
 
 fn atomic(x: Op, words: &mut Vec<i32>) {
@@ -459,38 +463,28 @@ fn atomic(x: Op, words: &mut Vec<i32>) {
     let red = code == 0x98e;
     let op = x.bits(87, if red { 90 } else { 91 });
     if code == 0x3a9 && x.size() != 0 {
-        words.extend([-1, x.size()]);
+        words.extend([-3, x.size()]);
         return;
     }
     if (one && (op != 10 || !x.bit(91) || x.rd() != RZ)) || (code == 0x38c && x.bit(91)) {
-        words.push(-2);
+        words.push(-4);
         return;
     }
-    if shared {
-        words.extend(local_base(x, 64));
-        words.extend([0, x.offset()]);
+    let base = if shared {
+        let [ra, shift, ur] = local_base(x, 64);
+        [ra, shift, ur, 0, x.offset()]
     } else {
-        words.extend(address(x, if red { 90 } else { 70 }, 64, 71));
-    }
-    // Modes: common atomic operation, INC/DEC retry loops, CAS returning
-    // the old word or the swap predicate, and POPC.INC's implicit one.
-    let mode = match code {
-        0x38d if x.bit(87) => 4,
-        0x38d | 0x3a9 => 3,
-        0xf8c => 5,
-        _ if matches!(op, 3 | 4) && x.size() & 3 <= 1 => op - 2,
-        _ => 0,
+        address(x, if red { 90 } else { 70 }, 64, 71)
     };
-    words.extend([
-        if shared { SHARED } else { GLOBAL },
-        if red || one { -1 } else { x.rd() },
-        x.rb(),
-        x.rc(),
-        mode,
-    ]);
-    if mode == 0 || one {
-        emit_memory::atomic(words, if one { 0 } else { op }, x.size());
-    }
+    let dest = if red || one { -1 } else { x.rd() };
+    amp_mem_more::atomic(
+        words,
+        shared,
+        base,
+        action(x, op),
+        x.size(),
+        [dest, x.rb(), x.rc()],
+    );
 }
 
 fn stage(x: Op, words: &mut Vec<i32>) {
@@ -517,9 +511,11 @@ fn stage(x: Op, words: &mut Vec<i32>) {
         -1
     };
     let reg = if store { x.rb() } else { x.rd() };
-    words.extend([slot, mode, x.ra(), reg, x.offset()]);
-    if (0..=3).contains(&slot) {
-        emit_memory::local(words, true, store, width >> 1, reg, 0);
+    let base = if slot == 5 { 3 } else { slot };
+    let displacement = if slot == 0 { 0 } else { x.offset() };
+    words.extend([base, mode, x.ra(), reg, displacement]);
+    if slot >= 0 && slot != 4 {
+        amp_mem_more::stage(words, slot, store, x.ra(), reg, width >> 1);
     }
 }
 
@@ -552,16 +548,15 @@ fn attribute(x: Op, words: &mut Vec<i32>) {
         0x3ad => {
             let addr = x.rc() * 4;
             if !(0x80..0x280).contains(&addr) {
-                words.extend([-1, addr]);
+                words.extend([-5, addr]);
                 return;
             }
             let c = x.bit(72);
             let count = if c { 1 } else { 2 };
             let loc = ((addr - 0x80) >> 4) * 3 + if c { 2 } else { 0 };
-            words.extend([count.min(RZ - x.rd()), x.rd(), loc, x.rc() & 3]);
+            amp_mem_more::tram(words, count.min(RZ - x.rd()), x.rd(), loc, x.rc() & 3);
         }
         0x321 if !indexed => {
-            words.push(0);
             emit_memory::ald(
                 words,
                 [x.rd(), x.ra(), x.rb()],
@@ -573,11 +568,14 @@ fn attribute(x: Op, words: &mut Vec<i32>) {
             );
         }
         0x322 if !indexed => {
-            words.push(0);
             emit_memory::ast(words, x.ra(), x.rb(), imm, size, patch, physical);
         }
-        0x322 if patch => words.extend([(size + 1).min(256 - x.rb()), x.ra(), x.rb(), imm]),
-        _ => words.push(-1),
+        0x322 if patch => {
+            words.extend([(size + 1).min(256 - x.rb()), x.ra(), x.rb(), imm]);
+            amp_mem_more::patch(words);
+        }
+        0x321 => words.push(-6),
+        _ => words.push(-7),
     }
 }
 
@@ -606,7 +604,7 @@ fn surface(x: Op, words: &mut Vec<i32>) {
     };
     words.extend([bank, offset, error, (x.0 >> 64) as i32]);
     if error == 0 {
-        crate::emit_texture::ampere_surface(x.0 as u64, (x.0 >> 64) as u64, words);
+        emit_texture::ampere_surface(x.0 as u64, (x.0 >> 64) as u64, words);
     }
 }
 
@@ -620,8 +618,8 @@ pub(crate) fn plan(row: u32, lo: u64, hi: u64, words: &mut Vec<i32>) {
         0x923 | 0x927 => stage(x, words),
         // LEPC writes the low PC followed by a zero high word. AL2P only
         // writes a single physical attribute address. Neither writes RZ.
-        0x34e => words.extend([(RZ - x.rd()).min(2), x.rd()]),
-        0x920 => words.extend([x.rd(), x.ra(), x.bits(40, 50)]),
+        0x34e => amp_mem_more::lepc(words, x.rd()),
+        0x920 => amp_mem_more::al2p(words, x.rd(), x.ra(), x.bits(40, 50)),
         0xb1d => {
             let mode = x.bits(77, 80);
             words.push(if mode == 4 { 0 } else { mode });
@@ -631,13 +629,20 @@ pub(crate) fn plan(row: u32, lo: u64, hi: u64, words: &mut Vec<i32>) {
         code if code & 0x1ff == 0x124 => {
             words.extend([x.bits(78, 79), x.bits(79, 80), x.rd(), x.ra()])
         }
-        0x381 | 0x981 | 0x8b8 | 0x386 | 0x986 => global(x, words),
+        0x381 | 0x981 | 0x8b8 | 0x386 | 0x986 => match global(x) {
+            Ok(access) => access.emit(words),
+            Err(error) => words.extend(error),
+        },
         0x983 | 0x984 | 0x387 | 0x987 | 0x388 | 0x988 => local(x, words),
         0x98e | 0x9a8 | 0x3a8 | 0x3a9 | 0x38c | 0xf8c | 0x38d => atomic(x, words),
         0xb97 | 0xf97 | 0xb99 | 0xb9b | 0xf9b | 0xb9d | 0x593 | 0x595 | 0x59f | 0x998 | 0x99a
         | 0x99c | 0x99e | 0x394 | 0x396 | 0x3a0 => surface(x, words),
         0xb60 | 0xb63 | 0xb66 | 0xb69 | 0xb6c | 0xb6f | 0xf60 | 0xf63 | 0xf66 | 0xf69 | 0xf6c
-        | 0xf6f | 0x361 | 0x364 | 0x367 | 0x36a | 0x36d | 0x370 => texture(x, words),
+        | 0xf6f | 0x361 | 0x364 | 0x367 | 0x36a | 0x36d | 0x370 => {
+            let start = words.len();
+            texture(x, words);
+            emit_texture::ampere_texture(start, words);
+        }
         _ => {}
     }
 }
@@ -652,13 +657,19 @@ mod tests {
         words
     }
 
+    fn texture_layout(lo: u64, hi: u64) -> Vec<i32> {
+        let mut words = Vec::new();
+        texture(Op(u128::from(lo) | (u128::from(hi) << 64)), &mut words);
+        words
+    }
+
     #[test]
     fn plain_fetch_keeps_descriptor_dependent_trailing_zeros() {
         // TLD.1D.LZ R12, R4, c[2][0xc], xyzw, split at R31.
         let lo = 0xb66 | (12 << 16) | (4 << 24) | (3 << 40) | (2 << 54);
         let hi = 31 | (15 << 8) | (7 << 17) | (1 << 23);
         assert_eq!(
-            one(lo, hi),
+            texture_layout(lo, hi),
             [
                 0,
                 -1,
@@ -681,9 +692,9 @@ mod tests {
                 32
             ]
         );
-        let packed = one(lo, hi | (1 << 15));
+        let packed = texture_layout(lo, hi | (1 << 15));
         assert_eq!(&packed[9..], &[4, 2, 4, 0, ZERO, ZERO, !12, !31]);
-        let bindless = one((lo & !4095) | 0xf66, hi);
+        let bindless = texture_layout((lo & !4095) | 0xf66, hi);
         assert_eq!(&bindless[1..4], &[3, -1, 0]);
         assert_eq!(&bindless[12..16], &[UNIFORM_HANDLE, 0, ZERO, ZERO]);
     }
@@ -694,7 +705,7 @@ mod tests {
         // two derivatives in B. Expanding 1D adds zero derivatives too.
         let lo = 0xb6c | (8 << 24) | (30 << 32) | (1 << 60);
         let hi = (7 << 17) | (1 << 12);
-        let p = one(lo, hi);
+        let p = texture_layout(lo, hi);
         assert_eq!(p[5], DERIVATIVES | OFFSET);
         assert_eq!(&p[11..15], &[8, 9, 30, 31]);
         assert_eq!(
@@ -702,8 +713,8 @@ mod tests {
             &[0, ZERO, 2, 3, ZERO, ZERO, extract(1, 16, 4), ZERO]
         );
         // A second coordinate would exceed the four physical SCR registers.
-        assert_eq!(one(lo | (1 << 61), hi), [-6, -1, 0, 0]);
-        assert_eq!(one(lo | (6 << 61), 0), [-1, -1, 0]);
+        assert_eq!(texture_layout(lo | (1 << 61), hi), [-6, -1, 0, 0]);
+        assert_eq!(texture_layout(lo | (6 << 61), 0), [-1, -1, 0]);
     }
 
     #[test]
@@ -711,21 +722,38 @@ mod tests {
         for size in 0..8 {
             let lanes = [1, 1, 1, 1, 1, 2, 4, 4][size];
             for rd in 0..=255 {
-                let lo = 0x981 | (rd << 16) | (rd << 24) | (0xffffff << 40);
+                let lo: u64 = 0x981 | (rd << 16) | (rd << 24) | (0xffffff << 40);
                 let hi = (size as u64) << 9 | (1 << 8) | (10 << 13);
-                let p = one(lo, hi);
+                let p = global(Op(u128::from(lo) | (u128::from(hi) << 64))).unwrap();
                 let reg = rd as i32;
                 let live = lanes.min(RZ - reg);
-                assert_eq!(&p[..5], &[reg, (reg + 1).min(RZ), URZ, URZ, -1]);
+                assert_eq!(p.address, [reg, (reg + 1).min(RZ), URZ, URZ, -1]);
                 let group = if live == lanes && live > 1 { live } else { 0 };
-                assert_eq!(&p[6..], &[lanes, live, group, 1, -1, reg, 0]);
+                assert_eq!(
+                    (p.count, p.live, p.vector_width(), p.predicate, p.reg),
+                    (lanes, live, group, -1, reg)
+                );
+                assert!(p.coherent && !p.uniform && !p.store);
 
-                let uniform = one((lo & !4095) | 0x8b8, (size as u64) << 9 | (31 << 23));
+                let uniform =
+                    global(Op(u128::from((lo & !4095) | 0x8b8)
+                        | (((size as u128) << 9 | (31 << 23)) << 64)))
+                    .unwrap();
                 let ur = reg & 63;
                 let live = lanes.min(URZ - ur);
                 let group = if live == lanes && live > 1 { live } else { 0 };
-                assert_eq!(&uniform[..5], &[ur, (ur + 1).min(URZ), URZ, URZ, -256]);
-                assert_eq!(&uniform[6..], &[lanes, live, group, 0, -1, ur, 1]);
+                assert_eq!(uniform.address, [ur, (ur + 1).min(URZ), URZ, URZ, -256]);
+                assert_eq!(
+                    (
+                        uniform.count,
+                        uniform.live,
+                        uniform.vector_width(),
+                        uniform.predicate,
+                        uniform.reg
+                    ),
+                    (lanes, live, group, -1, ur)
+                );
+                assert!(!uniform.coherent && uniform.uniform && !uniform.store);
             }
         }
         assert_eq!(one(0x986, 7 << 9), [-2, 7]);
@@ -741,24 +769,31 @@ mod tests {
                 assert_eq!(one(op, mode << 14), [flags & 1, flags >> 1, 254, 90]);
             }
         }
-        assert_eq!(one(0x34e | (254 << 16), 0), [1, 254]);
-        assert_eq!(one(0x34e | (255 << 16), 0), [0, 255]);
+        assert_eq!(one(0x34e | (253 << 16), 0).len(), 6);
+        assert_eq!(one(0x34e | (254 << 16), 0).len(), 3);
+        assert_eq!(one(0x34e | (255 << 16), 0), [0]);
         assert_eq!(one(0xb1d, 4 << 13), [0]);
         assert_eq!(one(0xb1d, 7 << 13), [7]);
     }
 
     #[test]
     fn atomic_modes_and_stage_special_cases() {
-        assert_eq!(one(0x3a9, 2 << 9), [-1, 2]);
-        assert_eq!(one(0x38c, 1 << 27), [-2]);
-        assert_eq!(one(0x38d, 1 << 23)[9], 4);
-        assert_eq!(one(0x38d, 0)[9], 3);
-        assert_eq!(one(0x3a8, 3 << 23)[9], 1);
-        assert_eq!(one(0x98e, 4 << 23)[9], 2);
-        assert_eq!(one(0xf8c | (255 << 16), 26 << 23)[9], 5);
+        assert_eq!(one(0x3a9, 2 << 9), [-3, 2]);
+        assert_eq!(one(0x38c, 1 << 27), [-4]);
+        assert_eq!(
+            action(Op(0x38d | 1 << 87), 1),
+            Action::CompareSwap { predicate: true }
+        );
+        assert_eq!(
+            action(Op(0x38d), 0),
+            Action::CompareSwap { predicate: false }
+        );
+        assert_eq!(action(Op(0x3a8), 3), Action::Increment);
+        assert_eq!(action(Op(0x98e), 4), Action::Decrement);
+        assert_eq!(action(Op(0xf8c), 10), Action::AddOne);
         let startup = 0x927 | (0xffff << 24) | (3 << 40);
         assert_eq!(one(startup, 0x8800), [4, 0x88, RZ, RZ, 3]);
-        assert_eq!(one(0x927, 0x8800), [5, 0x88, 0, 0, 0]);
+        assert_eq!(&one(0x927, 0x8800)[..5], &[3, 0x88, 0, 0, 0]);
         assert_eq!(one(0x923, 0x3c00), [-1, 0x3c, 0, 0, 0]);
     }
 
@@ -772,10 +807,10 @@ mod tests {
             for kind in 0..6 {
                 for dim in 0..8 {
                     for sample in 0..256 {
-                        let lo = (base + kind * 3) | (254 << 24) | (62 << 32) | (dim << 61);
-                        let hi = (sample << 8) | (7 << 17) | ((sample & 3) << 23);
+                        let lo: u64 = (base + kind * 3) | (254 << 24) | (62 << 32) | (dim << 61);
+                        let hi: u64 = (sample << 8) | (7 << 17) | ((sample & 3) << 23);
                         words.truncate(2);
-                        plan(0, lo, hi, &mut words);
+                        texture(Op(u128::from(lo) | u128::from(hi) << 64), &mut words);
                         assert_eq!(&words[..2], &[23, -31]);
                         let p = &words[2..];
                         if p[0] < 0 {

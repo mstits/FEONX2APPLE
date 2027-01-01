@@ -7,7 +7,9 @@ mod atomic;
 mod batch;
 mod build;
 mod cache;
+mod cache_stage;
 mod chain;
+mod compile_stages;
 mod compiler;
 mod discard;
 mod entry;
@@ -16,11 +18,15 @@ mod facts;
 mod feedback;
 mod fetch;
 mod finish;
+mod fragment;
 mod geometry;
 mod groups;
+mod guards;
 mod job_plan;
 mod logic;
+mod loops;
 mod mesh;
+mod mesh_output;
 mod meshstage;
 mod metal_cut;
 mod metalwa;
@@ -31,15 +37,35 @@ mod pull;
 mod pvm;
 mod reflect;
 mod rewrite;
+mod rt;
+mod rt_build;
+mod rt_compile;
 mod ryu_decode;
 mod ryu_geometry;
 mod ryu_header;
 mod ryu_resources;
 mod side;
 mod split;
+mod split_aplib;
+mod split_archives;
+mod split_binary;
+mod split_effects;
+mod split_loose;
+mod split_lzx;
+mod split_networks;
+mod split_nvn;
+mod split_programs;
+mod split_rdhs;
+mod split_scan;
+mod split_snows;
+mod split_snvn;
 mod storage;
 mod tess;
 mod vin;
+mod vk_containers;
+mod vk_geom;
+mod vk_layout;
+mod vk_viewport;
 mod vk_words;
 mod wide;
 mod wrap;
@@ -74,6 +100,8 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "logic" => logic::run,
         "reflect" => reflect::run,
         "vin" => vin::run,
+        "vk_layout" => vk_layout::run,
+        "vk_viewport" => vk_viewport::run,
         "wide" => wide::run,
         "wrap" => wrap::run,
         "batch" => batch::run,
@@ -90,6 +118,15 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "side" => side::run,
         "split" => split::run,
         "storage" => storage::run,
+        "cache_stage" => cache_stage::run,
+        "compile_stages" => compile_stages::run,
+        "fragment" => fragment::run,
+        "guards" => guards::run,
+        "loops" => loops::run,
+        "mesh_output" => mesh_output::run,
+        "rt" => rt::run,
+        "rt_build" => rt_build::run,
+        "rt_compile" => rt_compile::run,
         _ => bail!("Unknown shader stage {stage}"),
     };
     pass(&action, &fields)

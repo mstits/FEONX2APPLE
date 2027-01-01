@@ -19,7 +19,22 @@ def audit(event, args):
     if event == 'subprocess.Popen' and args[1][1:2] == ['build-space']:
         assert Path(args[0]) == root / 'dm/mac/feo-pack'
         calls.add(json.loads(args[1][2])['action'])
+    if event == 'ctypes.dlsym' and args[1] == 'feo_driver_build':
+        assert Path(args[0]._name) == root / 'dm/mac/libfeo_module.dylib'
+        calls.add('driver')
 sys.addaudithook(audit)
+
+# Scratch placement now uses the in-process planner. Audit every call and
+# keep comparing its result against the pinned selection logic below.
+scratch_calls = 0
+if installed:
+    plan = d._driver_plan
+    def trace(stage, **facts):
+        global scratch_calls
+        if stage == 'process' and facts.get('op') == 'scratch':
+            scratch_calls += 1
+        return plan(stage, **facts)
+    d._driver_plan = trace
 
 home = Path.cwd()
 d.say = lambda msg: None
@@ -67,7 +82,10 @@ for i in range(224):
     capacity = [0., 3.99, 4., 4.01, 8., 100.][i % 6]
     with patch.object(d.vol_space, 'fs_type', side_effect=lambda p: src if p == tmp else dst), \
          patch.object(d, 'free_gb', return_value=capacity), patch.object(tempfile, 'gettempdir', return_value=str(sub)):
+        before = scratch_calls
         selected = d.scratch_environ(tmp, env)
+        if installed:
+            assert scratch_calls == before + int(not env and src in d.SLOW_SCRATCH_FS), i
     assert selected == env or selected == {'WORK': str(sub)}
     print(json.dumps([relative(p) for p in (path, *target, root_choice, cleaned)] + [selected != env]))
 for attr in ('build_root', 'out'):
@@ -133,7 +151,8 @@ if installed:
         own.mkdir()
         (own / 'pid').write_text(str(os.getpid()))
     assert own.is_dir() and (home / 'moved').is_dir()
-    assert calls == {'folders', 'cleanable', 'scratch', 'sweep', 'acquire', 'release'}
+    assert scratch_calls > 0
+    assert calls == {'folders', 'cleanable', 'driver', 'sweep', 'acquire', 'release'}, calls
 "#;
 
 #[test]

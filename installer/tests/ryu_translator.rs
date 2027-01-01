@@ -245,7 +245,7 @@ fn synthetic_jobs(root: &Path) -> Result<Vec<Value>> {
     Ok(jobs)
 }
 
-// Include process startup and file output. Rotate two programs from every
+// Include process startup and file output. Rotate programs from every
 // case and alternate which translator runs first to reduce ordering bias.
 #[test]
 #[ignore = "requires setup and the pinned translator, run on an idle Mac for timing"]
@@ -254,16 +254,48 @@ fn measure_translator_batches() -> Result<()> {
     const WARMUP: usize = 2;
     let harness = translator_harness()?;
     harness.check_revision()?;
-    let executables = [harness.translator(false), harness.translator(true)];
+    // A previous installation is an optional local benchmark baseline.
+    // All correctness tests above and below still compare with the engine pin.
+    let width = std::env::var_os("FEO_BENCH_PER_CLASS")
+        .map(|n| n.to_string_lossy().parse::<usize>())
+        .transpose()?
+        .unwrap_or(2);
+    ensure!(
+        (1..=LANES).contains(&width),
+        "Expected 1..={LANES} programs per class"
+    );
+    let (baseline, label) = if let Some(saved) = std::env::var_os("FEO_BENCH_RUNTIME") {
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write;
+        let saved = Path::new(&saved).canonicalize()?;
+        let path = saved.join("dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate");
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "Invalid previous translator"
+        );
+        ensure!(path != harness.translator(true), "Identical runtime paths");
+        let mut digest = String::with_capacity(64);
+        for byte in Sha256::digest(fs::read(&path)?) {
+            write!(digest, "{byte:02x}")?;
+        }
+        ensure!(
+            fs::read_to_string(saved.join(".feo-ryu"))?.trim() == digest,
+            "Previous translator digest mismatch"
+        );
+        (path, "previous")
+    } else {
+        (harness.translator(false), "pinned")
+    };
+    let executables = [baseline, harness.translator(true)];
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     let jobs = synthetic_jobs(root)?;
     let mut times = [Vec::with_capacity(PAIRS), Vec::with_capacity(PAIRS)];
     for trial in 0..PAIRS + WARMUP {
-        let mut batch = Vec::with_capacity(CASES.len() * 2);
+        let mut batch = Vec::with_capacity(CASES.len() * width);
         for group in 0..CASES.len() {
             let first = trial * (5 + 2 * group) + group * (trial / LANES + 7);
-            for offset in 0..2 {
+            for offset in 0..width {
                 batch.push(&jobs[group * LANES + (first + offset) % LANES]);
             }
         }
@@ -297,13 +329,13 @@ fn measure_translator_batches() -> Result<()> {
             fs::remove_dir_all(root.join(output))?;
         }
     }
-    for (label, mut samples) in ["pinned", "installed"].into_iter().zip(times) {
+    for (label, mut samples) in [label, "installed"].into_iter().zip(times) {
         samples.sort_unstable_by(f64::total_cmp);
         let median = (samples[PAIRS / 2 - 1] + samples[PAIRS / 2]) * 500.;
         let total: f64 = samples.iter().sum();
         println!(
             "{label} {PAIRS} pairs, {} shaders each, median {median:.3} ms, total {total:.3} s",
-            CASES.len() * 2
+            CASES.len() * width
         );
     }
     Ok(())

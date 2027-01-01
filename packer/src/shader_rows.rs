@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use std::{
+    borrow::Cow,
     cell::OnceCell,
     collections::{HashMap, HashSet},
     fs::File,
@@ -409,21 +410,43 @@ pub(crate) fn reconcile(args: &[PathBuf], log: &str) -> Result<(&'static str, St
     Ok(("", differences.join("\n")))
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
-    let result = match args {
+/// Keep CLI input lazy so invalid arguments fail before any blocking read.
+/// The in-process driver borrows the original bytes. Only a compute log
+/// needs to be text, while diagnostics accept NUL and invalid UTF-8.
+pub(crate) fn evaluate<'a>(
+    args: &[PathBuf],
+    input: impl FnOnce() -> Result<Cow<'a, [u8]>>,
+) -> Result<(&'static str, String)> {
+    match args {
         [mode, name, len] if mode == "difference" => {
             let name = name.to_str().context("Invalid table name")?;
             let offset = len.to_str().context("Missing profile size")?.parse()?;
-            let mut bytes = Vec::new();
-            io::stdin().read_to_end(&mut bytes)?;
+            let bytes = input()?;
             let (a, b) = bytes
                 .split_at_checked(offset)
                 .context("Truncated profile")?;
-            ("", difference(name, a, b))
+            Ok(("", difference(name, a, b)))
         }
-        [mode, rest @ ..] if mode == "check" => reconcile(rest, &io::read_to_string(io::stdin())?)?,
+        [mode, rest @ ..] if mode == "check" => {
+            let bytes = input()?;
+            let text = str::from_utf8(&bytes).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            })?;
+            reconcile(rest, text)
+        }
         _ => bail!("Expected shader-rows check or difference"),
-    };
+    }
+}
+
+pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+    let result = evaluate(args, || {
+        let mut bytes = Vec::new();
+        io::stdin().read_to_end(&mut bytes)?;
+        Ok(Cow::Owned(bytes))
+    })?;
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
 }
@@ -431,6 +454,15 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_before_borrowing_the_table_buffer() {
+        let args = ["difference", "test", "wrong"].map(PathBuf::from);
+        assert!(evaluate(&args, || panic!("unexpected read")).is_err());
+        let args = ["difference", "test", "3"].map(PathBuf::from);
+        let err = evaluate(&args, || Ok(Cow::Borrowed(b"ab"))).unwrap_err();
+        assert_eq!(err.to_string(), "Truncated profile");
+    }
 
     #[test]
     fn raw_and_text_rows_have_different_line_boundaries() {

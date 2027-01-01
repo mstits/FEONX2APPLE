@@ -1,9 +1,9 @@
-//! Build progress for the installed Mac driver. Each stage owns its samples,
-//! JSON throttle and reusable result buffer. Polling, clocks and stdout belong
-//! to the caller so a console redirect or a cancelled watcher stays local.
+//! Build progress for the installed Mac driver. A session owns numbering,
+//! redraw, sample history and polling decisions. Python keeps the callable,
+//! watcher wakeups and redirected stdout, including replaceable clocks.
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     ffi::{CStr, c_char},
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
@@ -96,6 +96,13 @@ struct Clock<'a> {
 #[serde(rename_all = "snake_case")]
 enum Request {
     Start(String, String),
+    Plan(i64),
+    Add(i64),
+    Read(String),
+    Begin(String, String, Update),
+    Release(i64),
+    Output(Option<String>, usize),
+    Poll(String, Option<serde_json::Value>, f64, f64),
     Set(Update),
     End(String, bool, bool),
     Tick(f64),
@@ -148,6 +155,14 @@ enum Event<'a> {
     },
     #[serde(untagged)]
     Line(String),
+    #[serde(untagged)]
+    Console([String; 2]),
+}
+
+// Match Python round(value, 3) on the exact binary input, including ties.
+// Multiplying by 1000 first would round away some boundary cases.
+fn milliseconds(value: f64) -> f64 {
+    format!("{value:.3}").parse().unwrap_or(value)
 }
 
 fn count(done: i64, total: Option<i64>, unit: &str, estimate: bool, show_unit: bool) -> String {
@@ -334,57 +349,184 @@ impl Stage {
         };
         line.chars().take(limit.saturating_sub(1)).collect()
     }
+}
 
-    fn apply(&mut self, c: Clock, req: Request, out: &mut Vec<u8>) -> serde_json::Result<()> {
+#[derive(Default)]
+struct Handle {
+    stage: Stage,
+    output: Vec<u8>,
+    k: i64,
+    n: i64,
+    shown: usize,
+    active: bool,
+    generation: i64,
+    retired: HashMap<i64, Stage>,
+}
+
+fn clear_line(shown: &mut usize) -> String {
+    let width = std::mem::take(shown);
+    if width == 0 {
+        String::new()
+    } else {
+        format!("\r{}\r", " ".repeat(width))
+    }
+}
+
+impl Handle {
+    fn output_line(&mut self, c: Clock, message: Option<String>, width: usize) -> String {
+        let mut text = String::new();
+        if let Some(msg) = message {
+            text = clear_line(&mut self.shown);
+            text.push_str(&msg);
+            text.push('\n');
+            if c.mode != b"bar" || !self.active {
+                return text;
+            }
+        }
+        let line = self.stage.line(c, width);
+        let len = line.chars().count();
+        text.push('\r');
+        text.push_str(&line);
+        text.push_str(&" ".repeat(self.shown.saturating_sub(len)));
+        self.shown = len;
+        text
+    }
+
+    // The stage-only interface still accepts explicit counters. A session
+    // instead owns its counters and uses the first slot as the stage ID.
+    fn apply(&mut self, mut c: Clock, req: Request) -> serde_json::Result<()> {
+        let out = &mut self.output;
+        out.clear();
         let mut events = Vec::new();
+        let slot = c.k;
+        let managed = if let Some(mode) = c.mode.strip_prefix(b"@") {
+            c.mode = mode;
+            c.k = self.k;
+            c.n = self.n;
+            true
+        } else {
+            false
+        };
         let json = c.mode == b"json";
+        let mut delay = None;
+        let mut initial = None;
+        let finish = managed && matches!(req, Request::End(..));
+        let req = match req {
+            Request::Plan(n) => {
+                self.k = 0;
+                self.n = n;
+                return Ok(());
+            }
+            Request::Add(n) => {
+                self.n = self.n.wrapping_add(n);
+                return Ok(());
+            }
+            Request::Release(id) => {
+                self.retired.remove(&id);
+                return Ok(());
+            }
+            Request::Begin(name, step, update) => {
+                self.generation += 1;
+                self.k = self.k.wrapping_add(1);
+                self.active = true;
+                self.stage = Stage::default();
+                c.k = self.k;
+                initial = Some(update);
+                Request::Start(name, step)
+            }
+            Request::Output(message, width) => {
+                let text = self.output_line(c, message, width);
+                return serde_json::to_writer(&mut self.output, &text);
+            }
+            Request::Poll(step, update, start, interval) => {
+                let wait = interval.max((c.now - start) * 5.);
+                delay = Some(wait);
+                // A worker can be replaced or enter a different step while
+                // its callback is running. Never apply a stale counter.
+                let Some(update) = update.filter(|u| {
+                    self.active
+                        && self.generation == slot
+                        && (u.get("step").is_some() || self.stage.step.step == step)
+                }) else {
+                    return serde_json::to_writer(out, &(wait, events));
+                };
+                Request::Set(serde_json::from_value(update)?)
+            }
+            Request::Set(_) | Request::End(..) | Request::Tick(_) if managed && !self.active => {
+                return Ok(());
+            }
+            other => other,
+        };
+        let begin = initial.is_some();
+        let stage = if managed && slot != 0 && (!self.active || slot != self.generation) {
+            self.retired
+                .get_mut(&slot)
+                .ok_or_else(|| serde::de::Error::custom("unknown stage"))?
+        } else {
+            &mut self.stage
+        };
         match req {
             Request::Start(name, step) => {
-                self.name = name;
-                self.step.step = step;
-                self.started = c.now;
-                self.beat = c.now;
+                stage.name = name;
+                stage.step.step = step;
+                stage.started = c.now;
+                stage.beat = c.now;
+                if let Some(update) = initial {
+                    stage.update(update, c.now);
+                    if json {
+                        stage.send(c, false);
+                    }
+                }
                 if json {
                     events.push(Event::Stage {
                         k: c.k,
                         n: c.n,
-                        name: &self.name,
-                        step: &self.step.step,
+                        name: &stage.name,
+                        step: &stage.step.step,
                         t: c.now,
                     });
+                    if begin {
+                        events.push(stage.progress(c));
+                    }
                 } else if c.mode != b"bar" {
-                    events.push(Event::Line(format!("{} …", self.head(c))));
+                    events.push(Event::Line(format!("{} …", stage.head(c))));
                 }
             }
+            Request::Plan(_)
+            | Request::Add(_)
+            | Request::Begin(..)
+            | Request::Release(_)
+            | Request::Output(..)
+            | Request::Poll(..) => unreachable!(),
             Request::Set(input) => {
-                let changed = self.update(input, c.now);
-                let send = json && self.send(c, false);
+                let changed = stage.update(input, c.now);
+                let send = json && stage.send(c, false);
                 if changed && json {
                     events.push(Event::Step {
                         k: c.k,
-                        name: &self.name,
-                        step: &self.step.step,
+                        name: &stage.name,
+                        step: &stage.step.step,
                     });
                 } else if changed && c.mode == b"lines" {
                     events.push(Event::Line(format!(
                         "{} · {} …",
-                        self.title(c),
-                        self.step.step
+                        stage.title(c),
+                        stage.step.step
                     )));
                 }
                 if send {
-                    events.push(self.progress(c));
+                    events.push(stage.progress(c));
                 }
             }
             Request::End(ref summary, ok, warn) => {
-                let elapsed = c.now - self.started;
+                let elapsed = c.now - stage.started;
                 if json {
-                    if self.send(c, true) {
-                        events.push(self.progress(c));
+                    if stage.send(c, true) {
+                        events.push(stage.progress(c));
                     }
                     events.push(Event::StageEnd {
                         k: c.k,
-                        name: &self.name,
+                        name: &stage.name,
                         ok,
                         summary,
                         elapsed,
@@ -398,40 +540,56 @@ impl Stage {
                     } else {
                         "✗"
                     };
-                    let line = format!("{symbol} {} ({})", self.title(c), hms(elapsed as i64));
+                    let line = format!("{symbol} {} ({})", stage.title(c), hms(elapsed as i64));
                     events.push(Event::Line(joined(&[&line, summary], ": ")));
                 }
             }
             Request::Tick(beat) => {
-                if json && self.send(c, false) {
-                    events.push(self.progress(c));
-                } else if c.mode == b"lines" && c.now - self.beat >= beat {
-                    self.beat = c.now;
+                if json && stage.send(c, false) {
+                    events.push(stage.progress(c));
+                } else if c.mode == b"lines" && c.now - stage.beat >= beat {
+                    stage.beat = c.now;
                     let info = joined(
                         &[
-                            &self.percent(),
-                            &self.count(true),
-                            &self.step.note,
-                            &self.times(c.now),
+                            &stage.percent(),
+                            &stage.count(true),
+                            &stage.step.note,
+                            &stage.times(c.now),
                         ],
                         ", ",
                     );
-                    events.push(Event::Line(format!("{}: {info}", self.head(c))));
+                    events.push(Event::Line(format!("{}: {info}", stage.head(c))));
                 }
             }
-            Request::Line(width) => return serde_json::to_writer(out, &self.line(c, width)),
-            Request::Count(units) => return serde_json::to_writer(out, &self.count(units)),
-            Request::Inspect => return serde_json::to_writer(out, &(&self.step, self.done())),
-            Request::Eta => return serde_json::to_writer(out, &self.eta(c.now)),
+            Request::Line(width) => return serde_json::to_writer(out, &stage.line(c, width)),
+            Request::Count(units) => return serde_json::to_writer(out, &stage.count(units)),
+            // Polling needs only the step name. Avoid serializing the
+            // entire status, particularly a long note, on every wakeup.
+            Request::Read(field) => {
+                return match field.as_str() {
+                    "k" => serde_json::to_writer(out, &self.k),
+                    "n" => serde_json::to_writer(out, &self.n),
+                    "shown" => serde_json::to_writer(out, &self.shown),
+                    "step" => serde_json::to_writer(out, &stage.step.step),
+                    "done" => serde_json::to_writer(out, &stage.done()),
+                    "total" => serde_json::to_writer(out, &stage.step.total),
+                    "unit" => serde_json::to_writer(out, &stage.step.unit),
+                    "est" => serde_json::to_writer(out, &stage.step.est),
+                    "note" => serde_json::to_writer(out, &stage.step.note),
+                    _ => Err(serde::de::Error::custom("unknown progress field")),
+                };
+            }
+            Request::Inspect => return serde_json::to_writer(out, &(&stage.step, stage.done())),
+            Request::Eta => return serde_json::to_writer(out, &stage.eta(c.now)),
             Request::Fields => {
                 return serde_json::to_writer(
                     out,
                     &(
-                        self.head(c),
-                        self.fraction(),
-                        self.count(true),
-                        &self.step.note,
-                        self.times(c.now),
+                        stage.head(c),
+                        stage.fraction(),
+                        stage.count(true),
+                        &stage.step.note,
+                        stage.times(c.now),
                     ),
                 );
             }
@@ -441,17 +599,37 @@ impl Stage {
                 return serde_json::to_writer(out, &count(v, None, &unit, false, true));
             }
         }
-        if !events.is_empty() {
+        // The adapter supplies its overridable clock only when a line
+        // is emitted. Send the erase prefix with the line, so printing it
+        // never has to call back into the renderer.
+        if managed {
+            for event in &mut events {
+                match event {
+                    Event::Line(line) => {
+                        *event =
+                            Event::Console([clear_line(&mut self.shown), std::mem::take(line)]);
+                    }
+                    Event::Stage { t, .. }
+                    | Event::Progress { elapsed: t, .. }
+                    | Event::StageEnd { elapsed: t, .. } => *t = milliseconds(*t),
+                    _ => {}
+                }
+            }
+        }
+        if begin {
+            serde_json::to_writer(out, &(self.generation, c.mode != b"off", events))?;
+        } else if let Some(delay) = delay {
+            serde_json::to_writer(out, &(delay, events))?;
+        } else if !events.is_empty() {
             serde_json::to_writer(out, &events)?;
+        }
+        if finish {
+            self.active = false;
+            self.retired
+                .insert(self.generation, std::mem::take(&mut self.stage));
         }
         Ok(())
     }
-}
-
-#[derive(Default)]
-struct Handle {
-    stage: Stage,
-    output: Vec<u8>,
 }
 
 #[unsafe(no_mangle)]
@@ -479,7 +657,7 @@ unsafe extern "C" fn feo_progress_apply(
         return ptr::null();
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let Handle { stage, output } = unsafe { &mut *handle };
+        let handle = unsafe { &mut *handle };
         let mode = unsafe { CStr::from_ptr(mode) }.to_bytes();
         let c = Clock {
             mode,
@@ -499,10 +677,9 @@ unsafe extern "C" fn feo_progress_apply(
         } else {
             serde_json::from_slice(unsafe { CStr::from_ptr(request) }.to_bytes()).ok()?
         };
-        output.clear();
-        stage.apply(c, req, output).ok()?;
-        output.push(0);
-        Some(output.as_ptr().cast())
+        handle.apply(c, req).ok()?;
+        handle.output.push(0);
+        Some(handle.output.as_ptr().cast())
     }))
     .ok()
     .flatten()
@@ -571,5 +748,166 @@ mod tests {
         assert_eq!(rows[0]["done"], 224);
         assert_eq!(rows[1]["ev"], "stage_end");
         assert_eq!(rows[1]["warn"], true);
+    }
+    fn event(state: &mut Handle, c: Clock<'_>, req: Request) -> serde_json::Value {
+        state.apply(c, req).unwrap();
+        if state.output.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&state.output).unwrap()
+        }
+    }
+
+    #[test]
+    fn stage_views_outlive_their_poll_and_never_change_a_later_stage() {
+        use serde_json::json;
+        let mut state = Handle::default();
+        let mut c = Clock {
+            mode: b"@json",
+            k: 0,
+            n: 0,
+            now: 50.,
+            monotonic: 100.,
+        };
+        for i in 0..256i64 {
+            let stage = format!("phase {i}");
+            event(&mut state, c, Request::Plan(i % 19));
+            event(&mut state, c, Request::Add(i % 7));
+            let first = event(
+                &mut state,
+                c,
+                Request::Begin(
+                    stage.clone(),
+                    "work".into(),
+                    Update {
+                        done: Some(i),
+                        total: Some(1000 + i),
+                        ..Update::default()
+                    },
+                ),
+            );
+            let slot = first[0].as_i64().unwrap();
+            assert_eq!(first[1], true);
+            assert_eq!(first[2][0]["name"], stage);
+            assert_eq!(first[2][0]["k"], 1);
+            assert_eq!(first[2][0]["n"], i % 19 + i % 7);
+            assert_eq!(first[2][1]["done"], i);
+            c.now += 0.25;
+            event(
+                &mut state,
+                c,
+                Request::Set(Update {
+                    step: Some("next".into()),
+                    done: Some(2 * i),
+                    ..Update::default()
+                }),
+            );
+            let view = Clock { k: slot, ..c };
+            let duration = (i % 12) as f64 / 4.;
+            let result = event(
+                &mut state,
+                view,
+                Request::Poll(
+                    "work".into(),
+                    Some(json!({"done":-1})),
+                    c.now - duration,
+                    1.,
+                ),
+            );
+            assert_eq!(result, json!([1f64.max(duration * 5.), []]));
+            assert_eq!(state.stage.done(), Some(2 * i));
+            // A poll explicitly naming the step may update a changed stage.
+            event(
+                &mut state,
+                view,
+                Request::Poll(
+                    "work".into(),
+                    Some(json!({"step":"named","done":i})),
+                    c.now,
+                    1.,
+                ),
+            );
+            assert_eq!(state.stage.done(), Some(i));
+            let last = event(
+                &mut state,
+                c,
+                Request::End("complete".into(), true, i % 3 == 0),
+            );
+            assert_eq!(last[0]["ev"], "stage_end");
+            assert_eq!(last[0]["warn"].as_bool(), (i % 3 == 0).then_some(true));
+            event(
+                &mut state,
+                c,
+                Request::Begin("new".into(), "fresh".into(), Update::default()),
+            );
+            let stale = event(
+                &mut state,
+                view,
+                Request::Poll(
+                    "named".into(),
+                    Some(json!({"step":"late","done":-2})),
+                    c.now,
+                    1.,
+                ),
+            );
+            assert_eq!(stale, json!([1., []]));
+            assert!(state.stage.done().is_none());
+            let inspect = event(&mut state, view, Request::Inspect);
+            assert_eq!(inspect[0]["step"], "named");
+            assert_eq!(inspect[1], i);
+            event(&mut state, c, Request::Release(slot));
+            assert!(state.retired.is_empty());
+            event(&mut state, c, Request::End(String::new(), true, false));
+            event(&mut state, c, Request::Release(slot + 1));
+            assert!(state.retired.is_empty());
+            c.now += 1.;
+            c.monotonic += 1.;
+        }
+    }
+
+    #[test]
+    fn redraw_preserves_terminal_width_and_erases_the_last_frame_once() {
+        let mut state = Handle::default();
+        let c = Clock {
+            mode: b"@bar",
+            k: 0,
+            n: 0,
+            now: 1.,
+            monotonic: 0.,
+        };
+        for width in 1..=256 {
+            let open = event(
+                &mut state,
+                c,
+                Request::Begin("試験 🧪".into(), "scan".into(), Update::default()),
+            );
+            assert_eq!(open[2], serde_json::json!([]));
+            let line = state.stage.line(
+                Clock {
+                    k: width as i64,
+                    ..c
+                },
+                width,
+            );
+            let draw = event(&mut state, c, Request::Output(None, width));
+            assert_eq!(draw, format!("\r{line}"));
+            let n = line.chars().count();
+            assert_eq!(state.shown, n);
+            let msg = event(&mut state, c, Request::Output(Some("status".into()), width));
+            let clear = if n == 0 {
+                String::new()
+            } else {
+                format!("\r{}\r", " ".repeat(n))
+            };
+            assert_eq!(msg, format!("{clear}status\n\r{line}"));
+            let end = event(&mut state, c, Request::End("".into(), true, false));
+            assert_eq!(end[0][0], clear);
+            assert_eq!(state.shown, 0);
+            assert_eq!(
+                event(&mut state, c, Request::Output(Some("after".into()), width)),
+                "after\n"
+            );
+            event(&mut state, c, Request::Release(width as i64));
+        }
     }
 }

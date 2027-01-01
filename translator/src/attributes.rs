@@ -91,7 +91,7 @@ struct Entry {
     variable: u8,
     storage: u8,
     host_check: u8,
-    invocation: u8,
+    shape: u8,
     location: u8,
     index: u8,
 }
@@ -100,7 +100,7 @@ const EMPTY: Entry = Entry {
     variable: 0,
     storage: 0,
     host_check: 0,
-    invocation: 0,
+    shape: 0,
     location: ABSENT,
     index: ABSENT,
 };
@@ -127,7 +127,13 @@ const fn build() -> [Entry; ROWS] {
                 if mask & stage != 0 {
                     // StorageKind: Input, InputPerPatch, Output, OutputPerPatch.
                     entry.storage = 1 + 2 * output as u8 + patch as u8;
-                    entry.invocation = (stage == CONTROL && output && !patch) as u8;
+                    // The low bit requests an invocation operand. Bits 1..2
+                    // count fixed operands (variable, location, component).
+                    // Bit 3 marks stages with per-vertex input indexing.
+                    let invocation = (stage == CONTROL && output && !patch) as u8;
+                    let primitive =
+                        (!output && stage & (CONTROL | EVALUATION | GEOMETRY) != 0) as u8;
+                    entry.shape = invocation | (primitive << 3);
                     match io {
                         Io::Position if stage == FRAGMENT => {
                             entry.variable = Io::FragmentCoord as u8
@@ -145,6 +151,8 @@ const fn build() -> [Entry; ROWS] {
                         // ViewportMask is an array even when only word zero exists.
                         entry.index = word as u8;
                     }
+                    let args = 1 + (entry.location != ABSENT) as u8 + (entry.index != ABSENT) as u8;
+                    entry.shape |= args << 1;
                 }
                 rows[at] = entry;
                 word += 1;
@@ -348,7 +356,16 @@ mod tests {
                     0x418..=0x5fc => ((off - 0x418) / 16) as u8,
                     _ => 255,
                 };
-                [io, storage, query, invocation, location, index]
+                let count = if io == 38 {
+                    3
+                } else if index == 255 {
+                    1
+                } else {
+                    2
+                };
+                let primitive = u8::from((2..=4).contains(&stage) && !write);
+                let shape = invocation | (count << 1) | (primitive << 3);
+                [io, storage, query, shape, location, index]
             } else {
                 [io, 0, 0, 0, 255, 255]
             };

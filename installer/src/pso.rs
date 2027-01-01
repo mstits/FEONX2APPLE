@@ -60,6 +60,7 @@ fn compose(path: &Path) -> Result<String> {
     crate::pso_tools::adapt(&mut script).context("Running Metal tools")?;
     crate::pso_prebuild::adapt(&mut script).context("Coordinating prewarm exports")?;
     crate::pso_targets::adapt(&mut script).context("Building Metal archive targets")?;
+    crate::pso_config::adapt(&mut script).context("Parsing Metal pipeline options")?;
     let anchor = "def _say(msg):";
     ensure!(
         script.matches(anchor).count() == 1,

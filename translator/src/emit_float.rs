@@ -34,8 +34,9 @@ const NEG: u32 = FP | 98;
 const PACK_HALF: u32 = 100;
 const SHL: u32 = 104;
 
-// Keep in sync with FloatStep in ryu_emit_float. Most instructions take
-// one word. Immediates are followed by their exact 32-bit payload.
+// Keep in sync with FloatStep in ryu_emit_float and ryu_compare_more.
+// Most steps take one word. Only unaligned literals need a payload word.
+// The three double-source steps each materialize a pair with one word.
 #[repr(u32)]
 #[derive(Clone, Copy)]
 enum Step {
@@ -60,14 +61,19 @@ enum Step {
     HalfAdd,
     HalfMul,
     HalfFma,
+    RegisterPair,
+    ImmediatePair,
+    BankPair,
+    AlignedConstant,
+    InvertedPredicate,
 }
 
 struct Program<'a>(&'a mut Vec<i32>);
 
 impl Program<'_> {
-    fn header(&mut self, rd: u32, wide: bool, write_cc: bool) {
-        self.0
-            .push((rd | u32::from(wide) << 8 | u32::from(write_cc) << 9) as i32);
+    fn header(&mut self, rd: u32, wide: bool, write_cc: bool, bank_high: u32) {
+        let flags = u32::from(wide) << 8 | u32::from(write_cc) << 9;
+        self.0.push((rd | flags | bank_high << 10) as i32);
     }
 
     fn step(&mut self, command: Step, dst: u32, arg: u32) {
@@ -75,8 +81,14 @@ impl Program<'_> {
     }
 
     fn constant(&mut self, dst: u32, bits: u32) {
-        self.step(Step::Immediate, dst, 0);
-        self.0.push(bits as i32);
+        // The high 21 bits fit beside the step and destination. This
+        // covers all Imm20 floats, widened half literals and scale factors.
+        if bits & 0x7ff == 0 {
+            self.step(Step::AlignedConstant, dst, bits >> 11);
+        } else {
+            self.step(Step::Immediate, dst, 0);
+            self.0.push(bits as i32);
+        }
     }
 
     fn source(&mut self, dst: u32, src: Source) {
@@ -84,6 +96,21 @@ impl Program<'_> {
             Source::Register(r) => self.step(Step::Register, dst, r),
             Source::Immediate(bits) => self.constant(dst, bits),
             Source::Bank(addr) => self.step(Step::Bank, dst, addr),
+        }
+    }
+
+    fn scalar_source(&mut self, dst: u32, src: Source, wide: bool) {
+        if !wide {
+            self.source(dst, src);
+            return;
+        }
+        // Register pairs use an odd upper register (which can alias the
+        // lower register). The split FP64 immediate supplies the 20 high
+        // bits, leaving the low word and twelve mantissa bits zero.
+        match src {
+            Source::Register(r) => self.step(Step::RegisterPair, dst, r | (r | 1) << 8),
+            Source::Immediate(bits) => self.step(Step::ImmediatePair, dst, bits >> 12),
+            Source::Bank(addr) => self.step(Step::BankPair, dst, addr),
         }
     }
 
@@ -227,16 +254,33 @@ impl Op {
 
     fn scalar(self, p: &mut Program<'_>, wide: bool) {
         let full = self.form == Form::Full;
-        p.header(self.rd(), wide, self.bit(if full { 52 } else { 47 }));
+        // There is at most one cbuf input, in B or C. Keep its high word
+        // offset in the header so 0x3fff + 1 cannot carry into the bank.
+        let bank_high = if wide && matches!(self.form, Form::Bank | Form::RegBank) {
+            self.bits(20, 0x3fff) + 1
+        } else {
+            0
+        };
+        p.header(
+            self.rd(),
+            wide,
+            self.bit(if full { 52 } else { 47 }),
+            bank_high,
+        );
         let a = self.source_a();
         let b = self.source_b(false);
-        p.source(A, a);
-        p.source(B, b);
+        p.scalar_source(A, a, wide);
+        p.scalar_source(B, b, wide);
         let predicate = self.bits(39, 15);
         if self.math == Math::Fma {
-            p.source(C, self.source_c());
+            p.scalar_source(C, self.source_c(), wide);
         } else if self.math == Math::MinMax {
-            p.step(Step::Predicate, C, predicate);
+            let load = if predicate & 8 == 0 {
+                Step::Predicate
+            } else {
+                Step::InvertedPredicate
+            };
+            p.step(load, C, predicate & 7);
         }
 
         let shift = if full { 8 } else { 0 };
@@ -428,24 +472,6 @@ fn minmax(p: &mut Program<'_>, predicate: u32, a: Source, b: Source, ma: Modifie
     }
 }
 
-// Convert an immediate Half exactly as the managed cast does. Preserve
-// the sign of zero and the NaN payload, quieting signaling NaNs.
-fn widen_half(bits: u16) -> u32 {
-    let sign = u32::from(bits & 0x8000) << 16;
-    let mantissa = u32::from(bits & 1023);
-    let exponent = u32::from(bits >> 10 & 31);
-    sign | match exponent {
-        0 if mantissa == 0 => 0,
-        0 => {
-            let shift = mantissa.leading_zeros() - 21;
-            (113 - shift) << 23 | ((mantissa << shift) & 1023) << 13
-        }
-        31 if mantissa == 0 => 0x7f80_0000,
-        31 => 0x7fc0_0000 | mantissa << 13,
-        _ => (exponent + 112) << 23 | mantissa << 13,
-    }
-}
-
 #[derive(Clone, Copy)]
 struct HalfSrc {
     src: Source,
@@ -461,8 +487,11 @@ impl HalfSrc {
     fn unpack(self, p: &mut Program<'_>, slot: u32) {
         match self.src {
             Source::Immediate(bits) => {
-                p.constant(slot, widen_half(bits as u16));
-                p.constant(slot + HIGH, widen_half((bits >> 16) as u16));
+                p.constant(slot, crate::folding::half(bits as u16) as u32);
+                p.constant(
+                    slot + HIGH,
+                    crate::folding::half((bits >> 16) as u16) as u32,
+                );
             }
             src if self.swizzle == 1 => {
                 p.source(slot, src);
@@ -551,7 +580,7 @@ impl Op {
     }
 
     fn half(self, p: &mut Program<'_>) {
-        p.header(self.rd(), false, false);
+        p.header(self.rd(), false, false, 0);
         let sources = self.half_sources();
         let sources = &sources[..if self.math == Math::Fma { 3 } else { 2 }];
         let format = if self.form == Form::Full {
@@ -688,10 +717,12 @@ mod tests {
             let mut steps = vec![];
             while let Some(w) = it.next() {
                 let tag = w & 255;
-                let arg = if tag == Step::Immediate as u32 {
-                    it.next().unwrap()
+                let (tag, arg) = if tag == Step::Immediate as u32 {
+                    (tag, it.next().unwrap())
+                } else if tag == Step::AlignedConstant as u32 {
+                    (Step::Immediate as u32, w & !0x7ff)
                 } else {
-                    w >> 11
+                    (tag, w >> 11)
                 };
                 steps.push((tag, w >> 8 & 7, arg));
             }
@@ -720,19 +751,56 @@ mod tests {
     #[test]
     fn rc_and_full_immediate_forms_route_the_addend_differently() {
         let raw = 9 | (12 << 8) | (0x7fffd << 20) | (37 << 39);
-        for row in [37, 71] {
-            let trace = Trace::new(row, raw);
-            assert_eq!(trace.args(Step::Register), [12, 37]);
-            assert_eq!(trace.args(Step::Bank), [0x7fffd]);
-            assert_eq!(trace.0[2].1, C);
-            assert_eq!(trace.ops(), [FMA]);
-        }
+        let bank = 0x7fffd;
+        let trace = Trace::new(71, raw);
+        assert_eq!(trace.args(Step::Register), [12, 37]);
+        assert_eq!(trace.args(Step::Bank), [bank]);
+        assert_eq!(trace.0[2].1, C);
+        assert_eq!(trace.ops(), [FMA]);
+        let double = Trace::new(37, raw);
+        assert_eq!(double.args(Step::RegisterPair), [0x0d0c, 0x2525]);
+        assert_eq!(double.args(Step::BankPair), [bank]);
+        assert_eq!(double.0[2].1, C);
+        assert_eq!(double.ops(), [FMA]);
         let trace = Trace::new(72, raw);
         assert_eq!(trace.args(Step::Register), [12, 9]);
         assert_eq!(trace.args(Step::Immediate), [(raw >> 20) as u32]);
         assert_eq!(trace.0[1].1, B);
         let split = Trace::new(58, (1 << 56) | (0x12345 << 20));
         assert_eq!(split.args(Step::Immediate), [0x9234_5000]);
+    }
+
+    #[test]
+    fn double_register_pairs_and_cbuf_offsets_never_carry_into_other_fields() {
+        for reg in 0..256 {
+            let raw = u64::from(reg | reg << 8) | (0x7ffff << 20) | (1 << 56);
+            let trace = Trace::new(32, raw);
+            assert_eq!(trace.args(Step::RegisterPair), [reg | ((reg | 1) << 8)]);
+            assert_eq!(trace.args(Step::BankPair), [0x7ffff]);
+            let mut words = vec![];
+            plan(32, raw, 0, &mut words);
+            assert_eq!(words[0] >> 10, 0x4000);
+            assert_eq!(words[0] & 255, reg as i32);
+            let imm = Trace::new(31, raw);
+            assert_eq!(imm.args(Step::ImmediatePair), [0xfffff]);
+            assert_eq!(imm.ops(), [ADD]);
+        }
+    }
+
+    #[test]
+    fn aligned_literal_uses_one_word_without_losing_sign_or_nan_payload() {
+        let mut words = vec![];
+        for n in 0..256u32 {
+            let bits = (n << 24) | (n << 11);
+            words.clear();
+            Program(&mut words).constant(7, bits);
+            assert_eq!(words.len(), 1);
+            assert_eq!(words[0] as u32 & !0x7ff, bits);
+            words.clear();
+            Program(&mut words).constant(7, bits | 1);
+            assert_eq!(words.len(), 2);
+            assert_eq!(words[1] as u32, bits | 1);
+        }
     }
 
     #[test]
@@ -785,6 +853,12 @@ mod tests {
     #[test]
     fn minmax_preserves_negative_zero_and_constant_predicates() {
         let pair = (2 << 8) | (3 << 20);
+        for pred in 0..8 {
+            let trace = Trace::new(76, pair | (pred << 39));
+            assert_eq!(trace.args(Step::Predicate), [pred as u32]);
+            let inverted = Trace::new(38, pair | ((pred | 8) << 39));
+            assert_eq!(inverted.args(Step::InvertedPredicate), [pred as u32]);
+        }
         assert_eq!(
             Trace::new(76, pair).ops(),
             [OR, SHL, EQ, MIN, SELECT, AND, MAX, SELECT, SELECT]
@@ -850,7 +924,10 @@ mod tests {
                 (0, _) => (f32::from(mantissa) / 16_777_216.).to_bits(),
                 _ => (f32::from(1024 + mantissa) * 2f32.powi(i32::from(exponent) - 25)).to_bits(),
             };
-            assert_eq!(widen_half(bits), positive | (u32::from(bits >> 15) << 31));
+            assert_eq!(
+                crate::folding::half(bits) as u32,
+                positive | (u32::from(bits >> 15) << 31)
+            );
         }
     }
 }

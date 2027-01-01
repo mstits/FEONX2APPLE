@@ -16,7 +16,7 @@ calls = Counter()
 def audit(event, args):
     if event == 'subprocess.Popen':
         assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
-        assert args[1][1:] in (['mac-manifest','targets'], ['nacp-meta','edition'], ['dump-pack'])
+        assert args[1][1:] in (['nacp-meta','edition'], ['dump-pack'])
     if event == 'socket.connect': raise AssertionError(event)
 sys.addaudithook(audit)
 if installed:

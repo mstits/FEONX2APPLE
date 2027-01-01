@@ -14,7 +14,7 @@ const RET: u64 = 0x950;
 // Preserve which check failed and the original diagnostic order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
-enum Error {
+pub(super) enum Error {
     Input = -1,
     Count = 1,
     Helper,
@@ -67,6 +67,15 @@ impl Event {
         if !module.inside(self.address) {
             return Err(Error::Instruction);
         }
+        if let Some(target) = self.checked_transfer(any_hit)?
+            && !module.inside(target)
+        {
+            return Err(Error::Transfer);
+        }
+        Ok(())
+    }
+
+    fn checked_transfer(&self, any_hit: bool) -> Result<Option<u64>, Error> {
         if self.flags & 1 != 0 {
             return Err(Error::Unsupported);
         }
@@ -75,8 +84,7 @@ impl Event {
         let mode = (self.hi >> 21) & 0x7f;
         match self.lo & 0xfff {
             CALL if mode != 0b001_1110 => return Err(Error::Call),
-            CALL | BRA if !module.inside(self.direct_target()?) => return Err(Error::Transfer),
-            CALL | BRA => {}
+            CALL | BRA => return self.direct_target().map(Some),
             RET => {
                 let expected_ra = if any_hit { 6 } else { 4 };
                 if mode != 0b001_1111
@@ -95,7 +103,27 @@ impl Event {
             _ if self.flags & 2 != 0 => return Err(Error::Indirect),
             _ => {}
         }
-        Ok(())
+        Ok(None)
+    }
+
+    // The decoder checks a transfer before it has a complete module. The
+    // emitter can also request just a call, return or direct target check.
+    pub(super) fn transfer(&self, any_hit: bool) -> Result<u64, Error> {
+        let opcode = self.lo & 0xfff;
+        match self.kind {
+            1 if opcode != CALL => Err(Error::Call),
+            2 if opcode != RET => Err(if any_hit {
+                Error::AnyReturn
+            } else {
+                Error::Return
+            }),
+            3 if matches!(opcode, CALL | BRA) => self.direct_target(),
+            3 => Err(Error::Direct),
+            0..=2 => self
+                .checked_transfer(any_hit)
+                .map(Option::unwrap_or_default),
+            _ => Err(Error::Input),
+        }
     }
 }
 
@@ -195,9 +223,9 @@ pub unsafe extern "C" fn feo_ryu_ray_operations(
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
-    id: i32,
-    function: i32,
-    stage: i32,
+    pub(super) id: i32,
+    pub(super) function: i32,
+    pub(super) stage: i32,
 }
 
 #[repr(C)]
@@ -244,7 +272,7 @@ fn emit_group(group: &mut [Entry], vft: bool, steps: &mut Vec<Step>) {
     }
 }
 
-fn dispatch(entries: &[Entry]) -> Vec<Step> {
+pub(super) fn dispatch(entries: &[Entry]) -> Vec<Step> {
     let vft = entries.len() > 16 && entries.iter().all(|e| e.function == e.id);
     let (mut hit, mut main): (Vec<_>, Vec<_>) =
         entries.iter().copied().partition(|e| e.stage == ANY_HIT);
@@ -307,6 +335,39 @@ mod tests {
             address,
             lo,
             hi,
+        }
+    }
+
+    #[test]
+    fn early_transfer_checks_distinguish_required_forms_and_direct_targets() {
+        for i in 0..512u64 {
+            let address = 0x10000 + i * 16;
+            let displacement = (i as i64 - 256) * 4;
+            let bits = (displacement as u64) & 0xffff_ffff_ffff;
+            let mut call = event(
+                1,
+                0,
+                address,
+                CALL | (bits << 34),
+                (bits >> 30) | (30 << 21),
+            );
+            let target = (address as i64 + 16 + displacement * 4) as u64;
+            assert_eq!(call.transfer(false), Ok(target));
+            call.hi ^= 1 << (21 + i % 7);
+            assert_eq!(call.transfer(false), Err(Error::Call));
+            call.kind = 3;
+            assert_eq!(call.transfer(false), Ok(target));
+            let mut ret = event(2, 0, address, RET | ((4 + 2 * (i % 2)) << 24), 31 << 21);
+            assert_eq!(ret.transfer(i % 2 == 1), Ok(0));
+            ret.hi ^= 1 << (i % 18);
+            assert_eq!(
+                ret.transfer(i % 2 == 1),
+                Err(if i % 2 == 1 {
+                    Error::AnyReturn
+                } else {
+                    Error::Return
+                })
+            );
         }
     }
 

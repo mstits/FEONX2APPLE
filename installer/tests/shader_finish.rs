@@ -17,7 +17,7 @@ if installed:
     from dmsh_abi import _feo_shader as bridge
     calls = collections.Counter()
     def _feo_shader(stage, action, **fields):
-        assert stage == 'finish'
+        assert stage in ('finish','compile_stages')
         calls[action] += 1
         return bridge(stage, action, **fields)
     def raw(action, src, **fields):

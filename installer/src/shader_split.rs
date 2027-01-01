@@ -1,9 +1,9 @@
-//! Adapt the pinned NVN splitter after the Maxwell decoder. Retain its
-//! archive readers, spool and table headers. The final pairing pass sends
-//! only source metadata, the compact pixel maps and existing pair rows.
+//! Adapt the pinned NVN splitter after the Maxwell decoder. Share raw bytes
+//! with the archive readers and retain the spool and table headers. The
+//! pairing pass sends only metadata, pixel maps and existing pair rows.
 use anyhow::{Context, Result, ensure};
 
-fn section(script: &mut String, from: &str, to: &str, text: &str) -> Result<()> {
+pub(crate) fn section(script: &mut String, from: &str, to: &str, text: &str) -> Result<()> {
     ensure!(
         script.matches(from).count() == 1,
         "Missing or ambiguous splitter section {from}"
@@ -18,6 +18,18 @@ fn section(script: &mut String, from: &str, to: &str, text: &str) -> Result<()> 
 
 pub(crate) fn adapt(script: &mut String) -> Result<()> {
     crate::ryu_decode::adapt_split(script)?;
+    crate::split_scan::adapt(script)?;
+    crate::split_aplib::adapt(script)?;
+    crate::split_archives::adapt(script)?;
+    crate::split_effects::adapt(script)?;
+    crate::split_loose::adapt(script)?;
+    crate::split_lzx::adapt(script)?;
+    crate::split_networks::adapt(script)?;
+    crate::split_nvn::adapt(script)?;
+    crate::split_programs::adapt(script)?;
+    crate::split_rdhs::adapt(script)?;
+    crate::split_snows::adapt(script)?;
+    crate::split_snvn::adapt(script)?;
     section(
         script,
         "def pixel_input_cover(shaders):",

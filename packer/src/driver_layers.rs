@@ -40,6 +40,7 @@ pub(crate) enum Request {
         from_seed: bool,
         first: Option<PathBuf>,
         reuse: bool,
+        mods: bool,
     },
     Validator {
         found: bool,
@@ -494,6 +495,7 @@ impl Request {
                 from_seed,
                 first,
                 reuse,
+                mods,
             } => {
                 let (name, compiler) = match api.as_str() {
                     "gl" if fixed => ("GL", json!(["option", "fixed-function"])),
@@ -504,9 +506,9 @@ impl Request {
                 let seed_only = from_seed && !first.is_some_and(|p| p.exists());
                 Ok(json!({
                     "name": name,
-                    "stage": format!("{name} shaders"),
+                    "stage": format!("{name} shaders"), "step": "checking the inputs",
                     "check": api == "gl" && !fixed && !seed_only,
-                    "mods": !fixed,
+                    "mods": mods && !fixed,
                     "compiler": reuse.then_some(compiler),
                     "options": if fixed { vec!["--fixed-function"] } else { vec![] },
                 }))
@@ -556,7 +558,7 @@ impl Request {
                 );
                 let out = mac_out.unwrap_or(sh);
                 let script = repo.join(format!("dm/gfx/tools/{api}_shaders.py"));
-                Ok(json!([out, script, out.join(api)]))
+                Ok(json!([out, script]))
             }
         }
     }

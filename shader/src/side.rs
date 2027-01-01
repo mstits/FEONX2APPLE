@@ -24,7 +24,7 @@ fn offset(src: &str, index: usize) -> usize {
     src[..index].chars().count()
 }
 
-fn close(src: &str, at: usize, open: char, shut: char) -> Option<usize> {
+pub(super) fn close(src: &str, at: usize, open: char, shut: char) -> Option<usize> {
     let mut depth = 1usize;
     for (i, ch) in src.get(at..)?.match_indices([open, shut]) {
         if ch.starts_with(open) {
@@ -135,12 +135,16 @@ pub(super) fn entry<'a>(src: &'a str, name: &str) -> Result<Option<Fragment<'a>>
         .transpose()
 }
 
-pub(super) fn body(src: &str) -> Option<[usize; 3]> {
+pub(super) fn body_bytes(src: &str) -> Option<[usize; 3]> {
     let m = BODY.find(src)?;
     let head = close(src, m.end(), '(', ')')?;
     let start = src[head..].find('{').map_or(0, |i| head + i + 1);
     let end = close(src, start, '{', '}')?;
-    Some([m.start(), head, end].map(|i| offset(src, i)))
+    Some([m.start(), head, end])
+}
+
+pub(super) fn body(src: &str) -> Option<[usize; 3]> {
+    body_bytes(src).map(|indices| indices.map(|i| offset(src, i)))
 }
 
 fn calling(attr: &str, params: &[&str], args: &str, name: &str, ret: &str, tail: &str) -> String {

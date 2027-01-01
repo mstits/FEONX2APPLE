@@ -17,7 +17,7 @@ if installed:
     from dmsh_abi import _feo_shader as bridge
     calls = collections.Counter()
     def _feo_shader(stage, action, **fields):
-        assert stage == 'groups'
+        assert stage in ('groups','compile_stages')
         calls[action] += 1
         return bridge(stage, action, **fields)
     def scan(action, data, **fields):
@@ -149,7 +149,7 @@ for i in range(256):
         print(json.dumps([i,stage,dep,trace,result,[sorted(c.items()) for c in counters],files,messages.getvalue()],
                          separators=(',',':'),default=str))
 if installed:
-    for action in ('vertex','shape','pixel','reads'): assert calls[action]==256,calls
+    for action in ('vertex','shape','pixel','pixel_jobs','reads'): assert calls[action]==256,calls
     assert calls['pad'] >= 200 and calls['locations'] >= 200, calls
 "#;
 

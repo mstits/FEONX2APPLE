@@ -113,6 +113,28 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
                 .with_context(|| format!("Missing CLI boundary {stop}"))?;
         driver.replace_range(at..to, body);
     }
+    // A pin or earlier Mac adapter may have introduced a new option. Do
+    // not silently drop it from the native grammar or help diagnostics.
+    let first = driver
+        .find("    ap.add_argument('nsp_dir'")
+        .context("Missing CLI arguments")?;
+    let end = first
+        + driver[first..]
+            .find("    return ap.parse_args(argv)")
+            .context("Missing CLI result")?;
+    ensure!(
+        crate::hash(&driver.as_bytes()[first..end])
+            == "b6dc5baa678d4071d47fa8e112b35dd734927af1633d6235177e83091e5eec40",
+        "Mac CLI options changed"
+    );
+    driver.replace_range(
+        first..end,
+        r#"    for names, fields in _cli('grammar', platform=PLATFORM):
+        if fields.get('action') == 'boolean': fields['action'] = argparse.BooleanOptionalAction
+        if fields.get('type') == 'int': fields['type'] = int
+        ap.add_argument(*names, **fields)
+"#,
+    );
     let digest = crate::hash(include_bytes!("../../packer/src/driver_cli.rs"));
     driver.push_str(&format!("\n# feo driver CLI {digest}\n"));
     Ok(())

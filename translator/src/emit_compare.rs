@@ -211,53 +211,45 @@ impl Builder<'_> {
     }
 
     fn float_compare(&mut self, cond: i32, a: Float, b: Float, precision: i32) -> Id {
-        // With relaxed Metal math, self-comparisons can lose NaN guards.
-        // Preserve the explicit IsNan path and strip redundant wrappers.
-        if a.same(b) {
-            return match cond {
-                0 | 1 | 4 | 5 => self.imm(0),
-                10 | 11 | 14 | 15 => self.imm(-1),
-                _ => {
-                    let ordered = cond < 8;
-                    if let Some(magnitude) = a.magnitude() {
-                        return self.imm(-i32::from(ordered == (magnitude <= 0x7f80_0000)));
-                    }
-                    let nan = self.op(precision | IS_NAN, a.base, 0);
-                    if ordered { self.op(NOT, nan, 0) } else { nan }
-                }
+        use crate::compare_more::{Test, comparison};
+
+        let same = a.same(b);
+        let recipe = comparison(cond, same);
+        if let Test::Constant(value) = recipe.test {
+            return self.imm(-i32::from(value));
+        }
+        if same {
+            if let Some(magnitude) = a.magnitude() {
+                let nan = magnitude > 0x7f80_0000;
+                return self.imm(-i32::from(nan ^ recipe.invert));
+            }
+            let nan = self.op(precision | IS_NAN, a.base, 0);
+            return if recipe.invert {
+                self.op(NOT, nan, 0)
+            } else {
+                nan
             };
         }
-        let may_nan = |v: Float| v.magnitude().is_none_or(|m| m > 0x7f80_0000);
-        match cond {
-            0 => self.imm(0),
-            15 => self.imm(-1),
-            7 | 8 | 10 => {
-                // NUM/NAN need only the NaN tests. EQU additionally accepts
-                // ordered equality. Omit checks on known non-NaN constants.
-                let mut result = (cond == 10).then(|| self.op(precision | EQ, a.id, b.id));
-                for v in [a, b] {
-                    if may_nan(v) {
-                        let nan = self.op(precision | IS_NAN, v.id, 0);
-                        result = Some(match result {
-                            Some(prev) => self.op(OR, prev, nan),
-                            None => nan,
-                        });
-                    }
-                }
-                let result = result.unwrap_or_else(|| self.imm(0));
-                if cond == 7 {
-                    self.op(NOT, result, 0)
-                } else {
-                    result
+        let mut result = match recipe.test {
+            Test::Ordered(inst) => Some(self.op(precision | inst, a.id, b.id)),
+            _ => None,
+        };
+        if recipe.include_nan || result.is_none() {
+            for v in [a, b] {
+                if v.magnitude().is_none_or(|m| m > 0x7f80_0000) {
+                    let nan = self.op(precision | IS_NAN, v.id, 0);
+                    result = Some(match result {
+                        Some(prev) => self.op(OR, prev, nan),
+                        None => nan,
+                    });
                 }
             }
-            _ => {
-                // Unordered LTU/LEU/GTU/NEU/GEU are negated ordered
-                // comparisons, so they do not need separate NaN tests.
-                let ordered = if cond > 8 { 15 - cond } else { cond };
-                let cmp = self.op(precision | comparison(ordered, true), a.id, b.id);
-                if cond > 8 { self.op(NOT, cmp, 0) } else { cmp }
-            }
+        }
+        let result = result.unwrap_or_else(|| self.imm(0));
+        if recipe.invert {
+            self.op(NOT, result, 0)
+        } else {
+            result
         }
     }
 

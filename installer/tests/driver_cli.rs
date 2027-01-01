@@ -121,7 +121,7 @@ for i in range(256):
     print(json.dumps(events))
 
 if installed:
-    assert actions == {'parse','parsed','progress','prompt','input','folders','folder','work',
+    assert actions == {'parse','parsed','grammar','progress','prompt','input','folders','folder','work',
                        'error','stop','interrupt','unexpected'}, actions
     d.main = lambda _: None
     result = []

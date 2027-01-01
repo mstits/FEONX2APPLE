@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use support::Harness;
 
 const PROBE: &str = r#"
-import json, sys
+import json, subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -18,11 +18,25 @@ assert Path(d.__file__) == root / 'scripts/build_ipa_from_nsp.py'
 d.pg = pg
 d.PROG = Mock()
 calls = []
+cli = False
 def audit(event, args):
     if event == 'subprocess.Popen' and args[1][1:2] == ['build-plan']:
-        assert Path(args[0]) == root / 'dm/mac/feo-pack'
-        calls.append(args[1][2])
+        assert cli and Path(args[0]) == root / 'dm/mac/feo-pack', args
 sys.addaudithook(audit)
+if installed:
+    plan = d._driver_plan
+    def track(stage, **facts):
+        global survey, notes
+        value = plan(stage, **facts)
+        if stage == 'profileplan' and facts['op'] == 'survey':
+            calls.append('survey')
+            survey, notes = facts, value
+        return value
+    d._driver_plan = track
+    def headers_done(result, function, args):
+        calls.append('headers')
+        return result
+    d._driver_library().feo_profile_headers.errcheck = headers_done
 
 read_facts = pg.facts_of
 def facts(code, manifest):
@@ -92,6 +106,25 @@ for i in range(224):
     assert messages[-1].startswith('survey report: ')
     print(json.dumps([i,result['version'],mac(report),[mac(s) for s in messages[3:-1]],short]))
 assert calls==(['survey','headers']*224 if installed else [])
+if installed:
+    # A failed provider after a full batch must retain its original exception.
+    failure = RuntimeError('interrupted stream')
+    def interrupted():
+        yield from files
+        raise failure
+    try: d.unknown_headers(interrupted(), 4, pg.MAGICS)
+    except RuntimeError as e: assert e is failure
+    else: raise AssertionError('lost provider exception')
+    # Exercise both public CLI commands separately against the same inputs.
+    cli = True
+    def command(args, data):
+        output = subprocess.run([d._FEO_PACK,'build-plan',*args], input=data,
+                                capture_output=True, encoding='utf-8', check=True)
+        return json.loads(output.stdout)
+    assert command(['survey',survey['work']],json.dumps(survey['request'])) == notes
+    assert (survey['work']/'survey.md').read_bytes().decode() == report
+    rows = [d._header_rules(pg.MAGICS[::2], i%9), *((p,n,h.hex()) for p,n,h in files)]
+    assert command(['headers'], ''.join(json.dumps(row)+'\n' for row in rows)) == short
 "#;
 
 fn run(h: &Harness, mode: &str) -> Result<String> {
@@ -108,7 +141,7 @@ fn run(h: &Harness, mode: &str) -> Result<String> {
 #[test]
 #[ignore = "requires the pinned engine and installed Mac build driver"]
 fn build_plan() -> Result<()> {
-    let h = Harness::load(&[])?;
+    let h = Harness::load(&[(".feo-module", "dm/mac/libfeo_module.dylib")])?;
     let expected = run(&h, "reference")?;
     let actual = run(&h, "installed")?;
     ensure!(

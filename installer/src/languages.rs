@@ -14,22 +14,16 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
         start..end,
         r#"
 def language_code(s):
-    return _feo_pack('languages', 'code', s) or None
+    return _driver_plan('language', op='code', input=s)
 
 
 def language_list(codes):
-    return _feo_pack('languages', 'list', *codes)
+    return _driver_plan('language', op='list', codes=list(codes))
 
 
 def _feo_languages(want, asked, seed, *dirs):
-    result = _feo_pack('languages', 'select', want, '1' if asked else '0', json.dumps(list(seed)), *dirs)
-    try:
-        source, have, picked = json.loads(result)
-        if dirs:
-            if type(source) is not int or not 0 <= source < len(dirs): raise ValueError
-        elif source is not None: raise ValueError
-        if not isinstance(have, list) or not isinstance(picked, str): raise ValueError
-    except (TypeError, ValueError) as e: raise BuildError('Invalid game language selection') from e
+    source, have, picked = _driver_plan('language', op='select', want=want, asked=bool(asked),
+                                         seed=json.dumps(list(seed)), dirs=[list(os.fsencode(p)) for p in dirs])
     return (dirs[source] / 'control.nacp' if dirs else None), have, picked
 
 

@@ -66,10 +66,14 @@ assert Path(nacp.__file__).samefile(root / 'dm/tools/nacp.py')
 driver.nacp = nacp
 calls = []
 def audit(event, args):
-    if event == 'subprocess.Popen':
-        assert installed and Path(args[0]) == root / 'dm/mac/feo-pack'
-        calls.append(args[1][1:3])
+    if event in ('subprocess.Popen', 'socket.connect'): raise AssertionError(event)
 sys.addaudithook(audit)
+if installed:
+    native = driver._driver_plan
+    def trace(stage, **facts):
+        if stage == 'language': calls.append(facts['op'])
+        return native(stage, **facts)
+    driver._driver_plan = trace
 
 codes = [code for code, name in nacp.LANGUAGES]
 assert len(codes) == 18
@@ -96,7 +100,7 @@ for i in range(int(sys.argv[3])):
         return path, have, driver.game_language(want, asked, have)
     calls.clear()
     choice = result(select)
-    if installed: assert calls == [['languages', 'select']], (i, calls)
+    if installed: assert calls == ['select'], (i, calls)
     row = [i, want, asked, choice]
     if variant in (1, 4, 7, 10, 12):
         path = driver.languages_control(*dirs)

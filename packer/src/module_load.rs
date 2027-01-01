@@ -1,40 +1,56 @@
 //! Decode the three segments of an unencrypted NSO or NRO for the Mac
 //! rewriter. File and memory offsets have different alignment rules. Check
 //! the entire layout before allocating a segment or forwarding any metadata.
+pub mod build_plan;
 mod capture_plan;
 pub mod check_formats;
 mod driver_addons;
 mod driver_app;
 mod driver_build;
 mod driver_capture;
+mod driver_captureplan;
 mod driver_chain;
 mod driver_cli;
+mod driver_compileplan;
 mod driver_external;
 mod driver_fingerprint;
 mod driver_formats;
+mod driver_hostplan;
 mod driver_layers;
 mod driver_lib;
+mod driver_local;
 mod driver_main;
 mod driver_mods;
 mod driver_nvn;
+mod driver_process;
+mod driver_profileplan;
 mod driver_progress;
 mod driver_regions;
 mod driver_reports;
 mod driver_romfs;
 mod driver_selection;
 mod driver_siblings;
+mod driver_splitops;
 mod driver_stages;
 mod driver_survey;
 mod driver_ue;
+pub mod files;
 pub mod fingerprints;
 mod frame_plan;
 mod image_index;
+#[expect(dead_code, reason = "Only the CLI reads language arguments from argv")]
+mod languages;
+#[expect(dead_code, reason = "Only the CLI reads manifest requests from stdin")]
+mod mac_manifest;
 mod module_info;
 mod msl_trailer;
 mod profile_lookup;
 pub mod profile_programs;
+pub mod profile_writer;
 mod regular;
 pub mod shader_keys;
+#[expect(dead_code, reason = "Only the CLI calls shader_rows::run directly")]
+mod shader_rows;
 pub mod versions;
 use anyhow::{Context, Result, bail, ensure};
 use regular::regular;

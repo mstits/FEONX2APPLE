@@ -79,7 +79,7 @@ fn survey(i: usize) -> Value {
 // Use separate interpreters so driver imports cannot leak between checkouts.
 // Supply the survey decisions directly to test writing independently of guess().
 const TRIALS: &str = r#"
-import json, sys
+import json, subprocess, sys
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,12 +93,21 @@ driver.pg = SimpleNamespace()  # Normally imported by main after parsing its arg
 driver.say = print
 
 calls = 0
+cli = False
 def audit(event, args):
-    global calls
     if event == 'subprocess.Popen' and args[1][1:2] == ['write-profile']:
-        assert Path(args[0]) == root / 'dm/mac/feo-pack'
-        calls += 1
+        assert cli and Path(args[0]) == root / 'dm/mac/feo-pack', args
 sys.addaudithook(audit)
+if installed:
+    plan = driver._driver_plan
+    def track(stage, **fields):
+        global calls, request, notes
+        value = plan(stage, **fields)
+        if stage == 'profileplan' and fields['op'] == 'write':
+            calls += 1
+            request, notes = fields['request'], value
+        return value
+    driver._driver_plan = track
 
 def snapshot(folder):
     return {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in folder.iterdir()}
@@ -123,6 +132,7 @@ for i, case in enumerate(json.load(sys.stdin)):
     driver.pg.guess = unexpected_guess
     driver.write_profile(folder, app, {}, program_of=parent)
     assert snapshot(folder) == edited, (i, 'changed an edited profile')
+    if installed: assert calls == before + 2 and request is None
 
 if installed:
     driver.pg.guess = lambda _: case['guesses']
@@ -169,6 +179,20 @@ if installed:
         reject(folder, facts)
         assert list(folder.iterdir()) == [link] and link.is_symlink()
     assert list(target.iterdir()) == [sentinel] and sentinel.read_bytes() == b'original'
+
+    # The standalone CLI still accepts the request from the driver.
+    fresh, standalone = Path('direct-writer'), Path('cli-writer')
+    driver.write_profile(fresh, app, facts)
+    cli = True
+    def command(value):
+        result = subprocess.run([driver._FEO_PACK, 'write-profile', standalone],
+                                input=json.dumps(value), capture_output=True, encoding='utf-8', check=True)
+        return result.stdout.splitlines()
+    assert command(request) == [n.replace(str(fresh),str(standalone)) for n in notes]
+    assert {p.name:p.read_bytes() for p in fresh.iterdir()} == {
+        p.name:p.read_bytes() for p in standalone.iterdir()}
+    driver.write_profile(fresh, app, {})
+    assert command(None) == [n.replace(str(fresh),str(standalone)) for n in notes]
 "#;
 
 fn run(python: &Path, root: &Path, work: &Path, mode: &str) -> Result<String> {
@@ -204,6 +228,7 @@ fn profile_writer() -> Result<()> {
     for (marker, name) in [
         (".feo-script", "scripts/build_ipa_from_nsp.py"),
         (".feo-pack", "dm/mac/feo-pack"),
+        (".feo-module", "dm/mac/libfeo_module.dylib"),
     ] {
         let file = runtime.join(name);
         ensure!(file.symlink_metadata()?.is_file(), "Invalid {name}");

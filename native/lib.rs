@@ -184,18 +184,44 @@ mod memstat;
 #[cfg(feo_host_msl)]
 mod metal_archive;
 #[cfg(feo_host_msl)]
+mod metal_attachments;
+#[cfg(feo_host_msl)]
 mod metal_bindings;
 #[cfg(feo_host_msl)]
 mod metal_commands;
 #[cfg(feo_host_msl)]
 mod metal_dirty;
+#[cfg(feo_host_msl)]
+mod metal_hazards;
 mod metal_helpers;
 #[cfg(feo_host_msl)]
 mod metal_indices;
 #[cfg(feo_host_msl)]
+mod metal_late_alias;
+#[cfg(feo_host_msl)]
+mod metal_late_buffers;
+#[cfg(feo_host_msl)]
+mod metal_late_defer;
+#[cfg(feo_host_msl)]
+mod metal_late_export;
+#[cfg(feo_host_msl)]
+mod metal_late_hdr;
+#[cfg(feo_host_msl)]
+mod metal_late_image;
+#[cfg(feo_host_msl)]
+mod metal_late_indices;
+#[cfg(feo_host_msl)]
+mod metal_late_link;
+#[cfg(feo_host_msl)]
+mod metal_late_pool;
+#[cfg(feo_host_msl)]
+mod metal_late_warm;
+#[cfg(feo_host_msl)]
 mod metal_learning;
 #[cfg(feo_host_msl)]
 mod metal_library;
+#[cfg(feo_host_msl)]
+mod metal_manifest;
 #[cfg(feo_host_msl)]
 mod metal_mdx;
 #[cfg(feo_host_msl)]
@@ -205,9 +231,15 @@ mod metal_pack;
 #[cfg(feo_host_msl)]
 mod metal_pending;
 #[cfg(feo_host_msl)]
+mod metal_pipeline;
+#[cfg(feo_host_msl)]
 mod metal_pool;
 #[cfg(feo_host_msl)]
+mod metal_registry;
+#[cfg(feo_host_msl)]
 mod metal_reports;
+#[cfg(feo_host_msl)]
+mod metal_residency;
 #[cfg(feo_host_msl)]
 mod metal_shader_map;
 #[cfg(feo_host_msl)]
@@ -216,6 +248,12 @@ mod metal_spans;
 mod metal_sparse;
 #[cfg(feo_host_msl)]
 mod metal_state;
+#[cfg(feo_host_msl)]
+mod metal_surfaces;
+#[cfg(feo_host_msl)]
+mod metal_tiles;
+#[cfg(feo_host_msl)]
+mod metal_timing;
 #[cfg(feo_host_msl)]
 mod metal_vertex;
 #[cfg(feo_host_msl)]

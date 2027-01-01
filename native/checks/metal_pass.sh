@@ -200,6 +200,7 @@ compile() {
 }
 extract "$nvn"
 compile $san -o "$work/reference.o"
+cp "$work/scan.h" "$work/original.h"
 extract "$stage"
 compile -o "$work/port.o"
 nm -uj "$work/port.o" > "$work/imports"
@@ -221,9 +222,43 @@ for side in reference port; do
     "$work/$side" > "$work/$side.out"
 done
 cmp "$work/reference.out" "$work/port.out"
-echo 'Metal pass scans and first-draw coverage matched 3083 synthetic scenarios'
+echo "Metal pass scans and first-draw coverage matched $(awk 'END {print NR}' "$work/port.out") synthetic scenarios"
 if [ -z "$san" ] && [ "${FEO_BENCH:-0}" = 1 ]; then
-    for side in reference port; do
-        "$work/$side" "$side"
+    set -- port reference
+    # PR 21 already used the Rust command cursor. Combine that cursor with
+    # the original pass code and verify the resulting file against the
+    # measured PR 21 fixture before using it as a timing reference.
+    cp "$work/scan.h" "$work/current.h"
+    {
+        awk '/^static int draw_binding_op\(/ {exit} {print}' "$work/current.h"
+        sed -n '/^static int draw_binding_op(/,$p' "$work/original.h"
+    } > "$work/scan.h"
+    if [ "$(shasum -a 256 "$work/scan.h" | cut -d' ' -f1)" = f8393c4fc903395fe544ab858a707dd6a0e2d76afe9686cea86aedaf7823c0f7 ]; then
+        compile -o "$work/pr21.o"
+        rustc --edition 2024 -O -Dwarnings -Cpanic=abort -Ctarget-cpu="$cpu" --cfg feo_host_msl \
+            -Clink-arg="$work/pr21.o" -lobjc -lframework=Foundation native/checks/metal_pass.rs -o "$work/pr21"
+        set -- "$@" pr21
+    else
+        echo 'Skipping PR 21 timing because the command cursor has changed.' >&2
+    fi
+    previous=7d1fb298955a2e3d7774769559d276e0601a092f
+    if git cat-file -e "$previous:native/metal_pass.rs" 2>/dev/null && \
+        [ "$(shasum -a 256 "$work/current.h" | cut -d' ' -f1)" = cff0ce9d4a24ba8945036fedddc8a3e45895d17d32841ec74e2bc989ae6c2f47 ]; then
+        mkdir -p "$work/native/checks"
+        for file in metal_commands.rs metal_pass.rs; do
+            git show "$previous:native/$file" > "$work/native/$file"
+        done
+        cp native/checks/metal_pass.rs "$work/native/checks/"
+        rustc --edition 2024 -O -Dwarnings -Cpanic=abort -Ctarget-cpu="$cpu" --cfg feo_host_msl \
+            -Clink-arg="$work/port.o" -lobjc -lframework=Foundation "$work/native/checks/metal_pass.rs" -o "$work/pr22"
+        set -- "$@" pr22
+    else
+        echo 'Skipping PR 22 timing because the fixture changed or the revision is unavailable.' >&2
+    fi
+    for side in "$@"; do
+        "$work/$side" > "$work/$side.out"
+        cmp "$work/reference.out" "$work/$side.out"
     done
+    rustc --edition 2024 -O -Dwarnings native/checks/metal_pass_bench.rs -o "$work/bench"
+    "$work/bench" "$work" "$@"
 fi

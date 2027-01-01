@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Phase {
     Begin,
@@ -101,10 +101,49 @@ pub(crate) struct Step {
 
 impl Step {
     pub(crate) fn advance(self) -> Result<Value> {
-        Ok(serde_json::to_value(self.schedule())?)
+        Ok(serde_json::to_value(self.batch())?)
     }
 
-    fn schedule(self) -> (Option<Phase>, Vec<&'static str>) {
+    // Python holds the live objects. Only stop for a callback whose result
+    // can affect a subsequent Rust decision. For example, if no heap check
+    // or capture is needed a Vulkan child can finish in one crossing.
+    fn batch(mut self) -> (Option<Phase>, Vec<&'static str>) {
+        let mut ops = Vec::with_capacity(32);
+        while let Some(next) = self.append(&mut ops) {
+            if self.needs_observation(next) {
+                return (Some(next), ops);
+            }
+            self.phase = next;
+        }
+        (None, ops)
+    }
+
+    fn needs_observation(&self, next: Phase) -> bool {
+        use Phase::*;
+        let (p, i) = (&self.plan, &self.inputs);
+        match next {
+            Heap => p.own && p.heap,
+            Modules => i.seed || p.regions,
+            Capture => p.regions && self.facts.rom,
+            Archives => p.probe_gl || i.glslc,
+            Shaders => p.probe_ue,
+            Gl | GlRetry => true,
+            Split => !p.own || (!p.decoder && i.dlc),
+            // A seed callback reports whether it built a decoder, which
+            // changes the overlay hook even if the original plan had none.
+            Finish => self.phase == Shaders && matches!(p.shader, Shader::Seed),
+            Publish => p.discover,
+            Begin => unreachable!("no transition into the initial phase"),
+        }
+    }
+
+    #[cfg(test)]
+    fn schedule(&self) -> (Option<Phase>, Vec<&'static str>) {
+        let mut ops = Vec::new();
+        (self.append(&mut ops), ops)
+    }
+
+    fn append(&self, ops: &mut Vec<&'static str>) -> Option<Phase> {
         use Phase::*;
         let Self {
             phase,
@@ -113,8 +152,7 @@ impl Step {
             facts: f,
         } = self;
         let parent = matches!(p.output, Output::App | Output::Run);
-        let mut ops = Vec::new();
-        let next = match phase {
+        match phase {
             Begin => {
                 ops.push("metadata");
                 if !i.output_file && matches!(p.output, Output::App | Output::AppChild) {
@@ -243,7 +281,7 @@ impl Step {
                     ops.extend(["add_capture", "capture_layer", "retry_gl"]);
                 } else if f.failed {
                     ops.push("raise_gl");
-                    return (None, ops);
+                    return None;
                 }
                 Some(Finish)
             }
@@ -317,8 +355,7 @@ impl Step {
                 }
                 None
             }
-        };
-        (next, ops)
+        }
     }
 }
 
@@ -401,6 +438,52 @@ mod tests {
             assert!(!matches!(next, Some(Phase::Gl | Phase::GlRetry)));
             assert_eq!(actions.contains(&"raise_gl"), mask & 96 == 32);
             assert_eq!(actions.contains(&"retry_gl"), mask & 64 != 0);
+        }
+    }
+
+    #[test]
+    fn batching_keeps_callback_order_and_stops_at_live_facts() {
+        for mask in 0..2048 {
+            let make = || {
+                let mut s = step(Phase::Begin, mask);
+                s.plan.shader = match mask % 5 {
+                    0 => Shader::None,
+                    1 => Shader::Vk,
+                    2 => Shader::Gl,
+                    3 => Shader::Seed,
+                    _ => Shader::Split,
+                };
+                s.inputs.seed = mask & 8 != 0;
+                s.inputs.dlc = mask & 4 != 0;
+                s.inputs.glslc = mask & 128 != 0;
+                s.plan.regions = mask & 32 != 0;
+                s.plan.heap = mask & 256 != 0;
+                s.plan.probe_ue = mask & 512 != 0;
+                s.plan.probe_gl = mask & 1024 != 0;
+                s
+            };
+            let mut phase = Some(Phase::Begin);
+            let mut expected = Vec::new();
+            let mut single = make();
+            while let Some(now) = phase {
+                single.phase = now;
+                phase = single.append(&mut expected);
+            }
+            let mut actual = Vec::new();
+            let mut phase = Some(Phase::Begin);
+            let mut calls = 0;
+            while let Some(now) = phase {
+                let mut s = make();
+                s.phase = now;
+                let (next, ops) = s.batch();
+                actual.extend(ops);
+                phase = next;
+                calls += 1;
+            }
+            assert_eq!(actual, expected, "phase order {mask}");
+            if mask == 0 || mask == 1 {
+                assert_eq!(calls, 1);
+            }
         }
     }
 

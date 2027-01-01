@@ -19,7 +19,7 @@ if installed:
     bridge = abi._feo_shader
     calls = collections.Counter()
     def _feo_shader(stage, action, **fields):
-        assert stage == 'compiler'
+        assert stage == ('cache_stage' if action in ('stage', 'failure') else 'compiler')
         calls[action] += 1
         return bridge(stage, action, **fields)
 

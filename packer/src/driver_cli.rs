@@ -12,6 +12,9 @@ pub(super) enum Request {
         argv: Vec<String>,
         platform: String,
     },
+    Grammar {
+        platform: String,
+    },
     Progress {
         want: String,
         terminal: bool,
@@ -65,53 +68,346 @@ enum Kind {
 
 use Kind::*;
 
-const OPTIONS: &[(&str, Kind)] = &[
-    ("aoc-dir", Text),
-    ("allow-missing-aoc", Flag),
-    ("title-id", Text),
-    ("expect-title-id", Text),
-    ("package", Text),
-    ("out", Text),
-    ("app-name", Text),
-    ("bundle-id", Text),
-    ("romfs-overlay", Repeated),
-    ("exefs-patches", Repeated),
-    ("platform", Platform),
-    ("icon", Text),
-    ("fallback-icon", Text),
-    ("mac-sign", Text),
-    ("language", Text),
-    ("romfs-from", Repeated),
-    ("from-seed", Seed),
-    ("seed-cache-dir", Text),
-    ("cheat-dir", Text),
-    ("fetch-cheats", Switch),
-    ("prefill-msl", Repeated),
-    ("keep-extracted", Switch),
-    ("work-dir", Text),
-    ("build-root", Text),
-    ("env-file", Text),
-    ("gpu", Text),
-    ("prebake", Switch),
-    ("seen-shaders", Switch),
-    ("glslc-play", Repeated),
-    ("nvn-runtime", Flag),
-    ("motion", Switch),
-    ("survey-only", Flag),
-    ("program", Program),
-    ("allow-damaged", Flag),
-    ("allow-shader-regressions", Flag),
-    ("allow-other-metal", Flag),
-    ("profile-out", Text),
-    ("provisional", Flag),
-    ("no-heap-check", Flag),
-    ("progress", Progress),
+// The native parser and argparse diagnostics share one ordered option table.
+// Only invalid inputs, help, and Python-specific integer spellings use the
+// fallback. Keep its version-dependent line wrapping in the interpreter.
+const PLATFORMS: &[&str] = &["mac-app", "mac"];
+const PROGRESS: &[&str] = &["auto", "bar", "lines", "json", "off"];
+
+struct OptionSpec {
+    name: &'static str,
+    kind: Kind,
+    short: Option<&'static str>,
+    metavar: Option<&'static str>,
+    help: &'static str,
+}
+
+const OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        name: "aoc-dir",
+        kind: Text,
+        short: None,
+        metavar: Some("DIR"),
+        help: "directory of DLC RomFS images named <index>.img (1 to 2000), for a NUP, dump folder without embedded DLC, or --from-seed",
+    },
+    OptionSpec {
+        name: "allow-missing-aoc",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "allow --from-seed fast refresh to continue without DLC when seed expects DLC (has_aoc)",
+    },
+    OptionSpec {
+        name: "title-id",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "the game to pack when the folder holds several (a cartridge dump with two games): its title ID, 16 hex digits (default: the TITLE_ID setting)",
+    },
+    OptionSpec {
+        name: "expect-title-id",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "require the resolved program title ID to equal this 16-hex-digit ID before building (used by in-place app rebuilds)",
+    },
+    OptionSpec {
+        name: "package",
+        kind: Text,
+        short: Some("-p"),
+        metavar: None,
+        help: "version to prepare, e.g. v0 (default is the newest)",
+    },
+    OptionSpec {
+        name: "out",
+        kind: Text,
+        short: Some("-o"),
+        metavar: None,
+        help: "output .app path or directory (default is <game name>.app)",
+    },
+    OptionSpec {
+        name: "app-name",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "Mac app display name",
+    },
+    OptionSpec {
+        name: "bundle-id",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "Mac bundle ID (default is DM_BUNDLE_ID or org.nxnative.<title ID>)",
+    },
+    OptionSpec {
+        name: "romfs-overlay",
+        kind: Repeated,
+        short: None,
+        metavar: Some("DIR"),
+        help: "mod folder(s) of game files (each a RomFS root, as DM_ROMFS_OVERLAY takes one) layered over the game's RomFS, in priority order: the first wins (repeatable or :-separated; packed into the Mac app, or set in the Mac run command); their shaders are built beside the game's",
+    },
+    OptionSpec {
+        name: "exefs-patches",
+        kind: Repeated,
+        short: None,
+        metavar: Some("DIR"),
+        help: "folder(s) of Atmosphère/IPSwitch ExeFS code patches (*.ips, *.pchtxt) to bake into modules before rewriting, in priority order (repeatable or :-separated; default: EXEFS_PATCHES / DM_EXEFS_PATCHES)",
+    },
+    OptionSpec {
+        name: "platform",
+        kind: Platform,
+        short: None,
+        metavar: None,
+        help: "mac-app builds a standalone app (default). mac prints the host run command.",
+    },
+    OptionSpec {
+        name: "icon",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "the app icon, a JPEG or PNG of any size (default: the ICON setting, else the game's icon from its control data; a dump or NUP may have none)",
+    },
+    OptionSpec {
+        name: "fallback-icon",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "the app icon only when --icon / ICON is not given and the game has none of its own (a dump or NUP without one), a JPEG or PNG of any size: a game with its own icon keeps it, so a front end can pass a stand-in without knowing what the game carries (default: the FALLBACK_ICON setting, else such an app's icon is blank)",
+    },
+    OptionSpec {
+        name: "mac-sign",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "--platform mac-app: the codesign identity for the app, e.g. \"Developer ID Application: <name> (<team>)\" (default: the MAC_SIGN setting, else ad-hoc)",
+    },
+    OptionSpec {
+        name: "language",
+        kind: Text,
+        short: Some("-l"),
+        metavar: None,
+        help: "game language, a code or a name: ja, fr, de, es, it, nl, pt, ru, ko, zh-Hans, zh-Hant, en-GB, fr-CA, es-419, pt-BR, pl, th, Japanese, ... (default: the LANGUAGE setting, else English); it must be one the game supports, which the console lists",
+    },
+    OptionSpec {
+        name: "romfs-from",
+        kind: Repeated,
+        short: None,
+        metavar: Some("IMAGE"),
+        help: "candidate unencrypted RomFS image for --from-seed refresh (repeatable)",
+    },
+    OptionSpec {
+        name: "from-seed",
+        kind: Seed,
+        short: None,
+        metavar: Some("SEED_DIR"),
+        help: "fast refresh from a persistent build seed (uses --title-id in --seed-cache-dir, or pass a seed folder directly)",
+    },
+    OptionSpec {
+        name: "seed-cache-dir",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "folder holding persistent build seeds (default: app support build-seeds)",
+    },
+    OptionSpec {
+        name: "cheat-dir",
+        kind: Text,
+        short: None,
+        metavar: Some("DIR"),
+        help: "destination for downloaded cheats",
+    },
+    OptionSpec {
+        name: "fetch-cheats",
+        kind: Switch,
+        short: None,
+        metavar: None,
+        help: "fetch available cheats for this build ID (default is off)",
+    },
+    OptionSpec {
+        name: "prefill-msl",
+        kind: Repeated,
+        short: None,
+        metavar: Some("PATH"),
+        help: "existing .app, .img with a DMMSLTR1 shader trailer, msl folder, or b-<chain>[.img] used for DMSH_PREFILL on shader chain changes (may be given more than once)",
+    },
+    OptionSpec {
+        name: "keep-extracted",
+        kind: Switch,
+        short: None,
+        metavar: None,
+        help: "Mac builds always retain extracted files",
+    },
+    OptionSpec {
+        name: "work-dir",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "build folder for this game, including shader cache and temporary files",
+    },
+    OptionSpec {
+        name: "build-root",
+        kind: Text,
+        short: None,
+        metavar: Some("DIR"),
+        help: "parent of per-game build folders. --work-dir takes precedence",
+    },
+    OptionSpec {
+        name: "env-file",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "environment switches for a diagnostic build (one KEY=VALUE per line)",
+    },
+    OptionSpec {
+        name: "gpu",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "pipeline archive targets, comma-separated (default is this Mac). Use none to skip",
+    },
+    OptionSpec {
+        name: "prebake",
+        kind: Switch,
+        short: None,
+        metavar: None,
+        help: "--platform mac-app, NVN games: also make the pipelines of the prewarm list (pso_manifest.tsv) here on this Mac with the host's prebuild tool, and bundle them with the app after the pipeline archive, so its first start builds none (Ocarina of Time: about 6,400 bases, 450-475 s on an M5 Max at the first start); minutes to hours when its inputs changed and about 1.3 GB more app for such a list, made again only when its inputs change; needs the pipeline archive for this Mac's GPU; the other GPUs --gpu names get theirs from the host's pipelines scripts through metal-tt; --no-prebake: the app builds them on its first start (default: the PREBAKE setting, on)",
+    },
+    OptionSpec {
+        name: "seen-shaders",
+        kind: Switch,
+        short: None,
+        metavar: None,
+        help: "--platform mac or mac-app: build only the shaders the profile's playtests used (its shader_seen.tsv) and those the last runs' logs reported missing, not the whole map: minutes instead of hours, but areas the list does not cover draw without the rest until this runs again (default: the SEEN_SHADERS setting, off)",
+    },
+    OptionSpec {
+        name: "glslc-play",
+        kind: Repeated,
+        short: None,
+        metavar: Some("DIR"),
+        help: "NVN games: add outputs saved with DM_GLSLC_CAPTURE while playing this version of the game. May be repeated.",
+    },
+    OptionSpec {
+        name: "nvn-runtime",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "With --platform mac, translate NVN1 vertex and pixel shaders missing from the shader map on first use.",
+    },
+    OptionSpec {
+        name: "motion",
+        kind: Switch,
+        short: None,
+        metavar: None,
+        help: "use controller motion (default is on)",
+    },
+    OptionSpec {
+        name: "survey-only",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "only survey an unregistered title",
+    },
+    OptionSpec {
+        name: "program",
+        kind: Program,
+        short: None,
+        metavar: None,
+        help: "program index within a multi-program game",
+    },
+    OptionSpec {
+        name: "allow-damaged",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "continue when a file signature differs from its extension",
+    },
+    OptionSpec {
+        name: "allow-shader-regressions",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "shaders that translated in the game's previous build and fail with the current translation chain: pack the app without them instead of stopping",
+    },
+    OptionSpec {
+        name: "allow-other-metal",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "an NVN game: build its shaders with this Mac's Metal compiler even when it is below the minimum (Xcode 27.0 / 32023.920; recommended/tested in dm/gfx/tools/dmsh_chain.lock: Xcode 27.2) instead of stopping; such shaders can render wrong pictures",
+    },
+    OptionSpec {
+        name: "profile-out",
+        kind: Text,
+        short: None,
+        metavar: None,
+        help: "where the provisional profile goes (default: <build folder>/profile: <input folder>/<title ID>_build/profile, or under --work-dir)",
+    },
+    OptionSpec {
+        name: "provisional",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "build from a provisional profile even when dm/games has one for the game (tests the guesses)",
+    },
+    OptionSpec {
+        name: "no-heap-check",
+        kind: Flag,
+        short: None,
+        metavar: None,
+        help: "a provisional profile: skip the heap check and the address region check on the Mac (the alias / heap split stays a guess); a derived profile: skip the address region check",
+    },
+    OptionSpec {
+        name: "progress",
+        kind: Progress,
+        short: None,
+        metavar: None,
+        help: "stage lines on the console: bar = one line per stage, redrawn in place; lines = a plain line every BEAT seconds; json = newline-delimited JSON events (no prompts); off = only each stage's start and end (default: the PROGRESS setting; auto = bar in a terminal or Spyder, lines when the output goes to a file or a pipe)",
+    },
 ];
+
+fn grammar(platform: &str) -> Value {
+    let defaults = defaults(platform);
+    let mut rows = Vec::with_capacity(OPTIONS.len() + 1);
+    rows.push(json!([["nsp_dir"], {
+        "nargs":"?",
+        "help":"unencrypted NUP v1 file, extracted game folder or existing build"
+    }]));
+    for opt in OPTIONS {
+        let mut names = Vec::with_capacity(2);
+        if let Some(short) = opt.short {
+            names.push(short.to_owned());
+        }
+        names.push(format!("--{}", opt.name));
+        let mut args = json!({"help":opt.help});
+        if let Some(metavar) = opt.metavar {
+            args["metavar"] = Value::from(metavar);
+        }
+        let default = &defaults[&opt.name.replace('-', "_")];
+        if !default.is_null() {
+            args["default"] = default.clone();
+        }
+        match opt.kind {
+            Text => (),
+            Flag => args["action"] = Value::from("store_true"),
+            Switch => args["action"] = Value::from("boolean"),
+            Repeated => args["action"] = Value::from("append"),
+            Seed => {
+                args["nargs"] = Value::from("?");
+                args["const"] = Value::from("auto");
+            }
+            Program => args["type"] = Value::from("int"),
+            Platform => args["choices"] = json!(PLATFORMS),
+            Progress => args["choices"] = json!(PROGRESS),
+        }
+        rows.push(json!([names, args]));
+    }
+    Value::Array(rows)
+}
 
 fn defaults(platform: &str) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert("nsp_dir".into(), Value::Null);
-    for &(name, kind) in OPTIONS {
+    for &OptionSpec { name, kind, .. } in OPTIONS {
         let value = match (name, kind) {
             (_, Flag) | ("fetch-cheats", _) => Value::Bool(false),
             ("prefill-msl", _) => Value::Array(Vec::new()),
@@ -141,7 +437,12 @@ fn positional(s: &str) -> bool {
     }
     // A word containing a space can be positional, but a short option
     // with attached text and a long option with '=' take priority.
-    tail.contains(' ') && !tail.starts_with(['o', 'p', 'l', 'h']) && !tail.contains('=')
+    tail.contains(' ')
+        && !tail.starts_with('h')
+        && !tail.contains('=')
+        && !OPTIONS
+            .iter()
+            .any(|o| o.short.is_some_and(|flag| s.starts_with(flag)))
 }
 
 fn option(token: &str) -> Option<(&str, Option<&str>)> {
@@ -151,12 +452,8 @@ fn option(token: &str) -> Option<(&str, Option<&str>)> {
             None => (name, None),
         });
     }
-    let name = match token.as_bytes().get(1)? {
-        b'o' => "out",
-        b'l' => "language",
-        b'p' => "package",
-        _ => return None,
-    };
+    let flag = token.get(..2)?;
+    let name = OPTIONS.iter().find(|o| o.short == Some(flag))?.name;
     let rest = &token[2..];
     Some((
         name,
@@ -165,7 +462,7 @@ fn option(token: &str) -> Option<(&str, Option<&str>)> {
 }
 
 fn mode(value: &str) -> bool {
-    matches!(value, "auto" | "bar" | "lines" | "json" | "off")
+    PROGRESS.contains(&value)
 }
 
 // None asks the original argument declarations to render help or an error.
@@ -193,18 +490,19 @@ fn parse(argv: &[String], platform: &str) -> Option<Value> {
             continue;
         }
         let (name, attached) = option(token)?;
-        let (enabled, &(name, kind)) = match OPTIONS.iter().find(|(key, _)| *key == name) {
-            Some(spec) => (true, spec),
-            None => {
-                let positive = name.strip_prefix("no-")?;
-                (
-                    false,
-                    OPTIONS
-                        .iter()
-                        .find(|(key, k)| *key == positive && matches!(k, Switch))?,
-                )
-            }
-        };
+        let (enabled, &OptionSpec { name, kind, .. }) =
+            match OPTIONS.iter().find(|o| o.name == name) {
+                Some(spec) => (true, spec),
+                None => {
+                    let positive = name.strip_prefix("no-")?;
+                    (
+                        false,
+                        OPTIONS
+                            .iter()
+                            .find(|o| o.name == positive && matches!(o.kind, Switch))?,
+                    )
+                }
+            };
         let field = fields.get_mut(&name.replace('-', "_"))?;
         if matches!(kind, Flag | Switch) {
             if attached.is_some() {
@@ -217,7 +515,7 @@ fn parse(argv: &[String], platform: &str) -> Option<Value> {
             .or_else(|| args.next_if(|v| positional(v)))
             .or_else(|| matches!(kind, Seed).then_some("auto"))?;
         *field = match kind {
-            Platform if !matches!(value, "mac" | "mac-app") => return None,
+            Platform if !PLATFORMS.contains(&value) => return None,
             Progress if !mode(value) => return None,
             // Preserve Python's configurable digit limit even for a string
             // of zeros which would fit in i64. Larger values use its parser.
@@ -266,6 +564,7 @@ fn workspace(name: &str) -> bool {
 impl Request {
     pub(super) fn plan(self) -> Result<Value> {
         match self {
+            Self::Grammar { platform } => Ok(grammar(&platform)),
             Self::Parse { argv, platform } => Ok(parse(&argv, &platform).unwrap_or(Value::Null)),
             Self::Progress { want, terminal } => {
                 ensure!(
@@ -342,6 +641,28 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grammar_defaults_match_parser_for_all_switches_and_platforms() {
+        for platform in ["mac", "mac-app"] {
+            let rows = grammar(platform);
+            let rows = rows.as_array().unwrap();
+            assert_eq!(rows.len(), OPTIONS.len() + 1);
+            assert_eq!(rows[0][0], json!(["nsp_dir"]));
+            let defaults = parse(&[], platform).unwrap();
+            for (row, spec) in rows[1..].iter().zip(OPTIONS) {
+                let field = spec.name.replace('-', "_");
+                assert_eq!(row[1]["default"], defaults[&field]);
+                let flags = row[0].as_array().unwrap();
+                assert_eq!(flags.last().unwrap(), &format!("--{}", spec.name));
+                assert!(!spec.help.is_empty());
+                for flag in flags {
+                    let token = flag.as_str().unwrap();
+                    assert_eq!(option(token), Some((spec.name, None)));
+                }
+            }
+        }
+    }
 
     #[test]
     fn repeated_options_and_boolean_pairs() {

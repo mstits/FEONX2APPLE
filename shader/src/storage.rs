@@ -329,7 +329,7 @@ fn wide_gate(src: &str, declarations: &str) -> Result<String> {
     Ok(out)
 }
 
-fn raw_inline(src: &str, declarations: &str) -> Result<String> {
+pub(super) fn raw_inline(src: &str, declarations: &str) -> Result<String> {
     static SEARCH: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\nstatic __attribute__\(\(noinline\)\)\n(\w+ dmsh_raw_find\w*\()").unwrap()
     });
@@ -339,7 +339,7 @@ fn raw_inline(src: &str, declarations: &str) -> Result<String> {
 
 // Copy the caller's 10 or 12 cache words to private locals, restoring
 // them on every exit. This preserves the translator's two-entry cache.
-fn raw_cache(src: &str) -> Result<String> {
+pub(super) fn raw_cache(src: &str) -> Result<String> {
     static HELPER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?m)^(int|uint|float|void) (\w+)\(([^)\n]*\b(?:const )?device \w+& \w+",
@@ -401,7 +401,7 @@ fn raw_cache(src: &str) -> Result<String> {
     Ok(out)
 }
 
-fn sparse_inline(src: &str, mesh: bool, declarations: &str) -> Result<String> {
+pub(super) fn sparse_inline(src: &str, mesh: bool, declarations: &str) -> Result<String> {
     static HELPER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"\nstatic(?: inline __attribute__\(\(always_inline\)\))?\n",

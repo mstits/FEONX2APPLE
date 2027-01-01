@@ -11,15 +11,34 @@ type Input = [u64; 3];
 
 fn emit([row, lo, hi]: Input, words: &mut Vec<i32>) -> Option<()> {
     if row == AMPERE {
-        if matches!(lo & 0xfff, 0x23c | 0x237 | 0x3a1 | 0x3c4) {
-            crate::tensor_lower::plan_ampere(lo, hi, words);
-        } else {
-            // Exact 12-bit forms take precedence over the low 9-bit
-            // arithmetic families.
-            let begin = words.len();
-            crate::emit_amp_mem::plan(0, lo, hi, words);
-            if words.len() == begin {
-                crate::emit_amp_alu::plan(0, lo, hi, words);
+        let code = lo & 0xfff;
+        let begin = words.len();
+        // Exact 12-bit registrations take precedence over the 9-bit ALU
+        // families, including transfers that intentionally emit no words.
+        match code {
+            0x23c | 0x237 | 0x3a1 | 0x3c4 => crate::tensor_lower::plan_ampere(lo, hi, words),
+            0x947 | 0x949 | 0x958 | 0x94d | 0x95b | 0x944 | 0x950 => {
+                crate::amp_control::plan(0, lo, hi, words)
+            }
+            0x3d0..=0x3d3 => crate::amp_ttu::plan(0, lo, hi, words),
+            0x83b | 0x23a => crate::amp_tensor_more::plan(0, lo, hi, words),
+            0x805 | 0x919 | 0x9c3 | 0x804 | 0x204 | 0x806 | 0x886 | 0x389 | 0x589 | 0x989
+            | 0xf89 => crate::emit_special::plan(0, lo, hi, words),
+            _ => {
+                crate::emit_amp_mem::plan(0, lo, hi, words);
+                if words.len() == begin {
+                    match code & 511 {
+                        0x016 | 0x096 => crate::emit_special::plan(0, lo, hi, words),
+                        family => {
+                            if matches!(family, 0x033 | 0x034 | 0x040) {
+                                crate::amp_tensor_more::plan(0, lo, hi, words);
+                            } else {
+                                crate::emit_amp_alu::plan(0, lo, hi, words);
+                            }
+                            crate::amp_control::attach_sources(lo, hi, &mut words[begin..]);
+                        }
+                    }
+                }
             }
         }
         return Some(());
@@ -31,6 +50,10 @@ fn emit([row, lo, hi]: Input, words: &mut Vec<i32>) -> Option<()> {
     // selected by Maxwell decode, including I/C/R variants and aliases.
     let row = row as u32;
     match row {
+        221 | 232 | 285 => crate::emit_special::plan(row, lo, 0, words),
+        9 | 18..=21 | 26..=28 | 33 | 50 | 162 | 182 | 195..=196 | 216 | 239 | 260 => {
+            crate::flow_lower::plan(row, lo, 0, words)
+        }
         1..=6 | 147..=148 | 164..=167 | 189..=191 | 215 | 241..=242 | 244 => {
             crate::emit_memory::plan(row, lo, 0, words)
         }
@@ -41,7 +64,6 @@ fn emit([row, lo, hi]: Input, words: &mut Vec<i32>) -> Option<()> {
         | 200..=202
         | 204..=207
         | 211..=213
-        | 221
         | 223..=225
         | 228..=231
         | 233..=238 => crate::emit_move::plan(row, lo, 0, words),
@@ -132,7 +154,7 @@ mod tests {
             assert_eq!(result, [0xa1; 10]);
         }
         assert_eq!(call(&input, &mut result[..8]), 8);
-        assert_eq!(result, [5, 6, 6, 7, 8, 3, 44, 1, 0xa1, 0xa1]);
+        assert_eq!(result, [5, 6, 6, 7, 8, 3, 44, 74, 0xa1, 0xa1]);
         for invalid in [[9, 3, 1], [295, 0, 0], [u64::MAX - 1, 0, 0]] {
             let snapshot = result;
             assert_eq!(call(&[input[0], invalid], &mut result), -1);
@@ -160,6 +182,7 @@ mod tests {
                 for plan in [
                     crate::emit_memory::plan,
                     crate::emit_move::plan,
+                    crate::flow_lower::plan,
                     crate::emit_integer::plan,
                     crate::emit_compare::plan,
                     crate::emit_convert::plan,
@@ -167,6 +190,9 @@ mod tests {
                     crate::emit_float::plan,
                 ] {
                     plan(row, lo, 0, &mut expected);
+                }
+                if row != 0 {
+                    crate::emit_special::plan(row, lo, 0, &mut expected);
                 }
                 crate::maxwell_fields::plan(row, lo, &mut expected);
                 let actual = &result[result[i] as usize..result[i + 1] as usize];
@@ -191,7 +217,23 @@ mod tests {
                     crate::emit_amp_mem::plan(0, lo, hi, &mut expected);
                 }
                 if expected.is_empty() {
-                    crate::emit_amp_alu::plan(0, lo, hi, &mut expected);
+                    crate::emit_special::plan(0, lo, hi, &mut expected);
+                }
+                if expected.is_empty() {
+                    crate::amp_control::plan(0, lo, hi, &mut expected);
+                }
+                if expected.is_empty() && !matches!(code, 0x950) {
+                    if matches!(code, 0x3d0..=0x3d3) {
+                        crate::amp_ttu::plan(0, lo, hi, &mut expected);
+                    } else {
+                        crate::amp_tensor_more::plan(0, lo, hi, &mut expected);
+                        if expected.is_empty() {
+                            crate::emit_amp_alu::plan(0, lo, hi, &mut expected);
+                        }
+                        if !matches!(code, 0x83b | 0x23a) {
+                            crate::amp_control::attach_sources(lo, hi, &mut expected);
+                        }
+                    }
                 }
                 assert_eq!(actual, expected, "Ampere {code:#x}");
             }

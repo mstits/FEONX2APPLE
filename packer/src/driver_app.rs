@@ -17,7 +17,7 @@ pub(super) struct Request(Action);
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Environment {
-        text: String,
+        file: Option<PathBuf>,
         work: Option<PathBuf>,
     },
     Host {
@@ -77,7 +77,7 @@ impl Switches {
         }
     }
 
-    fn environment(text: &str, work: Option<&Path>) -> Value {
+    fn environment(text: &str, work: Option<&Path>) -> Result<Value> {
         let mut vars = Self::default();
         vars.read(text);
         if let Some(work) = work {
@@ -86,14 +86,16 @@ impl Switches {
             for (key, value, _) in vars.0 {
                 writeln!(contents, "{key}={}", value.as_str().unwrap()).unwrap();
             }
-            return json!([work.join("build_env.txt"), contents]);
+            let path = work.join("build_env.txt");
+            crate::driver_hostplan::at(&path, std::fs::write(&path, contents))?;
+            return Ok(json!(path));
         }
-        json!(
+        Ok(json!(
             vars.0
                 .into_iter()
                 .map(|(k, v, _)| (k, v))
                 .collect::<Vec<_>>()
-        )
+        ))
     }
 }
 
@@ -420,7 +422,14 @@ impl Bundle {
 impl Request {
     pub(super) fn plan(&self) -> Result<Value> {
         Ok(match &self.0 {
-            Action::Environment { text, work } => Switches::environment(text, work.as_deref()),
+            Action::Environment { file, work } => {
+                let text = file
+                    .as_deref()
+                    .map(crate::driver_hostplan::env_text)
+                    .transpose()?
+                    .unwrap_or_default();
+                crate::driver_hostplan::file_result(Switches::environment(&text, work.as_deref()))?
+            }
             Action::Host {
                 python,
                 repo,
@@ -433,8 +442,8 @@ impl Request {
                 ));
                 let font = work.join("font");
                 let tool = repo.join("dm/tools/make_shared_fonts.py");
-                json!({"host":work.join("tools/dmhost"), "font":font, "stamp":work.join("font.key"),
-                    "files":[tool,repo.join("dm/tools/make_ext_font.py")], "source":source, "check":font.join("korean.ttf"),
+                json!({"host":work.join("tools/dmhost"), "font":font,
+                    "files":[tool,repo.join("dm/tools/make_ext_font.py")], "source":source,
                     "command":[python,tool,font,source], "log":logs.join("make_shared_fonts.log")})
             }
             Action::RunPaths {
@@ -442,12 +451,9 @@ impl Request {
                 game,
                 partial,
                 jit,
-            } => {
-                let cwd = work.join("run");
-                json!({"dirs":[cwd.join("save"),cwd.join("temp")],
-                    "clear":partial.then(|| cwd.join("pso_archive_partial/prebuilt.tsv")),
-                    "capture":jit.then(|| game.join("jit_capture"))})
-            }
+            } => crate::driver_hostplan::file_result(crate::driver_hostplan::run_paths(
+                work, game, *partial, *jit,
+            ))?,
             Action::Launch(run) => run.plan(),
             Action::Library { gfx, msl, chain } => match gfx.as_str() {
                 "none" => json!(""),
@@ -467,10 +473,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn environment_order_and_motion() {
+    fn environment_order_and_motion() -> Result<()> {
         let text = "\x1f # ignored=x\rB=1\nA =  x=y  \u{85}=empty\u{2028}B=b\x1cC=\x1eDM_MOTION=1\nD=4\x1f";
         assert_eq!(
-            Switches::environment(text, None),
+            Switches::environment(text, None)?,
             json!([
                 ["B", "b"],
                 ["A", "  x=y"],
@@ -479,10 +485,14 @@ mod tests {
                 ["D", "4"]
             ])
         );
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("build_env.txt");
+        assert_eq!(Switches::environment(text, Some(root.path()))?, json!(path));
         assert_eq!(
-            Switches::environment(text, Some(Path::new("dir"))),
-            json!(["dir/build_env.txt", "B=b\nA=  x=y\nC=\nDM_MOTION=0\nD=4\n"])
+            std::fs::read_to_string(path)?,
+            "B=b\nA=  x=y\nC=\nDM_MOTION=0\nD=4\n"
         );
+        Ok(())
     }
 
     #[test]

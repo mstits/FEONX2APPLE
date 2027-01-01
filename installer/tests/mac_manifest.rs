@@ -19,11 +19,14 @@ assert Path(d.__file__) == root / 'scripts/build_ipa_from_nsp.py'
 assert Path.home().resolve() == Path.cwd().resolve()
 calls = Counter()
 def audit(event, args):
-    if event == 'subprocess.Popen':
-        assert installed and Path(args[0]) == root / 'dm/mac/feo-pack', args[0]
-        assert args[1][1] == 'mac-manifest'
-        calls[args[1][2]] += 1
+    if event in ('subprocess.Popen', 'socket.connect'): raise AssertionError(event)
 sys.addaudithook(audit)
+if installed:
+    native = d._driver_plan
+    def trace(stage, **facts):
+        if stage == 'manifest': calls[facts['action']] += 1
+        return native(stage, **facts)
+    d._driver_plan = trace
 d.say = lambda *args: None
 
 for i in range(cases):

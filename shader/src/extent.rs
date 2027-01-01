@@ -323,6 +323,23 @@ impl<'a> Scope<'a> {
     }
 }
 
+// All counted loops of a kernel share the same lazy definitions and
+// temporary memo, including unknown values at depth and cycle boundaries.
+pub(super) fn loop_bounds(source: &str) -> impl FnMut(&str) -> Option<i128> + '_ {
+    let scope = Scope::new(source);
+    let mut memo = HashMap::new();
+    move |expr| {
+        let mut eval = Eval {
+            scope: &scope,
+            memo: std::mem::take(&mut memo),
+            depth: 0,
+        };
+        let high = eval.eval(expr, 0).cap();
+        memo = eval.memo;
+        high
+    }
+}
+
 struct Eval<'a, 's> {
     scope: &'s Scope<'a>,
     memo: HashMap<&'a str, Interval>,
@@ -696,6 +713,29 @@ fn unproven(scope: &Scope<'_>, fields: &Value) -> bool {
                         .is_none_or(|high| 16 * (high + 1) > size as i128)
                 })
         })
+}
+
+// Each guard must itself have one unambiguous definition. Reuse the
+// evaluator and its temporary cache for all row indices in this function.
+pub(crate) fn uniform_bounds<'a>(
+    source: &str,
+    checks: impl Iterator<Item = (&'a str, &'a str)>,
+) -> HashMap<&'a str, [Option<i128>; 2]> {
+    let scope = Scope::new(source);
+    let defs = scope.defs.get_or_init(|| definitions(source));
+    let mut evaluator = Eval {
+        scope: &scope,
+        memo: HashMap::new(),
+        depth: 0,
+    };
+    let mut bounds = HashMap::new();
+    for (name, index) in checks {
+        if defs.contains_key(name) {
+            let interval = evaluator.eval(index, 0);
+            bounds.insert(name, [interval.lo, interval.hi]);
+        }
+    }
+    bounds
 }
 
 // The rewriter uses the public Interval helper on successive expressions in

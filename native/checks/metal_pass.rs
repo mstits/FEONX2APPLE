@@ -4,7 +4,7 @@
 #[path = "../metal_commands.rs"]
 mod metal_commands;
 
-use std::{ffi::c_void, io::Write, ptr, time::Instant};
+use std::{ffi::c_void, io::Write, ptr};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -230,27 +230,84 @@ impl Case {
     }
 }
 
-fn main() {
-    if let Some(name) = std::env::args().nth(1) {
+fn measure() {
+    // Darwin thread CPU time excludes process launch, preemption and I/O.
+    unsafe extern "C" {
+        fn clock_gettime_nsec_np(clock: i32) -> u64;
+    }
+    let now = || unsafe { clock_gettime_nsec_np(16) }; // CLOCK_THREAD_CPUTIME_ID
+    for workload in [
+        "scissor",
+        "indexed",
+        "full",
+        "repeated",
+        "viewport",
+        "bindings",
+        "nested",
+        "pool",
+        "color",
+        "separated",
+    ] {
         let mut list = List::default();
+        let mut nested = List::default();
+        nested.scissor(0, 0, 32, 32);
+        nested.draw(4);
+        nested.end();
         for i in 0..128 {
-            list.scissor(i % 16, 0, 32, 32);
-            list.draw(4);
+            if workload == "pool" {
+                list.record(29, &[0]);
+                continue;
+            }
+            if workload == "color" {
+                list.record(13, &[0]);
+                list.record(15, &[1, 1]);
+                list.record(25, &[4; 6]);
+                continue;
+            }
+            if workload == "nested" {
+                list.record(3, &[nested.0.as_ptr() as u64]);
+                continue;
+            }
+            if workload != "repeated" {
+                list.scissor(i % 16, 0, 32, 32);
+            }
+            match workload {
+                "separated" => {
+                    list.record(29, &[0]);
+                    list.draw(4);
+                }
+                "indexed" => list.record(26, &[4, 3, 1 << 32, 0]),
+                "full" => list.record(25, &[4, pair(3, 1), 0, 0, 0, 0]),
+                "viewport" => {
+                    list.viewport([0., 0., 26., 64.]);
+                    list.draw(4);
+                }
+                "bindings" => {
+                    list.record(15, &[pair(2, 0xffff - i as u32), 0]);
+                    list.draw(4);
+                }
+                _ => list.draw(4),
+            }
         }
         list.end();
         let mut c = Case::new(4);
         c.p[0] |= 1 << 22;
         c.p[9] = 32;
         c.p[10] = 32;
+        let scans = if workload == "scissor" { 25_000 } else { 2_000 };
         let mut sum = 0u64;
-        let start = Instant::now();
-        for _ in 0..10000 {
+        let start = now();
+        for _ in 0..scans {
             sum += c.run(&list, None).into_iter().sum::<u64>();
         }
-        println!(
-            "Metal pass {name} {:.2} ns/scan set sum={sum}",
-            start.elapsed().as_nanos() as f64 / 10000.
-        );
+        let elapsed = now() - start;
+        println!("{workload} {scans} {elapsed} {sum}");
+    }
+}
+
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--measure") {
+        measure();
         return;
     }
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
@@ -357,6 +414,59 @@ fn main() {
         ops.draw(if seed % 5 == 0 { 64 } else { 4 });
         ops.end();
         emit(Case::new(seed).run(&ops, None));
+    }
+
+    // Vary both compact and full-sized records. An unfinished pair must
+    // leave list links, bindings and draw counts visible to the next scan.
+    for seed in 0..512 {
+        let mut c = Case::new(seed);
+        c.p[0] |= 1 << 22;
+        c.p[9] = 24;
+        c.p[10] = 24;
+        let mut child = List::default();
+        child.draw(4);
+        child.end();
+        let mut list = List::default();
+        for i in 0..=seed % 64 {
+            list.scissor(i as i32 - 16, 0, 24, 32);
+            match (seed + i) % 9 {
+                0 => list.record(26, &[4, 3, 1 << 32, 0]),
+                1 => list.record(25, &[4, pair(3, 1), 0, 0, 0, 0]),
+                2 => list.record(26, &[4, 3, 1 << 32, 0, 0, 0, 0]),
+                3 => list.record(3, &[child.0.as_ptr() as u64]),
+                4 => list.record(15, &[pair(2, 0xffff - i), 0]),
+                5 => list.scissor(0, 0, 8, 12),
+                _ => list.draw(4),
+            }
+        }
+        list.scissor(0, 0, 100, 100);
+        if seed % 5 == 0 {
+            list.viewport([0., 0., 10., 10.]);
+        }
+        if seed & 2 != 0 {
+            list.draw(if seed & 4 != 0 { 64 } else { 4 });
+        }
+        list.end();
+        emit(c.run(&list, Some(&child)));
+    }
+
+    // Put a scissor immediately before or on the last permitted record.
+    // The following large draw changes the answer only if reached in time.
+    for limit in [16_384, 32_768] {
+        for prefix in limit - 3..=limit {
+            let mut c = Case::new(4);
+            c.p[0] |= 1 << 22;
+            c.p[9] = 16;
+            c.p[10] = 16;
+            let mut ops = List::default();
+            for _ in 0..prefix {
+                ops.scissor(0, 0, 16, 16);
+            }
+            ops.scissor(0, 0, 128, 128);
+            ops.draw(4);
+            ops.end();
+            emit(c.run(&ops, None));
+        }
     }
 
     for count in [32, 33, 127, 128, 511, 512, 1024, 1025, 16383, 16384, 32768] {

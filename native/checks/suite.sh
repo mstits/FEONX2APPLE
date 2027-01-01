@@ -3,11 +3,15 @@
 set -eu
 cd "$(dirname "$0")/../.."
 export FEO_CPU=${FEO_CPU:-native}
-cargo build --release --locked -p feo-install --bin feo-install
-for test in metal_archive_cpu metal_pack metal_pass metal_spans metal_state metal_vertex \
+cargo build --release --locked -p feo-install --bin feo-install --bin feo-compile
+for test in metal_attachments metal_hazards metal_manifest metal_pipeline metal_registry \
+    metal_residency metal_surfaces metal_tiles metal_timing \
+    metal_archive_cpu metal_pack metal_pass metal_spans metal_state metal_vertex \
     metal_bindings metal_commands metal_indices metal_learning metal_shader_map metal_sparse \
     metal_dirty metal_mdx metal_pending metal_pool metal_reports metal_write \
     nvn_record nvn_sparse nvn_upload nvn_scheduler nvn_movie nvn_vm \
+    metal_late_warm metal_late_export metal_late_pool metal_late_image metal_late_buffers \
+    metal_late_indices metal_late_defer metal_late_alias metal_late_hdr metal_late_link \
     nvn_map nvn_present nvn_present_config nvn_present_display nvn_present_stats \
     nvn_acquire nvn_bind nvn_draw nvn_program nvn_scaler nvn_submit nvn_sync nvn_resource nvn_write \
     nvn_buffer nvn_commands nvn_device nvn_objects nvn_pools nvn_queue nvn_sampler nvn_texture \

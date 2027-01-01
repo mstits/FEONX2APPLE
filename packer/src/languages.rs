@@ -1,13 +1,53 @@
 //! Resolve the Mac app's language and its source control file in one pass.
-use crate::{
-    metadata::LANGS,
-    settings::{LABELS, language_mask},
-};
+use crate::regular::regular;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
-use std::path::PathBuf;
+use std::{
+    os::unix::fs::FileExt,
+    path::{Path, PathBuf},
+};
 
-fn normalize(input: &str) -> Option<&'static str> {
+// The control-data ordering is independent of the SDK language enum.
+pub(crate) const LANGS: [&str; 18] = [
+    "en-US", "en-GB", "ja", "fr", "de", "es-419", "es", "it", "nl", "fr-CA", "pt", "ru", "ko",
+    "zh-Hant", "zh-Hans", "pt-BR", "pl", "th",
+];
+
+pub(crate) const LABELS: [&str; 18] = [
+    "American English",
+    "British English",
+    "Japanese",
+    "French",
+    "German",
+    "Latin American Spanish",
+    "Spanish",
+    "Italian",
+    "Dutch",
+    "Canadian French",
+    "Portuguese",
+    "Russian",
+    "Korean",
+    "Traditional Chinese",
+    "Simplified Chinese",
+    "Brazilian Portuguese",
+    "Polish",
+    "Thai",
+];
+
+pub(crate) fn language_mask(path: &Path) -> Result<u32> {
+    if !path.try_exists()? {
+        return Ok(0);
+    }
+    let file = regular(path)?;
+    if file.metadata()?.len() < 0x3030 {
+        return Ok(0);
+    }
+    let mut flags = [0; 4];
+    file.read_exact_at(&mut flags, 0x302c)?;
+    Ok(u32::from_le_bytes(flags) & ((1 << LANGS.len()) - 1))
+}
+
+pub(crate) fn normalize(input: &str) -> Option<&'static str> {
     // Python str.strip() also treats the four ASCII separators as whitespace.
     let key = input
         .trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
@@ -30,7 +70,7 @@ fn index(code: &str) -> Result<usize> {
         .context("Unknown game language code")
 }
 
-fn describe(codes: &[&str]) -> Result<String> {
+pub(crate) fn describe(codes: &[&str]) -> Result<String> {
     let mut items = Vec::with_capacity(codes.len());
     for code in codes {
         items.push(format!("{code} ({})", LABELS[index(code)?]));
@@ -38,7 +78,7 @@ fn describe(codes: &[&str]) -> Result<String> {
     Ok(items.join(", "))
 }
 
-fn choose<'a>(want: &'a str, asked: bool, have: &[&'a str]) -> Result<&'a str> {
+pub(crate) fn choose<'a>(want: &'a str, asked: bool, have: &[&'a str]) -> Result<&'a str> {
     let label = LABELS[index(want)?];
     if have.is_empty() || have.contains(&want) {
         return Ok(want);
@@ -68,7 +108,10 @@ fn choose<'a>(want: &'a str, asked: bool, have: &[&'a str]) -> Result<&'a str> {
 // Keep the order of the NACP bits, or the original seed order when neither
 // version lists languages. Only return a directory index so the driver keeps
 // the exact OS path, even for names that can't round-trip through JSON.
-fn available(dirs: &[PathBuf], seed: &str) -> Result<(Option<usize>, Vec<&'static str>)> {
+pub(crate) fn available(
+    dirs: &[PathBuf],
+    seed: &str,
+) -> Result<(Option<usize>, Vec<&'static str>)> {
     for (i, dir) in dirs.iter().enumerate() {
         let flags = language_mask(&dir.join("control.nacp"))?;
         if flags != 0 {

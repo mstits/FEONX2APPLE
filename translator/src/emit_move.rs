@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Maxwell data movement, bit fields, funnel shifts and byte permutation.
+//! Maxwell and Ampere data movement, bit fields, funnel shifts and byte permutation.
 //! Adapted from Ryujinx.Graphics.Shader/Instructions/InstEmit{Move,Shift,
 //! Bitfield,Permute}.cs. Copyright (c) Ryujinx Team and Contributors,
 //! Copyright (c) 2026 seedds.
@@ -10,9 +10,10 @@
 // BFI carries its fourth source in the next word.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-enum Op {
+pub(super) enum Op {
     Literal = 0,
     Add = 2,
+    Ballot = 13,
     Count = 15,
     ExtractS = 16,
     ExtractU = 17,
@@ -21,6 +22,7 @@ enum Op {
     And = 20,
     Not = 22,
     Or = 23,
+    Equal = 32,
     GeU = 35,
     LtU = 40,
     Ne = 41,
@@ -29,17 +31,31 @@ enum Op {
     Lsb = 64,
     MsbS = 65,
     MsbU = 66,
+    Input = 79,
     MaxU = 90,
     MinU = 93,
+    Multiply = 95,
     Shl = 104,
     ShrS = 105,
     ShrU = 106,
     Sub = 114,
+    VoteAll = 123,
+    VoteEqual = 124,
+    VoteAny = 125,
+    When = 230,
+    Assign,
+    QueryGroup,
+    Definition,
+    UniformPred,
+    SetUniform,
+    AmpereSources,
+    InvalidVote,
+    SelectInto,
     Gpr = 240,
     Cbuf,
     Pred,
     Flag,
-    System,
+    Lane,
     Pixel,
     BadPermute,
     SetZn,
@@ -49,24 +65,54 @@ enum Op {
 use Op::*;
 
 #[derive(Clone, Copy)]
-enum Value {
+pub(super) enum Value {
     Slot(i32),
     Imm(i32),
 }
 use Value::{Imm, Slot};
 
-struct Builder<'a> {
+pub(super) struct Builder<'a> {
     words: &'a mut Vec<i32>,
     base: usize,
 }
 
-impl Builder<'_> {
-    fn push(&mut self, op: Op, payload: i32) -> Value {
+impl<'a> Builder<'a> {
+    pub(super) fn new(words: &'a mut Vec<i32>) -> Self {
+        Self {
+            base: words.len(),
+            words,
+        }
+    }
+
+    // The managed context owns shader-stage and subgroup information.
+    // Skip the enclosed IR without constructing any unused operands.
+    pub(super) fn when<T>(&mut self, condition: i32, emit: impl FnOnce(&mut Self) -> T) -> T {
+        let at = self.words.len();
+        self.push(When, condition);
+        let value = emit(self);
+        let count = self.words.len() - at - 1;
+        self.words[at] |= (count as i32) << 16;
+        value
+    }
+
+    pub(super) fn store(&mut self, dst: i32, result: Value, uniform: bool) {
+        let src = self.slot(result);
+        self.push(
+            if uniform { SetUniform } else { StoreGpr },
+            dst | (src << 8),
+        );
+    }
+
+    pub(super) fn push(&mut self, op: Op, payload: i32) -> Value {
         self.words.push((payload << 8) | op as i32);
         Slot((self.words.len() - self.base) as i32)
     }
 
-    fn literal(&mut self, x: i32) -> Value {
+    pub(super) fn payload(&mut self, word: i32) {
+        self.words.push(word);
+    }
+
+    pub(super) fn literal(&mut self, x: i32) -> Value {
         if (x << 8) >> 8 == x {
             self.push(Literal, x)
         } else {
@@ -76,7 +122,7 @@ impl Builder<'_> {
         }
     }
 
-    fn slot(&mut self, x: Value) -> i32 {
+    pub(super) fn slot(&mut self, x: Value) -> i32 {
         match x {
             Slot(id) => id,
             // Most shift distances and field masks fit in an otherwise
@@ -91,7 +137,7 @@ impl Builder<'_> {
         }
     }
 
-    fn op<const N: usize>(&mut self, op: Op, args: [Value; N]) -> Value {
+    pub(super) fn op<const N: usize>(&mut self, op: Op, args: [Value; N]) -> Value {
         let mut sources = 0;
         for (i, v) in args.into_iter().enumerate() {
             sources |= self.slot(v) << (8 * i);
@@ -108,13 +154,19 @@ impl Builder<'_> {
         self.op(Ne, [bits, Imm(0)])
     }
 
-    fn register_to_predicates(&mut self, raw: u64, value: Value, mask: Value) {
-        let (kind, count) = if bit(raw, 40) { (Flag, 4) } else { (Pred, 7) };
-        let shift = ((raw >> 41) & 3) * 8;
+    pub(super) fn register_to_predicates(
+        &mut self,
+        flags: bool,
+        byte: i32,
+        value: Value,
+        mask: Value,
+    ) {
+        let (kind, count) = if flags { (Flag, 4) } else { (Pred, 7) };
+        let shift = (byte & 3) * 8;
         for i in 0..count {
             let dst = self.push(kind, i);
             let write = self.test(mask, 1 << i);
-            let next = self.test(value, 1 << (shift + i as u64));
+            let next = self.test(value, 1 << (shift + i));
             let selected = self.op(Select, [write, next, dst]);
             self.op(Copy, [dst, selected]);
         }
@@ -188,7 +240,7 @@ impl Builder<'_> {
         self.op(ShrS, [high, Imm(31)])
     }
 
-    fn permute(
+    pub(super) fn permute(
         &mut self,
         mode: i32,
         low: Value,
@@ -268,10 +320,7 @@ fn bit(raw: u64, index: u32) -> bool {
 }
 
 pub(crate) fn plan(row: u32, lo: u64, _hi: u64, words: &mut Vec<i32>) {
-    let mut p = Builder {
-        base: words.len(),
-        words,
-    };
+    let mut p = Builder::new(words);
     let reg = |shift: u32| ((lo >> shift) & 255) as i32;
     let imm = ((lo >> 20) & 0x7ffff | (lo >> 37) & 0x80000) as i32;
     let cbuf = ((lo >> 20) & 0x7ffff) as i32;
@@ -301,7 +350,6 @@ pub(crate) fn plan(row: u32, lo: u64, _hi: u64, words: &mut Vec<i32>) {
             p.push(Pixel, mode | (load << 8) | (reg(0) << 16));
             return;
         }
-        221 => p.push(System, rb),
         230 | 231 => p.literal(rb & 63),
         _ => return,
     };
@@ -360,7 +408,7 @@ pub(crate) fn plan(row: u32, lo: u64, _hi: u64, words: &mut Vec<i32>) {
         }
         211..=213 => {
             let value = p.push(Gpr, ra);
-            p.register_to_predicates(lo, value, b);
+            p.register_to_predicates(bit(lo, 40), (lo >> 41) as i32, value, b);
             return;
         }
         223..=225 => {
@@ -382,8 +430,7 @@ pub(crate) fn plan(row: u32, lo: u64, _hi: u64, words: &mut Vec<i32>) {
         }
         _ => b,
     };
-    let src = p.slot(result);
-    p.push(StoreGpr, dst | (src << 8));
+    p.store(dst, result, false);
     if matches!(row, 228..=231) && bit(lo, 47) {
         p.op(SetZn, [result]);
     }
@@ -519,7 +566,7 @@ mod tests {
                 assert!(code.len() < capacity, "row {row} exceeds InlineArray");
                 assert_eq!(code, recipe(row, raw));
             }
-            assert_eq!(handled, 39);
+            assert_eq!(handled, 38);
         }
     }
 }

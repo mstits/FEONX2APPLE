@@ -25,11 +25,7 @@ pub struct Info<'a> {
 
 pub(crate) use crate::regular::regular;
 
-// The control-data ordering is independent of the SDK language enum.
-pub(crate) const LANGS: [&str; 18] = [
-    "en-US", "en-GB", "ja", "fr", "de", "es-419", "es", "it", "nl", "fr-CA", "pt", "ru", "ko",
-    "zh-Hant", "zh-Hans", "pt-BR", "pl", "th",
-];
+pub(crate) use crate::languages::LANGS;
 
 // Empty slots and invalid text have different meanings to the app title
 // selector. Keep all 32 compressed slots even though only 18 have locale tags.

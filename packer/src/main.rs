@@ -50,6 +50,7 @@ mod pso_archive;
 mod pso_batch;
 mod pso_build;
 mod pso_compiler;
+mod pso_config;
 mod pso_digest;
 mod pso_export;
 mod pso_identity;
@@ -74,6 +75,7 @@ mod shader_keys;
 mod shader_live;
 mod shader_rows;
 mod shaders;
+mod smolv;
 mod tool_probe;
 mod versions;
 
@@ -453,6 +455,7 @@ fn main() -> Result<()> {
         Some("shader-dryrun") => shader_dryrun::run(&paths()),
         Some("shader-live") => shader_live::run(&paths()),
         Some("shader-cache") => shader_cache::run(&paths()),
+        Some("smolv") => smolv::run(&paths()),
         Some("obsolete") => obsolete::run(&paths()),
         Some("pso-pairs") => pso_pairs::run(&paths()),
         Some("pso-planner") => pso_planner::run(&paths()),
@@ -468,6 +471,7 @@ fn main() -> Result<()> {
         Some("build-inputs") => build_inputs::run(&paths()),
         Some("build-plan") => build_plan::run(&paths()),
         Some("pso-compiler") => pso_compiler::run(&paths()),
+        Some("pso-config") => pso_config::run(&paths()),
         Some("pso-digest") => pso_digest::run(&paths()),
         Some("pso-records") => pso_records::run(&paths()),
         Some("pso-targets") => pso_targets::run(&paths()),
