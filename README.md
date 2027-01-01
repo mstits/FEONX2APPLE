@@ -10,41 +10,63 @@ On an M4 Max, the maintainer built a game from a local NUP, launched it through 
 
 ## What changed in this fork
 
-The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6fd60fc5b91427953b451b43) tracked 1,015 Swift files and 189 Python files across several platforms. This tree tracks zero of either. We dropped the other platforms, replaced the desktop UI with Rust calling AppKit directly, and moved repository tools and Mac app packaging into Rust. Some upstream features, including cloud sync and the pregame settings window, are absent.
+The [starting tree](https://github.com/mstits/FEONX2APPLE/tree/8d13f1071af87a2a6fd60fc5b91427953b451b43) tracked 1,015 Swift files, 189 Python files and no Rust files across several platforms. The fork now tracks no Swift or Python files. We dropped the other platforms, replaced the desktop UI with Rust calling AppKit directly, and moved repository tools and Mac app packaging into Rust. Some upstream features, including cloud sync and the pregame settings window, are absent.
 
 Setup still fetches a pinned copy of [nxnative](https://github.com/seedds/nxnative) into a separate checkout. The installer verifies it, builds a private working copy and links our Rust implementations in place of the upstream ones. That separate build explains why GitHub's language chart can't tell you how much of the host has moved to Rust.
 
 The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust packer handles unencrypted NUP v1 files and extracted folders, including filesystem surveys and image reuse. It does not implement LibHac as a general library. The Mac shader translator is a Rust port of the Ryujinx pipeline. SPIRV-Cross and native codecs remain separate dependencies.
 
-The M4 Max package test checks **3,180 Rust functions** and **43 registration tables** in the linked host. Since [PR #23](https://github.com/mstits/FEONX2APPLE/pull/23), Rust has replaced the Objective-C files for the Mac window, OpenGL and Vulkan. The [five first-party C-family files still linked](MIGRATION.md#measure-what-remains) total 24,457 lines, down from 53,103. Four assembly objects still link.
+### How much has moved to Rust?
 
-Rust handles all 591 implemented NVN operations and 193 Vulkan guest handlers. The NVN table also has 15 empty entries and 137 unimplemented names. The [Metal backend](native) now uses Rust for queue submission, render-pass setup, texture management, pipeline compilation, command replay and presentation. The main Objective-C renderer fell from 39,027 to **18,317 lines**. Rust now controls index replay, texture writeback, shader library selection and presentation deadlines. Objective-C still handles parts of encoder setup, object ownership and shared state. The build treats compiler warnings in the Metal renderer as errors.
+At the [first Mac host checkpoint](https://github.com/mstits/FEONX2APPLE/tree/927afecaefbb55b6ea99e6ce6666d25c6a5e0878), the fork tracked 40,476 lines of Rust and checked 147 linked Rust functions. The current tree tracks **671,828 lines of Rust in 1,651 files**, including 119,673 lines under test, check and benchmark directories. Those physical line counts include comments, blank lines and embedded source. The installed package test checks **3,246 Rust functions and 43 registration tables** in the linked host.
+
+The table measures the Mac build produced by setup. It excludes the separate engine checkout. The Metal row is part of the C-family total.
+
+| Mac build | [PR #23](https://github.com/mstits/FEONX2APPLE/pull/23) | [PR #26](https://github.com/mstits/FEONX2APPLE/pull/26) | Current |
+| --- | ---: | ---: | ---: |
+| First-party C-family files linked | 8 | 5 | 5 |
+| Lines in those files | 53,103 | 24,457 | **23,978** |
+| Metal driver Objective-C lines | 39,027 | 18,317 | **17,838** |
+| Staged Python lines | 84,578 | 81,900 | **81,695** |
+| Staged C# lines | 27,085 | 0 | **0** |
+
+Since PR #23, Rust has replaced the Mac window, OpenGL and Vulkan Objective-C files. Linked Objective-C is down **61.9%** across the host. The [remaining five files](MIGRATION.md#measure-what-remains) include the Metal driver and an 87-line Core Haptics guard. Four assembly objects also link. Rust handles all 591 implemented NVN operations and 193 Vulkan guest handlers. The NVN table has 15 empty entries and 137 unimplemented names.
+
+### Latest Metal and build changes
+
+- **Metal recording and replay.** Rust tracks the submit thread, chooses visibility buffers, records counters, handles the final draw commands and orders MetalFX work. The GPU profiler hands a frame’s label buffer to its completion handler and sizes the next allocation from the previous sample. The build treats Metal driver warnings as errors.
+- **Resources and presentation.** Rust manages sparse texture placement, upload reuse, shader scratch storage, pipeline warmup, binding invalidation, texture capture and renderer reset. Objective-C still handles parts of encoder setup, object ownership, display callbacks and shared state.
+- **Shader archives.** [Rust readers](shader/src/split_resources.rs) now handle IDCL, RES v5 and multipart Tiger archives. Rust also chooses RES patches and orders shader jobs within each part. This removes 205 lines across four installed Python modules. All 720 synthetic archive comparisons matched the reference. Python still handles file access, some decompression callbacks and build coordination. The main build driver contains 4,194 Python lines.
+- **Save tests.** The [filesystem tests](native/README.md#host-and-metal-comparisons) now link the Rust save modules and pass all 425 checks without the previous duplicate-symbol warnings.
+- **Shader translation.** Setup builds [`dmsh_xlate`](translator/src) in Rust. The previous 194 C# files, the .NET build step and the upstream translator executable are absent from the Mac runtime. The separate engine checkout retains the reference binary for comparing shader behavior, reflection and GPU output.
 
 The Mac build no longer prepares iOS or iPadOS apps, creates mobile Xcode projects or checks for the iPhone SDK. The only file installed under `dm/ios/` is `tools/ios_metal.py`. Mac shader tools import it and its contents contribute to the shader version.
 
-Setup builds [`dmsh_xlate`](translator/src) directly from Rust. The 194 C# files in the previous runtime and the .NET build step are gone. The installer also excludes the upstream translator executable. The separate engine checkout keeps its original source and reference binary for verification. The new translator can allocate different SPIR-V IDs and optimize away temporary stores. We compare reflection, shader behavior and GPU output against the pinned build.
+### M4 Max performance
 
-Rust now reads shader archive indexes for CC4, MDB1, LSPK, IDRK, LNK and databin. It also handles Unity tables, variation pairing, package writes and shared Yaz0 and SARC decoding. The host and its test builds use the same Rust generator for ARM32 bridge and Metal shader headers. The installed Python sources fell from 84,578 lines in 273 files to **81,900 lines in 270 files**. The build driver still contains 4,194 Python lines. The Python environment, engine checkout and game data live separately.
+**The new profiler handoff** used 13.7% to 23.9% less median CPU time than PR #26 across ten sample sizes on Rust 1.95. Each size had 200 measurements per implementation. This measures CPU work while profiling is enabled. [The test](native/README.md#gpu-profiler-labels) checks the results of both versions, including delayed completion.
 
-In [200 paired rounds on an M4 Max](native/README.md#metal-render-pass-scan), the Rust pass scanner used 5.0% to 53.2% less median CPU time than PR #25 across ten synthetic command patterns. A set of 128 clipped draws took 667 ns, down from 754 ns. The benchmark excludes GPU execution and frame presentation.
+The table separates measurements by workload and baseline. It reports medians unless marked as totals. The synthetic tests do not establish a game FPS increase or a full build speedup.
 
-On M4 Max, [collecting affected sparse texture tiles](native/README.md#m4-max-metal-and-texture-measurements) took 7.63 µs in Rust against 38.19 µs in the pinned renderer. Sampling one repeated 512×512 texture was 1.64× faster than in PR #20. Both measure CPU work. A separate Metal device check transferred 4,288,302 texels across six packed formats and matched the expected bytes on every readback.
+| Workload | Baseline | Rust | What was timed |
+| --- | ---: | ---: | --- |
+| [Profile 2,048 encoder labels](native/README.md#gpu-profiler-labels) | PR #26 7.707 µs | 6.165 µs | Record labels and complete one frame |
+| [Scan 128 clipped draws](native/README.md#metal-render-pass-scan) | PR #25 738.48 ns | 659.09 ns | CPU time per scan |
+| [Collect affected sparse tiles](native/README.md#m4-max-metal-and-texture-measurements) | Pinned renderer 38.19 µs | 7.63 µs | CPU time per query |
+| [Plan indirect draws](native/README.md#indirect-draw-planning) | Pinned renderer 30.79 ms | 11.84 ms | 1,024 range builds |
+| [Translate 12 shaders](native/README.md#native-translator-measurements) | Pinned translator 9.549 ms | 3.677 ms | Process startup and translation |
+| [Translate 192 shaders](native/README.md#native-translator-measurements) | Pinned translator 53.405 ms | 32.619 ms | Process startup and translation |
+| [Write 200 compiler plans](native/README.md#metal-compiler-plans-and-archive-reuse) | Python 7.72 s | 4.23 s | Total for 256–1,024 descriptors per plan |
+| [Index 32,768 render bases](native/README.md#mac-build-operations) | Python 183.26 ms | 44.64 ms | Write the lookup index |
+| [Index 16 render bases](native/README.md#mac-build-operations) | Python 0.41 ms | 3.46 ms | Same operation, including startup |
+| [Survey 1,024 files](native/README.md#existing-build-surveys) | Python 30.67 ms | 9.23 ms | Check for a reusable build |
+| [Survey eight files](native/README.md#existing-build-surveys) | Python 1.20 ms | 9.33 ms | Same check, including startup |
 
-[Indirect draw planning](native/README.md#indirect-draw-planning) took 11.84 ms in Rust and 30.79 ms in the pinned renderer for 1,024 synthetic range builds on M4 Max. Rust completed the CPU work faster in all 200 pairs. This test excludes GPU rendering.
+During the host suite, median 1080p conversion to padded RGBA fell from 3,102.92 to 486.17 µs per frame. Converting to padded NV12 took 40.46 µs in C and 40.96 µs in Rust. The 48 kHz service mixer fell from 11.80 to 5.02 µs per frame. Each comparison used 200 alternating pairs. The [guest heap test](native/README.md#av1-and-guest-heap-measurements) was nearly even at 58.67 µs in C and 59.00 µs in Rust for 2,304 allocation and free pairs.
 
-On the same Mac, [writing a pipeline lookup index](native/README.md#mac-build-operations) for 32,768 render bases fell from 183 ms to 45 ms in isolated synthetic tests. In the installed release, [writing 200 Metal compiler plans](native/README.md#metal-compiler-plans-and-archive-reuse) took 4.23 seconds against 7.72 seconds in Python. Small jobs can take longer because of process startup. We have no paired timing for a complete game build.
+**Where time still goes.** Starting a helper costs more than the work it saves on some small inputs. [NEON restart scans](native/README.md#primitive-restart-scans) benefited longer runs between markers, while one compiler was about 5% slower on the densest geometry case. [Folder image preparation](native/README.md#building-folder-images) took 14.8% less median time in 200 byte-checked pairs. The [host measurements](native/README.md) cover audio, video conversion, shader workers, memory queries and build planning.
 
-In [200 paired folder builds](native/README.md#building-folder-images) on M4 Max, the new packer cut median image preparation time by 14.8%. Large directories of small files benefited most. The benchmark checks every output byte against the previous build.
-
-[NEON restart scans](native/README.md#primitive-restart-scans) speed up indexed drawing when the input has long runs between restart markers. Short runs benefit less. The densest geometry case was about 5% slower on one compiler.
-
-The [ARM64 stack frame planner](native/README.md#guest-rewrite-measurements) ran 4.38× faster on the M4 Max across 256 paired synthetic inputs. The [Rust Vulkan shader worker](native/README.md#native-translator-measurements) prepared ordinary modules 7.64× faster than Python and material modules 9.96× faster in paired tests. These measurements exclude full shader translation and game rendering.
-
-Across [200 synthetic module loads](native/README.md#guest-rewrite-measurements), direct decoding into the rewriter's buffer took 290 ms in Rust and 529 ms in Python. Compressed modules benefited most. Uncompressed modules were slower in Rust once library startup was included. In a separate 200-trial test with a mock translator, shader dispatch took 2.78 seconds in Rust and 3.49 seconds with the original scheduler. The test excludes shader compilation.
-
-In [200 existing-build surveys](native/README.md#existing-build-surveys), Rust took 2.04 seconds against 2.96 seconds for Python. At 1,024 files the median fell from 30.67 ms to 9.23 ms. At eight files it rose from 1.20 ms to 9.33 ms.
-
-We compare Rust replacements with the pinned implementation using synthetic inputs, then check the signed app, Metal device and audio output on a Mac. See [migration status](#migration-status) for the component breakdown and [the porting checklist](MIGRATION.md) to reproduce the counts.
+**Hardware checks.** With Metal API validation enabled, the M4 Max allocated 256 sparse textures and passed 256 package reuse checks, 256 upload and readback submissions, and 1,024 crop checks. All 400 translated Maxwell and Ampere programs matched reference GPU output and metadata. [These checks](native/README.md#metal-changes-since-pr-26) use synthetic data and offscreen resources. See [verification](#verification) for commands and [migration status](#migration-status) for the component breakdown.
 
 ### How a build works
 
@@ -176,7 +198,7 @@ cargo test --locked --release -p feo-install --test shader_vk_layout --test shad
 cargo test --locked --release -p feo-install --test shader_fragment --test shader_guards --test shader_loops --test shader_mesh_output -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test shader_rt --test shader_rt_build --test shader_rt_compile -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test split_aplib --test split_archives --test split_effects --test split_loose --test split_lzx --test split_networks -- --ignored --nocapture
-cargo test --locked --release -p feo-install --test split_nvn --test split_programs --test split_rdhs --test split_snows --test split_snvn -- --ignored --nocapture
+cargo test --locked --release -p feo-install --test split_nvn --test split_programs --test split_rdhs --test split_resources --test split_snows --test split_snvn -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test driver_addons --test driver_capture --test driver_formats --test driver_mods --test driver_nvn -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test driver_selection --test driver_siblings --test driver_ue --test msl_trailer -- --ignored --nocapture
 cargo test --locked --release -p feo-install --test pso_digest --test pso_prebuild --test pso_targets --test pso_tools -- --ignored --nocapture

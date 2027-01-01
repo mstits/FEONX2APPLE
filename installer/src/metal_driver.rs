@@ -285,7 +285,7 @@ mod next_submit;
 #[path = "metal_next_texture.rs"]
 mod next_texture;
 
-pub fn apply(tree: &Path) -> Result<()> {
+fn pr26(tree: &Path) -> Result<String> {
     let mut src = pr25(tree)?;
     crate::metal_protocols::bindings(&mut src)?;
     next_submit::apply(&mut src)?;
@@ -296,6 +296,41 @@ pub fn apply(tree: &Path) -> Result<()> {
     next_replay::apply(&mut src)?;
     next_compute::apply(&mut src)?;
     next_present::apply(&mut src)?;
+    Ok(src)
+}
+
+pub fn apply_pr26(tree: &Path) -> Result<()> {
+    fs::write(tree.join("dm/gfx/nvn/nvn_mtl.m"), pr26(tree)?)?;
+    Ok(())
+}
+
+#[path = "metal_more_binding.rs"]
+mod more_binding;
+#[path = "metal_more_compute.rs"]
+mod more_compute;
+#[path = "metal_more_pipeline.rs"]
+mod more_pipeline;
+#[path = "metal_more_present.rs"]
+mod more_present;
+#[path = "metal_more_replay.rs"]
+mod more_replay;
+#[path = "metal_more_shader.rs"]
+mod more_shader;
+#[path = "metal_more_submit.rs"]
+mod more_submit;
+#[path = "metal_more_texture.rs"]
+mod more_texture;
+
+pub fn apply(tree: &Path) -> Result<()> {
+    let mut src = pr26(tree)?;
+    more_submit::apply(&mut src)?;
+    more_texture::apply(&mut src)?;
+    more_shader::apply(&mut src)?;
+    more_pipeline::apply(&mut src)?;
+    more_binding::apply(&mut src)?;
+    more_replay::apply(&mut src)?;
+    more_compute::apply(&mut src)?;
+    more_present::apply(&mut src)?;
     fs::write(tree.join("dm/gfx/nvn/nvn_mtl.m"), src)?;
     Ok(())
 }

@@ -208,6 +208,7 @@ mod split_package;
 mod split_phyre;
 mod split_programs;
 mod split_rdhs;
+mod split_resources;
 mod split_retro;
 mod split_scan;
 mod split_snows;
@@ -354,6 +355,7 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         "kbd_mac" => kbd_mac::apply(tree),
         "metal_driver" => metal_driver::apply(tree),
         "metal_geometry" => metal_protocols::geometry(tree),
+        "metal_driver_pr26" => metal_driver::apply_pr26(tree),
         "metal_driver_pr25" => metal_driver::apply_pr25(tree),
         "metal_driver_pr23" => metal_driver::apply_reference(tree),
         "nvn_objects" => nvn_objects::apply(tree),

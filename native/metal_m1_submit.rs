@@ -170,6 +170,140 @@ unsafe extern "C" fn feo_m1_post(
     }
 }
 
+// One submitter grows the visibility ring and records deferred writes.
+// ARC owns the buffer fields, including the active reference in g_vis.
+#[repr(C)]
+struct VisBuffer {
+    buffer: Ptr,
+    fence: u64,
+}
+
+#[repr(C)]
+struct Recording {
+    buffers: *mut VisBuffer,
+    len: *mut i32,
+    pick: *mut i32,
+    done: *const AtomicU64,
+    bind: unsafe extern "C" fn(*mut VisBuffer),
+    post: *mut *mut Op,
+    count: *mut usize,
+    capacity: *mut usize,
+    segment: *const u32,
+    work: *const i32,
+    note: unsafe extern "C" fn(u64, u64, i32),
+    clock: unsafe extern "C" fn(),
+    reports: *const u64,
+    resets: *const u64,
+}
+
+const _: () = {
+    assert!(size_of::<VisBuffer>() == 16 && offset_of!(VisBuffer, fence) == 8);
+    assert!(size_of::<Recording>() == 14 * size_of::<Ptr>());
+};
+
+unsafe extern "C" {
+    static feo_recording: Recording;
+    fn nvn_shadow_arm(address: u64, size: u64) -> i32;
+    fn hw_note(addr: u64);
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vis_take() {
+    unsafe {
+        let r = &feo_recording;
+        if *r.pick >= 0 {
+            return;
+        }
+        let n = *r.len as usize;
+        let mut pick = 0;
+        while pick < n && (*r.buffers.add(pick)).fence > (*r.done).load(SeqCst) {
+            pick += 1;
+        }
+        if pick == n {
+            if n >= 512 {
+                // The render pass can still use its own overflow buffer.
+                return;
+            }
+            *r.len += 1;
+        }
+        *r.pick = pick as i32;
+        let slot = r.buffers.add(pick);
+        (*slot).fence = u64::MAX;
+        (r.bind)(slot);
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mtl_sub_event(word: *mut u32, mode: u32, value: u32) {
+    unsafe {
+        let r = &feo_recording;
+        nvn_shadow_arm(word as u64, 4);
+        feo_m1_post(
+            r.post,
+            r.count,
+            r.capacity,
+            Op {
+                kind: EVENT,
+                word,
+                mode,
+                value,
+                addr: 0,
+                ty: 0,
+                object: null_mut(),
+                segment: 0,
+                end: 0,
+            },
+        );
+    }
+}
+
+unsafe fn counter(addr: u64, ty: u32, value: u32) {
+    unsafe {
+        let r = &feo_recording;
+        // Before any encoder opens, even a bottom timestamp belongs to
+        // the segment's opening boundary. Keep the original type otherwise.
+        let ty = if ty == 0 && *r.work == 0 { 0x10 } else { ty };
+        nvn_shadow_arm(addr, 16);
+        (r.note)(addr, 16, 2);
+        hw_note(addr);
+        feo_m1_post(
+            r.post,
+            r.count,
+            r.capacity,
+            Op {
+                kind: COUNTER,
+                word: null_mut(),
+                mode: 0,
+                value,
+                addr,
+                ty,
+                object: null_mut(),
+                segment: *r.segment,
+                end: 0,
+            },
+        );
+        (r.clock)();
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mtl_sub_counter(addr: u64, ty: u32) {
+    unsafe { counter(addr, ty, 0) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mtl_sub_report_value(addr: u64, value: u32) {
+    unsafe { counter(addr, 0, value) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mtl_counter_stats(reports: *mut u64, resets: *mut u64) {
+    unsafe {
+        ptr::copy_nonoverlapping(feo_recording.reports, reports, 32);
+        ptr::copy_nonoverlapping(feo_recording.resets, resets, 32);
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn feo_m1_post_copy(
     src: *const Op,

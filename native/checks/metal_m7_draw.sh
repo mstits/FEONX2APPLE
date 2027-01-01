@@ -38,11 +38,13 @@ extract() {
         /^static void draw_body\(const p_draw .*\{$/ {emit=0}
         emit {print}
     ' "$1/nvn_mtl.m" > "$work/raster.h"
+    if [ "$1" = "$stage" ]; then return; fi
     awk '
         /^        if \(ed_need\) \{/ {emit=1; next}
         /^            if \(!g_wl.on && !S.dbnd.on && pc_tp/ {exit}
         emit {print}
     ' "$1/nvn_mtl.m" > "$work/state.h"
+    test -s "$work/state.h"
 }
 
 cat > "$work/record.m" <<'OBJC'
@@ -100,7 +102,18 @@ static void enc_r_blend_color(id e,float a,float b,float c,float d){note(9);}
 #include "raster.h"
 static void dynamic(unsigned ed_need, int pos_far, int vp_oll, uint8_t bc) {
     NSUInteger tw=1280,th=720; id en=nil;
+#ifdef ADAPTED
+    // The call site now lives in Rust. Exercise the same raster entry point
+    // directly here. metal_more_replay tests its caller and invalidation.
+    feo_draw_raster raster = {tw, th, g_rp_aw, g_rp_ah, ed_need, vp_oll, g_queue_origin_ll,
+        pos_far, bc, !!g_wl.on, !!S.rast_discard, !!S.depth_clamp, S.poly.cull, S.poly.front,
+        S.poly.mode, S.poly.offset_en};
+    int skip = feo_draw_dynamic(en, &raster, &g_ed, &draw_dynamic_api);
+    if (skip == 1 || skip == 2) PD("skipped draw");
+    if (skip) return;
+#else
     #include "state.h"
+#endif
     note(98);
 }
 

@@ -67,6 +67,7 @@ mod split_package;
 mod split_phyre;
 mod split_programs;
 mod split_rdhs;
+mod split_resources;
 mod split_retro;
 mod split_scan;
 mod split_snows;

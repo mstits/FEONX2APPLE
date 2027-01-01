@@ -39,6 +39,7 @@ pub(crate) fn adapt(script: &mut String) -> Result<()> {
     crate::split_noire::adapt(script)?;
     crate::split_rdhs::adapt(script)?;
     crate::split_bsa::adapt(script)?;
+    crate::split_resources::adapt(script)?;
     crate::split_retro::adapt(script)?;
     crate::split_snows::adapt(script)?;
     crate::split_snvn::adapt(script)?;

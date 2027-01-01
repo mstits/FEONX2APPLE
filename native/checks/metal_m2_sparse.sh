@@ -1,5 +1,6 @@
 #!/bin/sh
-# Compare PR23 and the current adapter under identical synthetic Metal objects.
+# Keep the PR23 and PR26 sparse_make fixtures for the original tile checks.
+# metal_more_texture compares PR26 with the current Rust constructor and release path.
 # Queue events, staging contents, map operations and dirty stamps are observable.
 set -eu
 cd "$(dirname "$0")/../.."
@@ -278,7 +279,7 @@ case ${FEO_SANITIZER:-} in
 esac
 for side in reference port; do
     part=metal_driver_pr23
-    if [ "$side" = port ]; then part=metal_driver; set -- "$@" --cfg port; fi
+    if [ "$side" = port ]; then part=metal_driver_pr26; set -- "$@" --cfg port; fi
     stage="$work/dm/gfx/nvn"
     mkdir -p "$stage"
     cp "$nvn/nvn_mtl.m" "$stage/"
