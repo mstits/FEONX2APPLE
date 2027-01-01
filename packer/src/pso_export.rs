@@ -25,7 +25,7 @@ use std::{
 pub(super) type Sources = BTreeMap<String, PathBuf>;
 
 #[derive(Deserialize)]
-struct Inputs {
+pub(super) struct Inputs {
     host: PathBuf,
     rows: String,
     lib: PathBuf,
@@ -37,7 +37,7 @@ struct Inputs {
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-enum Request {
+pub(super) enum Request {
     Tables {
         map: PathBuf,
     },
@@ -386,19 +386,19 @@ fn clean(out: &Path, names: &HashSet<String>, gpus: &HashSet<String>, stamp: &st
 }
 
 #[derive(Deserialize)]
-struct Summary {
-    out: PathBuf,
-    archs: Vec<String>,
-    platform: String,
-    osmin: String,
-    toolchain: String,
-    bases: usize,
-    computes: usize,
-    rest: Vec<[String; 2]>,
-    failed_bases: Vec<[String; 4]>,
-    failed_computes: HashSet<Vec<String>>,
-    published: BTreeMap<String, usize>,
-    prewarm: Option<String>,
+pub(super) struct Summary {
+    pub(super) out: PathBuf,
+    pub(super) archs: Vec<String>,
+    pub(super) platform: String,
+    pub(super) osmin: String,
+    pub(super) toolchain: String,
+    pub(super) bases: usize,
+    pub(super) computes: usize,
+    pub(super) rest: Vec<[String; 2]>,
+    pub(super) failed_bases: Vec<[String; 4]>,
+    pub(super) failed_computes: HashSet<Vec<String>>,
+    pub(super) published: BTreeMap<String, usize>,
+    pub(super) prewarm: Option<String>,
 }
 impl Summary {
     fn write(mut self) -> Result<()> {
@@ -449,9 +449,8 @@ impl Summary {
     }
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
-    ensure!(args.is_empty(), "pso-export reads a JSON request on stdin");
-    let result = match serde_json::from_reader(io::stdin().lock())? {
+pub(super) fn process(request: Request) -> Result<Value> {
+    let result = match request {
         Request::Tables { map } => json!(tables(&map)),
         Request::Stamp { lib } => json!(stamp(&lib)?),
         Request::Key { inputs, tables } => json!(inputs.key(&tables)?),
@@ -472,6 +471,12 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
             &prewarm
         )?),
     };
+    Ok(result)
+}
+
+pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+    ensure!(args.is_empty(), "pso-export reads a JSON request on stdin");
+    let result = process(serde_json::from_reader(io::stdin().lock())?)?;
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }

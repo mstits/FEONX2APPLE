@@ -170,7 +170,7 @@ impl<'a> Encoder<'a> {
     }
 }
 
-fn identities(input: &[u8]) -> Result<BTreeMap<String, String>> {
+pub(super) fn identities(input: &[u8]) -> Result<BTreeMap<String, String>> {
     let req: Request = serde_json::from_slice(input)?;
     ensure!(
         req.configuration.contains_key("libraries"),

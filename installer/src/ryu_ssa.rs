@@ -1,105 +1,138 @@
-//! Batch SSA phi placement on the frontiers computed by the Rust CFG pass.
-use anyhow::{Context, Result, ensure};
+// SPDX-License-Identifier: MIT
+//! Install the whole-function Rust SSA renamer into the disposable export.
+//! Adapted from Ryujinx Team and Contributors and nxnative (MIT).
+
+use anyhow::Result;
 use std::{fs, path::Path};
 
-const BRIDGE: &str = r#"        [DllImport("feo_ryu", EntryPoint = "feo_ryu_place_phis")]
-        static extern int PlaceNative(ref int graph, int graphLength, ref long masks, int maskLength, int blocks);
+const BRIDGE: &str = r#"using Ryujinx.Graphics.Shader.IntermediateRepresentation;
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 
-        static void PlacePhis(BasicBlock[] blocks, long[] masks)
+namespace Ryujinx.Graphics.Shader.Translation
+{
+    static class Ssa
+    {
+        [DllImport("feo_ryu", EntryPoint = "feo_ryu_ssa_defs")]
+        private static extern int Plan(ref int input, int length, int blocks, ref int output, int capacity);
+
+        public static void Rename(BasicBlock[] blocks)
         {
-            int count = checked(blocks.Length + 1);
+            List<int> input = new(checked(8 * blocks.Length));
+            List<(Operation Op, int Slot)> sites = [];
             foreach (var block in blocks)
-                count = checked(count + block.DominanceFrontiers.Count);
-
-            if (count == blocks.Length + 1)
             {
-                Array.Clear(masks);
-                return;
+                input.Add(block.ImmediateDominator?.Index ?? -1);
+                input.Add(block.Predecessors.Count);
+                foreach (var pred in block.Predecessors) input.Add(pred.Index);
+                input.Add(block.DominanceFrontiers.Count);
+                foreach (var join in block.DominanceFrontiers) input.Add(join.Index);
+                int start = input.Count;
+                input.Add(0);
+                foreach (var node in block.Operations)
+                {
+                    if (node is not Operation op) continue;
+                    for (int i = 0; i < op.SourcesCount; i++)
+                    {
+                        Operand src = op.GetSource(i);
+                        if (src?.Type == OperandType.Register)
+                        {
+                            sites.Add((op, i));
+                            input.Add(src.Value);
+                        }
+                        else if (src?.Type == OperandType.LocalVariable)
+                        {
+                            // Refresh existing links as in the original first pass.
+                            op.SetSource(i, src);
+                        }
+                    }
+                    for (int i = 0; i < op.DestsCount; i++)
+                    {
+                        Operand dst = op.GetDest(i);
+                        if (dst?.Type == OperandType.Register)
+                        {
+                            sites.Add((op, ~i));
+                            input.Add(dst.Value | int.MinValue);
+                        }
+                    }
+                }
+                input[start] = input.Count - start - 1;
             }
+            if (sites.Count == 0) return;
 
-            Span<int> graph = count <= 256 ? stackalloc int[count] : new int[count];
-            int next = blocks.Length + 1;
-            for (int i = 0; i < blocks.Length; i++)
+            // Two words per replacement. A dense phi graph can require more
+            // space than our initial allowance, so size it before mutating IR.
+            int capacity = checked(1 + 2 * sites.Count + 8 * blocks.Length);
+            Span<int> output = capacity <= 512 ? stackalloc int[capacity] : new int[capacity];
+            ref int first = ref MemoryMarshal.GetReference(CollectionsMarshal.AsSpan(input));
+            int used = Plan(ref first, input.Count, blocks.Length, ref output[0], output.Length);
+            if (used > output.Length)
             {
-                graph[i] = next;
-                foreach (var join in blocks[i].DominanceFrontiers)
-                    graph[next++] = join.Index;
+                output = new int[used];
+                used = Plan(ref first, input.Count, blocks.Length, ref output[0], output.Length);
             }
-            graph[blocks.Length] = next;
+            if (used < 1 || used > output.Length)
+                throw new InvalidOperationException("Invalid SSA register graph");
 
-            if (PlaceNative(ref MemoryMarshal.GetReference(graph), graph.Length,
-                            ref MemoryMarshal.GetArrayDataReference(masks), masks.Length, blocks.Length) != 0)
-                throw new InvalidOperationException("Invalid shader dominance frontiers");
+            Operand[] values = new Operand[output[0]];
+            Operand Read(int id) => id < 0 ? (values[-id] ??= Undef()) : values[id];
+            int pos = 1;
+            while (pos < used)
+            {
+                int action = output[pos++];
+                int arg = output[pos++];
+                if (action == -1)
+                {
+                    BasicBlock block = blocks[arg];
+                    Operand dest = values[output[pos++]] = Local();
+                    PhiNode phi = new(block, dest);
+                    var node = block.Operations.First;
+                    while (node?.Next?.Value is PhiNode) node = node.Next;
+                    if (node?.Value is PhiNode) block.Operations.AddAfter(node, phi);
+                    else block.Operations.AddFirst(phi);
+                }
+                else if (action == -2)
+                {
+                    PhiNode phi = (PhiNode)values[arg].AsgOp;
+                    phi.AddSource(blocks[output[pos++]], Read(output[pos++]));
+                }
+                else
+                {
+                    var (op, slot) = sites[action];
+                    if (slot < 0) op.SetDest(~slot, values[arg] = Local());
+                    else op.SetSource(slot, Read(arg));
+                }
+            }
         }
-
+    }
+}
 "#;
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
-    let path = tree.join("dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Ssa.cs");
-    let mut source = crate::pinned(
+    let shader = tree.join("dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader");
+    for (file, digest) in [
+        (
+            "Decoders/RegisterType.cs",
+            "60cc2d9b2a29a34b91937d1be79c3f70f215a7d32c0be90523fa66c815327a4e",
+        ),
+        (
+            "Decoders/RegisterConsts.cs",
+            "b0a9ab9cbfb0e9b84d1cca8a0222115b7d203f5a1fd9ccac53d4411671a063d6",
+        ),
+        (
+            "IntermediateRepresentation/Operand.cs",
+            "b9a82b4d57695b7e19d85dc4a119878ceabe7e997e4d54848ad90024bf914507",
+        ),
+    ] {
+        crate::pinned(&shader.join(file), digest)?;
+    }
+    let path = shader.join("Translation/Ssa.cs");
+    crate::pinned(
         &path,
         "6f872f0a9281616caa6577adaa159f67938308c4cff8e8964406f27c80dd3a61",
     )?;
-    source.insert_str(0, "using System;\nusing System.Runtime.InteropServices;\n");
-    for (start, end, replacement) in [
-        (
-            "            private readonly long[] _phiMasks;",
-            "            public bool TryAddOperand(",
-            r#"            private readonly ReadOnlyMemory<long> _phiMasks;
-
-            public DefMap(ReadOnlyMemory<long> masks)
-            {
-                _map = new Dictionary<Register, Operand>();
-                _phiMasks = masks;
-            }
-
-"#,
-        ),
-        (
-            "            public bool AddPhi(",
-            "        private class LocalDefMap",
-            r#"            public bool HasPhi(Register reg)
-            {
-                int key = GetKeyFromRegister(reg);
-                return (_phiMasks.Span[key / 64] & (1L << (key & 63))) != 0;
-            }
-        }
-
-"#,
-        ),
-        (
-            "            for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)\n            {\n                globalDefs",
-            "            // First pass,",
-            r#"            int stride = (keys + 63) / 64;
-            long[] masks = new long[checked(blocks.Length * stride)];
-            for (int i = 0; i < blocks.Length; i++)
-                globalDefs[i] = new DefMap(masks.AsMemory(i * stride, stride));
-
-"#,
-        ),
-        (
-            "                    dfPhiBlocks.Enqueue(block);",
-            "            // Second pass,",
-            r#"                    masks[block.Index * stride + key / 64] |= 1L << (key & 63);
-                }
-
-                localDefs.Clear();
-            }
-
-            PlacePhis(blocks, masks);
-
-"#,
-        ),
-    ] {
-        let from = source.find(start).context("Missing SSA pass start")?;
-        let to = source.find(end).context("Missing SSA pass end")?;
-        ensure!(from < to, "Unexpected SSA pass layout");
-        source.replace_range(from..to, replacement);
-    }
-    let pos = source
-        .find("        public static void Rename(")
-        .context("Missing SSA rename")?;
-    source.insert_str(pos, BRIDGE);
-    fs::write(path, source)?;
+    fs::write(path, BRIDGE)?;
     Ok(())
 }

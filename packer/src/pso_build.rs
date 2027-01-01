@@ -167,8 +167,8 @@ pub(super) fn current(work: &Path, arch: &str, key: &str, tag: &str, piece: bool
 }
 
 #[derive(Serialize)]
-struct Group {
-    name: String,
+pub(super) struct Group {
+    pub(super) name: String,
     render: bool,
     first: usize,
     end: usize,
@@ -176,7 +176,7 @@ struct Group {
     total: usize,
 }
 
-fn groups(counts: [usize; 2], sizes: [usize; 2]) -> Result<Vec<Group>> {
+pub(super) fn groups(counts: [usize; 2], sizes: [usize; 2]) -> Result<Vec<Group>> {
     let mut groups = Vec::new();
     for (kind, (count, width)) in counts.into_iter().zip(sizes).enumerate() {
         let width = if width == 0 { count.max(1) } else { width };

@@ -321,6 +321,58 @@ fn trial(i: u32, rng: &mut Rng) {
     }
 }
 
+// Exercise every sample width, the scalar tail, and both sides of the
+// strip boundaries. Oversized grids deliberately repeat the clamped edge.
+fn pick_grids(rng: &mut Rng) {
+    let mut trial = 0;
+    for format in [1, 5, 0x25, 0x41, 0x4b, 0x4d, 0x4f] {
+        for gob_order in 0..=1 {
+            let d = TexDesc {
+                target: 4,
+                format,
+                width: 515,
+                height: 143,
+                levels: 3,
+                depth: 2,
+                gob_order,
+                ..TexDesc::default()
+            };
+            let mut layout = TexLayout::default();
+            unsafe { nvn_tex_layout(&d, &mut layout) };
+            let storage = bytes(rng, layout.size as usize + 16);
+            for step in [1, 3, 8, 32] {
+                for nx in [
+                    1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257,
+                ] {
+                    let ny = 1 + rng.word() % 39;
+                    let level = rng.word() % d.levels;
+                    let layer = rng.word() % layout.layers;
+                    let len = (nx * ny * layout.bpb) as usize;
+                    let input = storage[(rng.word() % 16) as usize..].as_ptr();
+                    let offset = (rng.word() % 16) as usize;
+                    let mut a = vec![0xcd; len + 32];
+                    let mut b = a.clone();
+                    for (pick, out) in [reference::nvn_deswizzle_pick, native::nvn_deswizzle_pick]
+                        .into_iter()
+                        .zip([&mut a, &mut b])
+                    {
+                        let dst = out[offset..].as_mut_ptr();
+                        // SAFETY: both buffers cover the complete grid at any
+                        // tested start offset and the source covers all mips.
+                        assert_eq!(
+                            unsafe { pick(&d, level, layer, input, step, dst, nx, ny) },
+                            0
+                        );
+                    }
+                    compare(&mut a, &mut b, trial, "stand-in grid");
+                    trial += 1;
+                }
+            }
+        }
+    }
+    println!("{trial} stand-in texture grids matched");
+}
+
 fn invalid() {
     use native::*;
     let mut d = TexDesc {
@@ -364,6 +416,9 @@ fn invalid() {
             nvn_deswizzle_pick(&d, 0, 0, src, 1, dst, u32::MAX, u32::MAX),
             -1
         );
+        assert_eq!(nvn_deswizzle_pick(&d, 0, 0, src, 0, dst, 1, 1), -1);
+        assert_eq!(nvn_deswizzle_pick(&d, 0, 0, src, 1, dst, 0, 1), 0);
+        assert_eq!(nvn_deswizzle_pick(&d, 0, 0, src, 1, dst, 1, 0), 0);
         assert_eq!(nvn_deswizzle_pick(&d, 0, 0, src, 1, src.add(8), 1, 1), -1);
         let bad = std::ptr::without_provenance_mut(usize::MAX - 32);
         assert_eq!(nvn_deswizzle(&d, 0, 0, bad, dst, 128), -1);
@@ -439,6 +494,7 @@ fn main() {
         trial(i, &mut rng);
     }
     println!("400 deterministic texture transfer trials passed");
+    pick_grids(&mut Rng(0x72b9330d));
     for (width, height, order) in [
         (1920, 1080, 0),
         (1920, 1080, 1),

@@ -850,7 +850,6 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("build_space", build_space::adapt),
     ("build_scheduler", build_scheduler::adapt),
     ("profile_programs", profile_programs::adapt),
-    ("dump_versions", dump_adapter::adapt),
     ("build_reuse", build_reuse::adapt),
     ("shader_chain", shader::adapt_driver),
     ("build_inputs", build_inputs::adapt),
@@ -878,6 +877,13 @@ const DRIVER_STAGES: &[(&str, Adapter)] = &[
     ("driver_regions", driver_regions::adapt),
     ("driver_reports", driver_reports::adapt),
     ("driver_survey", driver_survey::adapt),
+    ("driver_addons", driver_addons::adapt),
+    ("driver_capture", driver_capture::adapt),
+    ("driver_mods", driver_mods::adapt),
+    ("driver_nvn", driver_nvn::adapt),
+    ("driver_selection", driver_selection::adapt),
+    ("driver_siblings", driver_siblings::adapt),
+    ("driver_ue", driver_ue::adapt),
 ];
 
 fn prepare_driver(entry: &Path) -> Result<String> {
@@ -920,38 +926,23 @@ def survey_dump(src, out, under=None, siblings=None):
             "def _parse_formats_stamp(",
             "\ndef scan_dump(",
             r#"def check_formats(dirs):
-    for version, folder in dirs.items():
-        for img in [folder / 'RomFS.img', *sorted((folder / pack_nup.PROGRAMS).glob('*.img'))]:
-            ver = f'{version} program {img.stem}' if img.parent.name == pack_nup.PROGRAMS else version
-            cmd = [_FEO_PACK, 'check-formats', img, '--progress']
-            started = False
-            try:
-                with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace') as proc:
-                    result, error = None, ''
-                    for line in proc.stdout:
-                        try: row = json.loads(line)
-                        except ValueError:
-                            error = line.strip()
-                            continue
-                        if isinstance(row, list):
-                            if not started:
-                                PROG.add(1); PROG.stage(f'check {ver} files', step='reading file heads', unit='files')
-                                started = True
-                            PROG.set(done=row[0], total=row[1])
-                        else: result = row
-                    if proc.wait(): raise BuildError(error.removeprefix('Error: ') or 'Format scan failed')
-                count, bad = result['count'], result['bad']
-                if started == result['reused']: raise BuildError('Invalid format scan progress')
-            except (BuildError, OSError, KeyError, ValueError, TypeError, IndexError) as e:
-                if started: PROG.end(ok=False)
-                raise BuildError(f'{ver}: {e}') from e
-            if started: PROG.end(f'{count} damaged' if count else 'ok')
-            if not count: continue
-            rows = '\n'.join(f'  {p} ({size:,} bytes, starts {head or "(nothing)"})' for p, size, head in bad)
-            if count > len(bad): rows += f'\n  … {count - len(bad)} more'
-            msg = f'{ver}: {count} file(s) whose bytes do not start as their names promise (a .zs file that is not a zstd stream), so the game files are damaged:\n{rows}'
-            if not ALLOW_DAMAGED: raise BuildError(f'{msg}\nPack again from a good copy of the game (--allow-damaged packs these files as they are)')
-            say(f'[RED] {msg}\npacked as they are (--allow-damaged)')
+    lib, errors = _driver_library(), []
+    @_format_event
+    def emit(row):
+        try:
+            method, args, kwargs = json.loads(row)
+            (say if method == 'say' else getattr(PROG, method))(*args, **kwargs)
+            return 1
+        except BaseException as exc:
+            errors.append(exc)
+            return 0
+
+    request = dict(dirs=list(dirs.items()), programs=pack_nup.PROGRAMS, allow=bool(ALLOW_DAMAGED))
+    raw = lib.feo_driver_formats(json.dumps(request, default=os.fspath).encode(), emit)
+    if errors:
+        lib.feo_driver_build_free(raw)
+        raise errors[0]
+    _driver_reply(lib, raw)
 
 "#,
         ),
@@ -974,28 +965,6 @@ def survey_dump(src, out, under=None, siblings=None):
                 .with_context(|| format!("Missing {to}"))?;
         driver.replace_range(start..end, body);
     }
-    // Reuse the Rust folder index for program lookups and add-on ownership.
-    // The profile resolver still decides which edition to present by default.
-    replace(
-        &mut driver,
-        "        app, vers, dlc = pack_dump.scan(dump)\n        progs = pack_dump.programs(dump)",
-        "        app, vers, dlc, base, aoc_base, progs, ids = pack_dump.inventory(dump)",
-    )?;
-    for line in [
-        "            _, aoc_base = pack_dump.identities(dump, app, vers)\n",
-        "        _, aoc_base = pack_dump.identities(dump, app, vers)\n",
-        "        base = pack_dump.base_of(dump)\n",
-    ] {
-        replace(&mut driver, line, "")?;
-    }
-    replace(
-        &mut driver,
-        "for i, p in sorted(progs.items()) if pack_dump.program_id(p / 'exefs/main.npdm') == first",
-        "for i in sorted(ids) if ids[i] == first",
-    )?;
-    let program = "pack_dump.program_id(progs[sel] / 'exefs/main.npdm')";
-    ensure!(driver.matches(program).count() == 2, "Missing edition IDs");
-    driver = driver.replace(program, "ids[sel]");
     let survey = driver
         .find("def survey_nup(")
         .context("Missing NUP survey")?;
@@ -1065,6 +1034,13 @@ def build_mac_host(repo, out, env, logs, g):
     for (stage, adapt) in DRIVER_STAGES {
         adapt(&mut driver).with_context(|| format!("Preparing Mac build stage {stage}"))?;
     }
+    let formats = hash(include_bytes!("../../packer/src/driver_formats.rs"));
+    let scan = hash(include_bytes!("../../packer/src/check_formats.rs"));
+    let index = hash(include_bytes!("../../packer/src/image_index.rs"));
+    let validator = hash(include_bytes!("../../native/romfs.rs"));
+    driver.push_str(&format!(
+        "\n# feo file formats {formats} {scan} {index} {validator}\n"
+    ));
     // Invalidate table promotion proofs if the Rust comparator changes.
     let rows = hash(include_bytes!("../../packer/src/shader_rows.rs"));
     driver.push_str(&format!("\n# feo shader tables {rows}\n"));
@@ -1241,6 +1217,7 @@ def pack(ks, img, say=print, step=lambda s: None):
     pso::apply(tree)?;
     rewrite::apply(tree)?;
     profile_guess::apply(tree)?;
+    msl_trailer::apply(tree)?;
     fs::write(entry, driver)?;
     Ok(())
 }

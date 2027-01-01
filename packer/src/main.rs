@@ -50,14 +50,18 @@ mod pso_archive;
 mod pso_batch;
 mod pso_build;
 mod pso_compiler;
+mod pso_digest;
 mod pso_export;
 mod pso_identity;
 mod pso_keys;
 mod pso_libs;
 mod pso_pairs;
 mod pso_planner;
+mod pso_prebuild;
 mod pso_records;
 mod pso_schedule;
+mod pso_targets;
+mod pso_tools;
 mod pso_warm;
 mod pso_worker;
 mod regular;
@@ -67,6 +71,7 @@ mod settings;
 mod shader_cache;
 mod shader_dryrun;
 mod shader_keys;
+mod shader_live;
 mod shader_rows;
 mod shaders;
 mod tool_probe;
@@ -446,10 +451,12 @@ fn main() -> Result<()> {
         Some("shader-rows") => shader_rows::run(&paths()),
         Some("seen-shaders") => seen_shaders::run(&paths()),
         Some("shader-dryrun") => shader_dryrun::run(&paths()),
+        Some("shader-live") => shader_live::run(&paths()),
         Some("shader-cache") => shader_cache::run(&paths()),
         Some("obsolete") => obsolete::run(&paths()),
         Some("pso-pairs") => pso_pairs::run(&paths()),
         Some("pso-planner") => pso_planner::run(&paths()),
+        Some("pso-prebuild") => pso_prebuild::run(&paths()),
         Some("pso-keys") => pso_keys::run(&paths()),
         Some("pso-archive") => pso_archive::run(&paths()),
         Some("pso-identity") => pso_identity::run(&paths()),
@@ -461,7 +468,10 @@ fn main() -> Result<()> {
         Some("build-inputs") => build_inputs::run(&paths()),
         Some("build-plan") => build_plan::run(&paths()),
         Some("pso-compiler") => pso_compiler::run(&paths()),
+        Some("pso-digest") => pso_digest::run(&paths()),
         Some("pso-records") => pso_records::run(&paths()),
+        Some("pso-targets") => pso_targets::run(&paths()),
+        Some("pso-tools") => pso_tools::run(&paths()),
         Some("pso-build") => pso_build::run(&paths()),
         Some("pso-export") => pso_export::run(&paths()),
         Some("pso-libs") => pso_libs::run(&paths()),

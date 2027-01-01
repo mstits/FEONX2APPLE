@@ -548,8 +548,8 @@ unsafe extern "C" {
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn guest_tramp(context: Id) -> Id {
-    // front_run starts one guest thread and passes the address of its
-    // process-lifetime guest function slot. Alternate stacks are per-thread.
+    // The window bootstrap passes a borrowed callback slot on this thread.
+    // Alternate signal stacks are per-thread.
     static mut ALT: [u8; 65_536] = [0; 65_536];
     let stack = Stack {
         base: (&raw mut ALT).cast(),

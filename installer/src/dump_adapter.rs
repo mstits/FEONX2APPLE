@@ -1,7 +1,7 @@
 //! Keep the pinned dump script's CLI, Path API, exception type and live
 //! progress callbacks. Selection and filesystem work belong to feo-pack.
 use crate::pinned;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{fs, path::Path};
 
 const API: &str = r#"import argparse, json, os, subprocess, sys
@@ -131,25 +131,5 @@ pub fn apply(tree: &Path) -> Result<()> {
 "#,
     );
     fs::write(path, script)?;
-    Ok(())
-}
-
-// Adapt only the single-program branch. The profile provider owns the
-// live multi-program lookup above it, including user-supplied profiles.
-pub(crate) fn adapt(driver: &mut String) -> Result<()> {
-    let hook = "        versions = {f'v{v}': src for v, src in vers.items()}";
-    ensure!(
-        driver.matches(hook).count() == 1,
-        "Unexpected dump version hook"
-    );
-    let start = driver.find(hook).unwrap();
-    let end = start
-        + driver[start..]
-            .find("    except pack_dump.Error as e:")
-            .context("Missing dump version boundary")?;
-    driver.replace_range(
-        start..end,
-        "        pid, base, updates = pack_dump.select_versions(app, base, vers, package)\n",
-    );
     Ok(())
 }

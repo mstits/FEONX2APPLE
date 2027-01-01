@@ -101,49 +101,6 @@ def _pair_identity(text):
             "'manifest_computes': None if a.no_compute else sorted(read_manifest_computes(a.manifest)),",
             "'manifest_computes': None if a.no_compute else sorted(compute_inputs[1]),",
         ),
-        (
-            "    text = pair_text(a.pairs)\n    if not text: sys.exit(",
-            r#"    # An existing image and run record can be reused without constructing
-    # or transferring a potentially large set of graphics pairs.
-    digest_only = (not a.script_only and (work / 'run.key').is_file()
-                   and not os.path.isdir(shader_lib.folder_of(a.msl)) and os.path.isfile(shader_lib.image_of(a.msl)))
-    text, pair_rows, shaders, manifest_computes, warm = _feo_pso_inputs(
-        a.pairs, a.shader_map, a.manifest, compute=not a.no_compute,
-        prewarm=bool(a.prewarm_host) and not a.script_only, defer_pairs=True, digest_only=digest_only)
-    if not text[0]: sys.exit("#,
-        ),
-        (
-            "else run_key(a, archs, text, osmin)",
-            "else run_key(a, archs, text, osmin, compute_inputs=(shaders, manifest_computes))",
-        ),
-        (
-            "    pairs = read_pairs_files(a.pairs)",
-            r#"    if digest_only:
-        actual, pair_rows, *_ = _feo_pso_inputs(a.pairs, (), (), compute=False, prewarm=False, defer_pairs=True)
-        if actual != text: sys.exit('[RED] pso_offline: pair lists changed while checking reuse')
-    pairs = _feo_pair_rows(pair_rows)
-    del pair_rows"#,
-        ),
-        (
-            "    shaders = [] if a.no_compute else read_computes(a.shader_map, a.manifest)\n    manifest_computes = set() if a.no_compute else read_manifest_computes(a.manifest)\n",
-            "",
-        ),
-        (
-            "def update_prewarm(a, lib_dir, out, work, archs, zero, scratch=None):",
-            "def update_prewarm(a, lib_dir, out, work, archs, zero, scratch=None, *, rows=None):",
-        ),
-        (
-            "    rows = prewarm_rows(a.manifest) if a.prewarm_host else ''",
-            "    if rows is None: rows = prewarm_rows(a.manifest) if a.prewarm_host else ''",
-        ),
-        (
-            "update_prewarm(a, lib_dir, out, work, archs, zero, scratch=scratch)",
-            "update_prewarm(a, lib_dir, out, work, archs, zero, scratch=scratch, rows=warm)",
-        ),
-        (
-            "update_prewarm(a, lib_dir, out, work, gpus, zero, scratch=scratch)",
-            "update_prewarm(a, lib_dir, out, work, gpus, zero, scratch=scratch, rows=warm)",
-        ),
     ] {
         ensure!(
             driver.matches(old).count() == 1,

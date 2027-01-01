@@ -199,7 +199,7 @@ struct Group<'a, 'b> {
 impl Group<'_, '_> {
     fn compile(&mut self, n: usize) -> Result<Option<String>> {
         self.pipe
-            .call(("trial", &self.path, &self.part, &self.directory, n))
+            .trial(("trial", &self.path, &self.part, &self.directory, n))
     }
     fn isolate(&mut self) -> Result<()> {
         let n = self.rows.len();
@@ -309,7 +309,7 @@ impl Driver for Group<'_, '_> {
     }
     fn merge(&mut self) -> Result<()> {
         self.pipe
-            .call(("merge", &self.pieces, &self.part, &self.directory))
+            .pieces(("merge", &self.pieces, &self.part, &self.directory))
     }
 }
 
@@ -447,6 +447,9 @@ impl Plan {
         } else {
             self.merge(pipe, &pieces)?
         };
+        if batch {
+            pipe.publish(&staged, &self.dst)?;
+        }
         pipe.send(("done", staged, omitted))
     }
 }

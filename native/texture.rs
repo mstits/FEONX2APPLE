@@ -16,7 +16,7 @@ use core::{ffi::c_void, ptr};
 mod metal;
 
 #[derive(Clone, Copy)]
-struct Grid {
+pub(crate) struct Grid {
     th: u32,
     td: u32,
     block: usize,
@@ -26,7 +26,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(gobs: usize, height: usize, th: u32, td: u32, order2: bool) -> Option<Self> {
+    pub(crate) fn new(gobs: usize, height: usize, th: u32, td: u32, order2: bool) -> Option<Self> {
         // Four bits each in a packaged layout.
         if th > 15 || td > 15 {
             return None;
@@ -45,12 +45,12 @@ impl Grid {
     }
 
     #[inline]
-    fn slice(self, z: usize) -> usize {
+    pub(crate) fn slice(self, z: usize) -> usize {
         (z >> self.td) * self.plane + ((z & ((1 << self.td) - 1)) << (9 + self.th))
     }
 
     #[inline]
-    fn row(self, y: usize) -> usize {
+    pub(crate) fn row(self, y: usize) -> usize {
         let inner = if self.order2 {
             (y & 3) << 4
         } else {
@@ -63,7 +63,7 @@ impl Grid {
     }
 
     #[inline]
-    fn col(self, x: usize) -> usize {
+    pub(crate) fn col(self, x: usize) -> usize {
         (x >> 6) * self.block + ((x & 32) << 3) + ((x & 16) << (1 + self.order2 as u32)) + (x & 15)
     }
 }
@@ -269,7 +269,13 @@ unsafe fn clipped<const READ: bool>(bl: *mut u8, lin: *mut u8, n: usize) {
 
 // Clipped borders, arbitrary byte coordinates and incomplete GOB rows.
 #[inline]
-unsafe fn edge<const READ: bool>(grid: Grid, bl: *mut u8, lin: *mut u8, x: usize, bytes: usize) {
+pub(crate) unsafe fn edge<const READ: bool>(
+    grid: Grid,
+    bl: *mut u8,
+    lin: *mut u8,
+    x: usize,
+    bytes: usize,
+) {
     let head = ((16 - (x & 15)) & 15).min(bytes);
     unsafe {
         if head != 0 {
@@ -529,36 +535,68 @@ unsafe extern "C" fn nvn_deswizzle_pick(
         return -1;
     }
 
-    let mut offsets = [0; 256];
-    for x0 in (0..nx).step_by(offsets.len()) {
-        let n = (nx - x0).min(offsets.len());
+    // Dense samples share 64-byte GOB rows. At half a row or more per
+    // step, use narrower strips to reuse their pages across rows. Split
+    // only when there are at least two full strips.
+    let mut offsets = [0; 64];
+    let span = if step * l.bpb >= 32 && nx >= 32 {
+        16
+    } else {
+        offsets.len()
+    };
+    for x0 in (0..nx).step_by(span) {
+        let n = (nx - x0).min(span);
         let xs = &mut offsets[..n];
         for (i, off) in xs.iter_mut().enumerate() {
             let x = ((x0 + i) * step + step / 2).min(l.size[0] / l.bpb - 1);
             *off = l.grid.col(x * l.bpb);
         }
-        for j in 0..ny {
-            let y = (j * step + step / 2).min(l.size[1] - 1);
-            // These block sizes divide a segment, so each sample is contiguous.
-            unsafe {
-                let a = bl.add(l.grid.row(y));
-                let b = dst.add(j * pitch + x0 * l.bpb);
-                let copy = |len: usize| {
-                    for (i, &off) in xs.iter().enumerate() {
-                        ptr::copy_nonoverlapping(a.add(off), b.add(i * len), len)
-                    }
-                };
-                match l.bpb {
-                    16 => copy(16),
-                    8 => copy(8),
-                    4 => copy(4),
-                    2 => copy(2),
-                    _ => copy(1),
-                }
+        // SAFETY: separate checked the entire output. Each column and row
+        // is clamped to the level and each sample fits one 16-byte segment.
+        unsafe {
+            let out = dst.add(x0 * l.bpb);
+            match l.bpb {
+                16 => pick_rows::<16>(&l, bl, out, xs, pitch, ny, step),
+                8 => pick_rows::<8>(&l, bl, out, xs, pitch, ny, step),
+                4 => pick_rows::<4>(&l, bl, out, xs, pitch, ny, step),
+                2 => pick_rows::<2>(&l, bl, out, xs, pitch, ny, step),
+                _ => pick_rows::<1>(&l, bl, out, xs, pitch, ny, step),
             }
         }
     }
     0
+}
+
+// Select the block size once for the entire strip. Group independent
+// samples so arm64 can pair offset loads and issue several reads per branch.
+#[inline]
+unsafe fn pick_rows<const BYTES: usize>(
+    l: &Level,
+    bl: *const u8,
+    dst: *mut u8,
+    xs: &[usize],
+    pitch: usize,
+    ny: usize,
+    step: usize,
+) {
+    const GROUP: usize = 8;
+    let (groups, tail) = xs.as_chunks::<GROUP>();
+    for j in 0..ny {
+        let y = (j * step + step / 2).min(l.size[1] - 1);
+        unsafe {
+            let src = bl.add(l.grid.row(y));
+            let out = dst.add(j * pitch);
+            for (i, group) in groups.iter().enumerate() {
+                for (k, &off) in group.iter().enumerate() {
+                    ptr::copy_nonoverlapping(src.add(off), out.add((GROUP * i + k) * BYTES), BYTES);
+                }
+            }
+            for (i, &off) in tail.iter().enumerate() {
+                let col = GROUP * groups.len() + i;
+                ptr::copy_nonoverlapping(src.add(off), out.add(col * BYTES), BYTES);
+            }
+        }
+    }
 }
 
 unsafe fn tile(

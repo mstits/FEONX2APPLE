@@ -39,7 +39,7 @@ fn close(src: &str, at: usize, open: char, shut: char) -> Option<usize> {
     None
 }
 
-fn params(src: &str) -> Vec<&str> {
+pub(super) fn params(src: &str) -> Vec<&str> {
     let mut items = vec![];
     let mut depth = 0isize;
     let mut begin = 0;
@@ -80,16 +80,16 @@ fn arguments(name: &str, params: &[&str]) -> Result<(String, String)> {
     Ok((decl.join(", "), args.join(", ")))
 }
 
-struct Fragment<'a> {
+pub(super) struct Fragment<'a> {
     attr: &'a str,
-    ret: &'a str,
+    pub(super) ret: &'a str,
     name: &'a str,
-    params: Vec<&'a str>,
+    pub(super) params: Vec<&'a str>,
     decl: String,
     args: String,
-    start: usize,
-    head: usize,
-    end: usize,
+    pub(super) start: usize,
+    pub(super) head: usize,
+    pub(super) end: usize,
 }
 
 impl<'a> Fragment<'a> {
@@ -127,7 +127,7 @@ impl<'a> Fragment<'a> {
     }
 }
 
-fn entry<'a>(src: &'a str, name: &str) -> Result<Option<Fragment<'a>>> {
+pub(super) fn entry<'a>(src: &'a str, name: &str) -> Result<Option<Fragment<'a>>> {
     ENTRY
         .captures_iter(src)
         .find(|m| &m[3] == name)
@@ -135,7 +135,7 @@ fn entry<'a>(src: &'a str, name: &str) -> Result<Option<Fragment<'a>>> {
         .transpose()
 }
 
-fn body(src: &str) -> Option<[usize; 3]> {
+pub(super) fn body(src: &str) -> Option<[usize; 3]> {
     let m = BODY.find(src)?;
     let head = close(src, m.end(), '(', ')')?;
     let start = src[head..].find('{').map_or(0, |i| head + i + 1);

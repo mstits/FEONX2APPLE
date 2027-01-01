@@ -1,10 +1,15 @@
 //! In-process Mac shader transformations. Each Python worker loads this
 //! library once. Calls can run concurrently and never borrow a prior result.
+mod abi;
 mod alpha;
+mod ampere;
 mod atomic;
 mod batch;
 mod build;
 mod cache;
+mod chain;
+mod compiler;
+mod discard;
 mod entry;
 mod extent;
 mod facts;
@@ -15,11 +20,15 @@ mod geometry;
 mod groups;
 mod job_plan;
 mod logic;
+mod mesh;
 mod meshstage;
 mod metal_cut;
 mod metalwa;
+mod mtlcache;
+mod pch;
 mod pools;
 mod pull;
+mod pvm;
 mod reflect;
 mod rewrite;
 mod ryu_decode;
@@ -27,8 +36,11 @@ mod ryu_geometry;
 mod ryu_header;
 mod ryu_resources;
 mod side;
+mod split;
 mod storage;
+mod tess;
 mod vin;
+mod vk_words;
 mod wide;
 mod wrap;
 
@@ -43,6 +55,15 @@ use std::{
 fn translate(bytes: &[u8]) -> Result<Value> {
     let (stage, action, fields): (String, String, Value) = serde_json::from_slice(bytes)?;
     let pass = match stage.as_str() {
+        "abi" => abi::run,
+        "chain" => chain::run,
+        "compiler" => compiler::run,
+        "discard" => discard::run,
+        "pvm" => pvm::run,
+        "tess" => tess::run,
+        "mesh" => mesh::run,
+        "mtlcache" => mtlcache::run,
+        "pch" => pch::run,
         "alpha" => alpha::run,
         "atomic" => atomic::run,
         "facts" => facts::run,
@@ -67,6 +88,7 @@ fn translate(bytes: &[u8]) -> Result<Value> {
         "pull" => pull::run,
         "rewrite" => rewrite::run,
         "side" => side::run,
+        "split" => split::run,
         "storage" => storage::run,
         _ => bail!("Unknown shader stage {stage}"),
     };

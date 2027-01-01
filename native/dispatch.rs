@@ -129,9 +129,8 @@ static IMPLEMENTATIONS: LazyLock<Imports> = LazyLock::new(|| {
     index
 });
 
-fn implementation(name: &CStr) -> Option<Ptr> {
+pub(crate) fn implementation(key: &[u8]) -> Option<Ptr> {
     let index = &*IMPLEMENTATIONS;
-    let key = name.to_bytes();
     let function = index.get(key).or_else(|| match key {
         // The OpenGL SDK also imports _glFoo. An explicit _glFoo wins.
         [b'_', b'g', b'l', b'A'..=b'Z', ..] => index.get(&key[1..]),
@@ -202,7 +201,7 @@ pub unsafe extern "C" fn unimpl_c(idx: u32, regs: *mut u64) -> u64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn resolve_import(_module: Ptr, name: Text) -> u64 {
     let key = unsafe { CStr::from_ptr(name) };
-    let (kind, function) = if let Some(function) = implementation(key) {
+    let (kind, function) = if let Some(function) = implementation(key.to_bytes()) {
         if unsafe { g_flag[4] != 0 } {
             let mut info = DlInfo::default();
             unsafe {
@@ -221,7 +220,7 @@ pub unsafe extern "C" fn resolve_import(_module: Ptr, name: Text) -> u64 {
 /// `name` must be a readable NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hle_implements(name: Text) -> i32 {
-    implementation(unsafe { CStr::from_ptr(name) }).is_some() as i32
+    implementation(unsafe { CStr::from_ptr(name) }.to_bytes()).is_some() as i32
 }
 
 #[unsafe(no_mangle)]

@@ -44,7 +44,7 @@ fn layout(header: &[u8], topo: Option<u64>) -> Result<Value> {
     )
 }
 
-fn output_struct(src: &str) -> Option<&str> {
+pub(super) fn output_struct(src: &str) -> Option<&str> {
     pattern!(r"(?s)struct main0_out\s*\{(.*?)\};")
         .captures(src)?
         .get(1)
@@ -111,7 +111,7 @@ fn reader(src: &str) -> Result<String> {
 
 // Preserve first insertion order, but the last assignment wins (a clip
 // distance can be both a built-in and a varying in SPIRV-Cross output).
-fn output_words(src: &str) -> Result<Vec<(usize, String)>> {
+pub(super) fn output_words(src: &str) -> Result<Vec<(usize, String)>> {
     let body = output_struct(src).context("geometry capture: missing output struct")?;
     let mut stores: Vec<(usize, String)> = Vec::new();
     let mut index = [usize::MAX; WORDS];

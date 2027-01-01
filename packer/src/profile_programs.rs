@@ -1,6 +1,6 @@
 //! Resolve a program family directly by ID. Each lookup reads at most two
 //! profiles, including when an edition starts in its sibling's program.
-use crate::{files::lines, metadata::regular};
+use crate::regular::regular;
 use anyhow::{Result, bail, ensure};
 use regex::Regex;
 use serde::Deserialize;
@@ -12,11 +12,19 @@ use std::{
     sync::LazyLock,
 };
 
+// Match game.py splitlines, including CR-only profile tables. Empty
+// elements of a CRLF pair never contribute a title or build record.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split([
+        '\r', '\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ])
+}
+
 type Rows = BTreeMap<String, String>;
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Request {
+pub(crate) struct Request {
     app: u64,
     key: String,
     roots: Vec<PathBuf>,
@@ -63,24 +71,25 @@ impl Request {
         Ok(rows)
     }
 
-    fn query(&self, mode: &str) -> Result<Value> {
+    pub(crate) fn query(&self, mode: &str) -> Result<Value> {
         let rows = self.profile(self.app)?;
-        let parent = program_of(&rows);
         match mode {
             "key" => return Ok(json!(rows.get(&self.key).map_or("", String::as_str))),
-            "parent" => return Ok(json!(parent)),
+            "parent" => return Ok(json!(program_of(&rows))),
             "members" => return Ok(json!(programs(&rows))),
             "nup" | "dump" => (),
             _ => bail!("Unknown program lookup {mode}"),
         }
         // NUPs preserve the scanner's order. Folder callers provide the
         // sorted program inventory. Never redirect an explicit selection.
-        let selected = parent
-            .filter(|_| self.follow)
-            .and_then(|wanted| self.siblings.iter().find(|(_, id)| *id == wanted));
-        let index = selected.map(|&(i, _)| i);
+        let selected = if self.follow {
+            sibling(&rows, &self.siblings)
+        } else {
+            None
+        };
+        let index = selected.map(|(i, _)| i);
         let rows = match selected {
-            Some(&(_, id)) if id != self.app => self.profile(id)?,
+            Some((_, id)) if id != self.app => self.profile(id)?,
             _ => rows,
         };
         if mode == "nup" {
@@ -103,6 +112,11 @@ fn program_of(rows: &Rows) -> Option<u64> {
     u64::from_str_radix(raw, 16).ok()
 }
 
+pub(crate) fn sibling(rows: &Rows, siblings: &[(u64, u64)]) -> Option<(u64, u64)> {
+    let wanted = program_of(rows)?;
+    siblings.iter().copied().find(|&(_, id)| id == wanted)
+}
+
 fn programs(rows: &Rows) -> BTreeSet<u64> {
     static MEMBER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\d+=([0-9a-fA-F]{16})").unwrap());
@@ -115,7 +129,7 @@ fn programs(rows: &Rows) -> BTreeSet<u64> {
         .collect()
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+pub fn run(args: &[PathBuf]) -> Result<()> {
     ensure!(args.len() == 1, "Expected one profile lookup mode");
     let request: Request = serde_json::from_reader(io::stdin().lock())?;
     serde_json::to_writer(

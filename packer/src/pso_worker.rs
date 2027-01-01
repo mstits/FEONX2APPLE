@@ -14,8 +14,8 @@ use std::{
 };
 
 type Row = Vec<String>;
-type Failed = (Vec<Row>, Vec<Row>);
-type Sparse = BTreeSet<(String, Row)>;
+pub(super) type Failed = (Vec<Row>, Vec<Row>);
+pub(super) type Sparse = BTreeSet<(String, Row)>;
 type Function = [String; 2];
 type Declarations = HashMap<String, HashMap<String, Vec<String>>>;
 
@@ -99,11 +99,18 @@ fn append(text: &mut String, kind: &str, row: &[String]) {
 }
 
 impl Cache {
+    pub(super) fn new(work: &Path, arch: &str) -> Self {
+        Self {
+            work: work.to_owned(),
+            arch: arch.to_owned(),
+        }
+    }
+
     fn path(&self, prefix: &str) -> PathBuf {
         self.work.join(format!("{prefix}.{}.tsv", self.arch))
     }
 
-    fn failed(&self) -> Result<Failed> {
+    pub(super) fn failed(&self) -> Result<Failed> {
         let mut bases = Vec::new();
         let mut kernels = Vec::new();
         for (kind, row) in fields(&rows(&self.path("failed"))?) {
@@ -117,7 +124,7 @@ impl Cache {
         Ok((bases, kernels))
     }
 
-    fn sparse(&self) -> Result<Sparse> {
+    pub(super) fn sparse(&self) -> Result<Sparse> {
         Ok(fields(&rows(&self.path("sparse_fallback"))?)
             .filter_map(|(kind, row)| match (kind, row.len()) {
                 ("base", 4) => Some(("b".to_owned(), row)),
@@ -127,7 +134,7 @@ impl Cache {
             .collect())
     }
 
-    fn write_failed(&self, tag: &str, (bases, kernels): &Failed) -> Result<()> {
+    pub(super) fn write_failed(&self, tag: &str, (bases, kernels): &Failed) -> Result<()> {
         let mut text = String::new();
         if !bases.is_empty() || !kernels.is_empty() {
             text.push_str(tag);
@@ -142,7 +149,7 @@ impl Cache {
         store(&self.path("failed"), &text)
     }
 
-    fn write_sparse(&self, sparse: &Sparse) -> Result<()> {
+    pub(super) fn write_sparse(&self, sparse: &Sparse) -> Result<()> {
         let mut text = String::new();
         for (kind, row) in sparse {
             append(&mut text, if kind == "b" { "base" } else { "compute" }, row);
@@ -245,7 +252,7 @@ impl Cache {
 
 // A scratch volume can differ from the persistent cache. Copy bytes only,
 // staging beside the target so even an interrupted copy cannot replace it.
-fn publish(src: &Path, dst: &Path) -> Result<()> {
+pub(super) fn publish(src: &Path, dst: &Path) -> Result<()> {
     let meta = src.symlink_metadata()?;
     ensure!(
         meta.is_file() && meta.len() > 0,

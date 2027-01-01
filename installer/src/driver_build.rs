@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, ensure};
 
 const BRIDGE: &str = r#"from functools import cache as _driver_cache
+_format_event = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p)
 
 
 @_driver_cache
@@ -10,12 +11,18 @@ def _driver_library():
     lib = ctypes.CDLL(str(_FEO_PACK.with_name('libfeo_module.dylib')))
     lib.feo_driver_build.argtypes, lib.feo_driver_build.restype = (ctypes.c_char_p,), ctypes.c_void_p
     lib.feo_driver_build_free.argtypes, lib.feo_driver_build_free.restype = (ctypes.c_void_p,), None
+    lib.feo_driver_formats.argtypes = (ctypes.c_char_p, _format_event)
+    lib.feo_driver_formats.restype = ctypes.c_void_p
     return lib
 
 
 def _driver_plan(stage, **facts):
     lib = _driver_library()
     raw = lib.feo_driver_build(json.dumps(dict(stage=stage, **facts), default=os.fspath).encode())
+    return _driver_reply(lib, raw)
+
+
+def _driver_reply(lib, raw):
     if not raw: raise BuildError('Mac build planning failed')
     try: ok, result = json.loads(ctypes.string_at(raw))
     finally: lib.feo_driver_build_free(raw)

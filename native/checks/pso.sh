@@ -20,12 +20,29 @@ test "${#tree}" = 40
 # Drop the old C trimmer bootstrap. The test archives are dummy bytes, so
 # leave them whole. The separate archive comparison checks real trim logic.
 # Supply the Mac platform and minimum OS to the two generic build helpers.
+# Rust builds the script directly. Vary one declared function constant in
+# place of the upstream script mock and verify that only its value changes.
 # Rust now checks the merged bytes directly. Replace the obsolete Python
 # validator mock with the fixture's wrapped Mach-O section on a successful
 # metal-pack output. Require the offset diagnostic and publication cleanup.
 sed -e 's/^REPO = Path(__file__).resolve().parents\[3\]$/REPO = Path.cwd()/' \
     -e '/^def setUpModule():/,/^$/d' \
     -e "s/^        args = \\['--game',/        args = ['--platform', 'macos', '--os-min', '27.0', '--game',/" \
+    -e '/^    def test_pipeline_entry_and_descriptor_changes_rebuild(self):$/a\
+        (self.lib / "f_b.metallib").write_bytes(metallib([("main0", ("dm_border_off",))]))' \
+    -e '/^        original = po\.script$/,/^        with mock\.patch\.object(po, .script., changed):$/c\
+        script = self.work / "bases.mtl4-json"\
+        expected = json.loads(script.read_bytes())\
+        spec, = expected["function_descriptors"]["specialized_function_descriptors"]\
+        constant, = spec["constant_values"]\
+        self.assertIs(constant["value"]["data"], True)\
+        constant["value"]["data"] = False\
+        changed = dict(po.HOST_CONSTANTS, dm_border_off=(po.abi.BORDER_FC, False))\
+        with mock.patch.object(po, "host_constants", return_value=changed):' \
+    -e '/^    def test_pipeline_entry_and_descriptor_changes_rebuild(self):$/,/^$/ {
+        /^            self.assertEqual(len(self.calls), 3)$/a\
+            self.assertEqual(json.loads(script.read_bytes()), expected)
+    }' \
     -e '/mock\.patch\.object(po, .macho_offsets_ok., return_value=False)/c\
         def wrapped_merge(cmd, **kw):\
             result = runner(cmd, **kw)\
@@ -39,6 +56,7 @@ sed -e 's/^REPO = Path(__file__).resolve().parents\[3\]$/REPO = Path.cwd()/' \
         with mock.patch.object(self, "fake_run", wrapped_merge), mock.patch.object(po, "plan", return_value=(bases, [], {})), self.assertRaisesRegex(SystemExit, "exceeded 32-bit archive offset limits"):' \
     "$work/source" >"$work/pso_mac.py"
 grep -q '^        def wrapped_merge(cmd, \*\*kw):$' "$work/pso_mac.py"
+test "$(grep -Fc 'self.assertEqual(json.loads(script.read_bytes()), expected)' "$work/pso_mac.py")" = 2
 grep -q '^REPO = Path.cwd()$' "$work/pso_mac.py"
 cd "$runtime"
 # Restrict PATH to the empty workspace. The only external executable the

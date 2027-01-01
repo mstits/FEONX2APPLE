@@ -1,6 +1,6 @@
 //! Feed each complete Metal archive to the Rust lookup index writer.
 //! Existing callers can also query the indices without publishing a file.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
 pub(crate) fn adapt(driver: &mut String) -> Result<()> {
     let start = driver
@@ -33,22 +33,5 @@ def write_keys3(path, keys):
 
 
 "#);
-    // Combine generation and publication at both production call sites so
-    // the per-pipeline u64 array never needs to cross the process boundary.
-    for output in ["files[0]", "target"] {
-        let prefix = format!("write_keys3({output}.with_suffix('.keys'), bundle_keys3(");
-        ensure!(
-            driver.matches(&prefix).count() == 1,
-            "Unexpected {output} PSO publication"
-        );
-        let start = driver.find(&prefix).unwrap();
-        let rest = &driver[start + prefix.len()..];
-        let args = rest.lines().next().context("Missing PSO index arguments")?;
-        let replacement = format!(
-            "_feo_archive_index({output}.with_suffix('.keys'), {}",
-            args.strip_suffix(')').context("Invalid PSO index call")?
-        );
-        driver.replace_range(start..start + prefix.len() + args.len(), &replacement);
-    }
     Ok(())
 }

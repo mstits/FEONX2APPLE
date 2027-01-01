@@ -90,17 +90,6 @@ pub(crate) fn adapt(driver: &mut String) -> Result<()> {
     if proc.returncode: raise ValueError(err.decode('utf-8', 'replace').strip())"#,
     );
     for (start, end, body) in [
-        (
-            "    configuration = script(lib_dir, bases, computes, cmap)\n",
-            "    st = stamp(chain, zero, text)",
-            r#"    if a.script_only:
-        _feo_write_script(js, lib_dir, bases, computes, cmap)
-    else:
-        # Archive keys below still consume the in-memory configuration.
-        configuration = script(lib_dir, bases, computes, cmap)
-        write_script(js, configuration)
-"#,
-        ),
         ("def functions(path):", "def needs_cut(", PLANNER),
         ("def cut_entries(", "def write_script(", SCRIPT),
         (

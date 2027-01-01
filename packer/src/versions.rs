@@ -126,7 +126,9 @@ fn request(mut input: Value) -> Result<Request> {
     })
 }
 
-fn plan(input: Value) -> Result<Value> {
+pub(crate) const LIMIT: u64 = 8 << 20;
+
+pub(crate) fn plan(input: Value) -> Result<Value> {
     let Request {
         have,
         requested,
@@ -190,13 +192,12 @@ fn plan(input: Value) -> Result<Value> {
     ]))
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+pub fn run(args: &[PathBuf]) -> Result<()> {
     ensure!(
         args.is_empty(),
         "Expected a version request on standard input"
     );
     let mut bytes = Vec::new();
-    const LIMIT: u64 = 8 << 20;
     io::stdin().lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= LIMIT, "Oversized version request");
     println!("{}", plan(serde_json::from_slice(&bytes)?)?);

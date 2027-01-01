@@ -1,11 +1,11 @@
-//! An in-memory revision change must invalidate both cache levels. Leave
+//! A private revision change must invalidate both cache levels. Leave
 //! the installed files untouched and check the separate translator lock.
 mod support;
 use anyhow::{Result, ensure};
 use support::Harness;
 
 const CHECK: &str = r#"
-import io, os, re, sys
+import re, sys
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 tools = Path(sys.argv[1]) / 'dm/gfx/tools'
@@ -21,14 +21,24 @@ expected = chain.version()
 assert f'#define DMSH_CHAIN "{expected}"' in Path(chain.HEADER).read_text()
 replacement = source.replace(revision, 'f' * 64)
 assert chain.code_form(replacement) != chain.code_form(source)
-def alternate(path, mode='r', *args, **kwargs):
-    if os.path.samefile(path, abi.__file__):
-        assert mode == 'rb'
-        return io.BytesIO(replacement.encode())
-    return open(path,mode,*args,**kwargs)
-chain.open = alternate
-assert chain.version() != expected
-del chain.open
+# The native reader opens its own files. Give it the full inventory with
+# a private, writable ABI module, and verify the unchanged digest first.
+original = chain.GFX
+shadow = Path.cwd() / 'alternate/gfx'
+shadow.mkdir(parents=True)
+for name in set(chain.FILES) - {'tools/dmsh_abi.py'}:
+    link = shadow / name
+    link.parent.mkdir(exist_ok=True, parents=True)
+    link.symlink_to(Path(original) / name)
+copy = shadow / 'tools/dmsh_abi.py'
+copy.write_text(source)
+try:
+    chain.GFX = str(shadow)
+    assert chain.version() == expected
+    copy.write_text(replacement)
+    assert chain.version() != expected
+finally:
+    chain.GFX = original
 assert chain.version() == expected
 def check(i):
     name = 'field_λ_' + str(i)
@@ -88,6 +98,7 @@ fn shader_chain() -> Result<()> {
     let h = Harness::load(&[
         (".feo-shader", "dm/mac/libfeo_shader.dylib"),
         (".feo-shader-abi", "dm/gfx/tools/dmsh_abi.py"),
+        (".feo-shader-chain", "dm/gfx/tools/dmsh_chain.py"),
         (".feo-shader-header", "dm/gfx/nvn/dmsh_chain.h"),
     ])?;
     let dir = tempfile::tempdir()?;

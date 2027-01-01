@@ -640,3 +640,7 @@ unsafe extern "C" fn h_nvnWindowGetCrop(w: *const Window, out: *mut [i32; 4]) {
         out.write_unaligned(crop);
     }
 }
+
+#[cfg(feo_host_msl)]
+#[path = "nvn_present.rs"]
+mod present;

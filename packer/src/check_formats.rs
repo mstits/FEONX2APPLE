@@ -1,6 +1,6 @@
 //! Check the Zstandard signatures promised by RomFS filenames. Cache every
 //! mismatch next to the image, but return only the driver's first 20 examples.
-use crate::{metadata::regular, shaders::Image};
+use crate::{image_index::Image, regular::regular};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
@@ -17,9 +17,9 @@ const MAX_PATH: usize = 64 << 10;
 const EXAMPLES: usize = 20;
 
 #[derive(Default)]
-struct Report {
-    count: usize,
-    bad: Vec<(String, u64, String)>,
+pub(crate) struct Report {
+    pub(crate) count: usize,
+    pub(crate) bad: Vec<(String, u64, String)>,
 }
 
 impl Report {
@@ -134,7 +134,11 @@ pub(crate) fn guest_path(image: &Image, parents: &[u32], mut index: u32) -> Resu
     Ok(name)
 }
 
-fn scan(image: &Image, out: &mut impl Write, progress: bool) -> Result<Report> {
+fn scan(
+    image: &Image,
+    out: &mut impl Write,
+    mut progress: impl FnMut(usize, usize) -> Result<()>,
+) -> Result<Report> {
     // Keep only compact indices and parent links. Build full guest paths
     // lazily for failures, never for all files in a large texture archive.
     let mut parents = vec![0u32; image.len()];
@@ -154,14 +158,7 @@ fn scan(image: &Image, out: &mut impl Write, progress: bool) -> Result<Report> {
     };
     files.sort_unstable_by_key(key);
     let total = files.len();
-    let notify = |done: usize| -> io::Result<()> {
-        let mut stdout = io::stdout().lock();
-        writeln!(stdout, "[{done},{total}]")?;
-        stdout.flush()
-    };
-    if progress {
-        notify(0)?;
-    }
+    progress(0, total)?;
     let mut done = 0;
     let mut next_update = 4096;
     let mut report = Report::default();
@@ -190,12 +187,10 @@ fn scan(image: &Image, out: &mut impl Write, progress: bool) -> Result<Report> {
         left = rest;
         for group in items.chunk_by(|a, b| key(a) == key(b)) {
             // Count files, not physical reads. Many aliases can share a head.
-            if progress {
-                done += group.len();
-                while next_update < done {
-                    notify(next_update)?;
-                    next_update += 4096;
-                }
+            done += group.len();
+            while next_update < done {
+                progress(next_update, total)?;
+                next_update += 4096;
             }
             let (offset, size) = key(&group[0]);
             let head = &buf[(offset - start) as usize..][..size.min(4) as usize];
@@ -242,7 +237,10 @@ fn stamp_metadata(path: &Path) -> Result<Option<String>> {
     }
 }
 
-fn check(path: &Path, progress: bool) -> Result<(Report, bool)> {
+pub(crate) fn check(
+    path: &Path,
+    progress: impl FnMut(usize, usize) -> Result<()>,
+) -> Result<(Report, bool)> {
     let parent = path.parent().context("Missing image directory")?;
     ensure!(
         parent.symlink_metadata()?.is_dir(),
@@ -290,13 +288,20 @@ fn check(path: &Path, progress: bool) -> Result<(Report, bool)> {
     Ok((report, false))
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+pub fn run(args: &[PathBuf]) -> Result<()> {
     let (path, progress) = match args {
         [path] => (path, false),
         [path, flag] if flag.as_os_str() == "--progress" => (path, true),
         _ => anyhow::bail!("Expected a RomFS image and optional --progress"),
     };
-    let (report, reused) = check(&std::env::current_dir()?.join(path), progress)?;
+    let (report, reused) = check(&std::env::current_dir()?.join(path), |done, total| {
+        if progress {
+            let mut stdout = io::stdout().lock();
+            writeln!(stdout, "[{done},{total}]")?;
+            stdout.flush()?;
+        }
+        Ok(())
+    })?;
     println!(
         "{}",
         json!({"count":report.count,"bad":report.bad,"reused":reused})

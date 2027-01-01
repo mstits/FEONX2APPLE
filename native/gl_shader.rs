@@ -61,53 +61,53 @@ fn type_code(name: &[u8]) -> u8 {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Attr {
-    name: [u8; 48],
-    slot: u8,
-    ty: u8,
+pub(crate) struct Attr {
+    pub(crate) name: [u8; 48],
+    pub(crate) slot: u8,
+    pub(crate) ty: u8,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Uniform {
-    name: [u8; 48],
-    off: u16,
-    count: u16,
-    stride: u16,
-    ty: u8,
+pub(crate) struct Uniform {
+    pub(crate) name: [u8; 48],
+    pub(crate) off: u16,
+    pub(crate) count: u16,
+    pub(crate) stride: u16,
+    pub(crate) ty: u8,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Sampler {
-    name: [u8; 48],
-    slot: u16,
-    count: u16,
-    ty: u8,
-    sampler: i32,
-    unit: i32,
+pub(crate) struct Sampler {
+    pub(crate) name: [u8; 48],
+    pub(crate) slot: u16,
+    pub(crate) count: u16,
+    pub(crate) ty: u8,
+    pub(crate) sampler: i32,
+    pub(crate) unit: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Block {
-    name: [u8; 48],
-    slot: u16,
-    size: u32,
-    binding: i32,
+pub(crate) struct Block {
+    pub(crate) name: [u8; 48],
+    pub(crate) slot: u16,
+    pub(crate) size: u32,
+    pub(crate) binding: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Member {
-    name: [u8; 96],
-    slot: u16,
-    count: u16,
-    stride: u16,
-    matrix_stride: u16,
-    off: u32,
-    ty: u8,
-    row_major: u8,
+pub(crate) struct Member {
+    pub(crate) name: [u8; 96],
+    pub(crate) slot: u16,
+    pub(crate) count: u16,
+    pub(crate) stride: u16,
+    pub(crate) matrix_stride: u16,
+    pub(crate) off: u32,
+    pub(crate) ty: u8,
+    pub(crate) row_major: u8,
 }
 #[repr(C)]
 #[derive(Default)]
-struct Shader {
+pub(crate) struct Shader {
     key: [u8; 17],
     frag: i32,
     depth_output: i32,
@@ -116,16 +116,16 @@ struct Shader {
     ub_size: i32,
     arg_slot: i32,
     nargs: i32,
-    na: i32,
-    nu: i32,
-    nt: i32,
-    nb: i32,
-    nm: i32,
-    a: *mut Attr,
-    u: *mut Uniform,
-    t: *mut Sampler,
-    b: *mut Block,
-    m: *mut Member,
+    pub(crate) na: i32,
+    pub(crate) nu: i32,
+    pub(crate) nt: i32,
+    pub(crate) nb: i32,
+    pub(crate) nm: i32,
+    pub(crate) a: *mut Attr,
+    pub(crate) u: *mut Uniform,
+    pub(crate) t: *mut Sampler,
+    pub(crate) b: *mut Block,
+    pub(crate) m: *mut Member,
 }
 const _: () = {
     assert!(size_of::<Attr>() == 50 && size_of::<Uniform>() == 56);

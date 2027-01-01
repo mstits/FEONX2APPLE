@@ -67,7 +67,7 @@ fn restore_constants(code: &mut [u8]) {
 
 // Tessellation fields can be declared by either Ampere stage. Distinguish
 // absent declarations from explicit false and from unsupported enum values.
-fn tess_mode(ctl: &[u8], ampere: bool, stage: &str) -> Option<Value> {
+pub(crate) fn tess_mode(ctl: &[u8], ampere: bool, stage: &str) -> Option<Value> {
     let mut mode = json!({});
     if !ampere && stage == "hs" {
         return Some(mode);
@@ -110,7 +110,7 @@ fn tess_mode(ctl: &[u8], ampere: bool, stage: &str) -> Option<Value> {
 
 // NVN2 layout 1 stores parallel arrays for up to four streams. Each
 // attribute names either a single scalar or a slice of a vec4.
-fn ampere_feedback(ctl: &[u8]) -> Result<Value> {
+pub(super) fn ampere_feedback(ctl: &[u8]) -> Result<Value> {
     if ctl.len() < 0xcc {
         return Ok(Value::Null);
     }

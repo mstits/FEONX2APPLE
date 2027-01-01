@@ -23,5 +23,16 @@ fn main() -> std::io::Result<()> {
         let revision = pass_inputs::revision(std::path::Path::new(".."), name, lock)?;
         println!("cargo:rustc-env={key}={revision}");
     }
+    // A live shader follows the same offline transformations, but also
+    // depends on the native worker that prepares its package.
+    use sha2::{Digest, Sha256};
+    let path = "../packer/src/shader_live.rs";
+    println!("cargo:rerun-if-changed={path}");
+    let digest = Sha256::digest(std::fs::read(path)?);
+    let revision = digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    println!("cargo:rustc-env=FEO_LIVE_INPUTS={revision}");
     Ok(())
 }

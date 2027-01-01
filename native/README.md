@@ -164,7 +164,7 @@ The offline WebKit test queues a new session, then delivers messages and complet
 
 The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
 
-After the other checks finished, the M4 Max ran three sets of 200 alternating pairs. Each batch translated 12 shaders. Timings include process startup and exclude Metal compilation. Every SPIR-V and resource file matched.
+For the [PR #20 baseline](https://github.com/mstits/FEONX2APPLE/pull/20), the M4 Max ran three sets of 200 alternating pairs after other builds finished. Each batch translated 12 shaders. Timings include process startup and exclude Metal compilation. Every SPIR-V and resource file matched.
 
 | Set | Pinned median | Rust and Ryujinx median | Pinned total | Rust and Ryujinx total |
 | --- | ---: | ---: | ---: | ---: |
@@ -172,7 +172,7 @@ After the other checks finished, the M4 Max ran three sets of 200 alternating pa
 | 2 | 11.178 ms | 11.201 ms | 2.242 s | 2.299 s |
 | 3 | 11.499 ms | 11.646 ms | 2.378 s | 2.349 s |
 
-Across 600 pairs the combined translator took 6.914 seconds, about 0.9% longer than the pinned translator's 6.850 seconds. Total times varied in both directions. This benchmark shows no consistent speedup from the new passes.
+Across 600 pairs the combined translator took 6.914 seconds, about 0.9% longer than the pinned translator's 6.850 seconds. Total times varied in both directions. That baseline predates the current geometry, texture and control-flow passes.
 
 After setup, repeat the translator comparison with other builds idle.
 
@@ -181,6 +181,8 @@ cargo test --locked --release -p feo-install --test ryu_translator measure_trans
 ```
 
 The [Metal readback test](../installer/tests/ryu_metal.rs) checks the SPIR-V and resource metadata before compiling 400 distinct compute kernels on the Mac. An independent CPU calculation predicts every word. The M4 Max wrote 46,696 words, suppressed 6,240 out-of-range writes and preserved all guard regions. All 67,330 words matched with Metal API validation enabled.
+
+The Rust shader worker also prepares Vulkan modules before translation. Across 640 synthetic inputs, both the ordinary and material paths matched the pinned Python worker. In 224 paired calls per path during concurrent builds, median time for ordinary modules dropped from 336.52 µs to 44.04 µs. Material modules dropped from 710.85 µs to 71.40 µs. These timings cover word preparation only. Repeat the comparison with `cargo test --locked --release -p feo-install --test shader_vk -- --ignored --nocapture`.
 
 For the separate Vulkan fallback, 200 paired calls on M4 Max took a median 42.98 µs in C++ and 13.95 µs in Rust for validation, array stride repair and function name removal. This excludes SPIRV-Cross compilation. The comparison also checked 256 translated modules and 2,560 malformed inputs.
 
@@ -255,3 +257,33 @@ On M4 Max, all 14,336 timed pairs matched in output bytes and counts. Each of 32
 | Every 127th index | 2.28–3.90× |
 
 These are CPU measurements during a shared build. Dense geometry on Rust 1.100 regressed by about 5%. The benchmark does not measure game frame rate.
+
+## M4 Max Metal and texture measurements
+
+The Rust command reader walks linked NVN command lists. Scanning several commands per call reduces crossings between Objective-C and Rust. The texture sampler reads selected blocks directly from tiled images. It builds a 512-byte table of column offsets, processes eight samples per iteration and uses narrower strips for widely spaced samples.
+
+The following M4 Max CPU measurements compare the integrated Rust implementations with the pinned renderer during other builds. The command and index tests use 200 alternating pairs. Timings vary with system load.
+
+| Operation | Pinned median | Rust median |
+| --- | ---: | ---: |
+| Command lookahead, 64 scans | 285.62 µs | 260.23 µs |
+| Single-step cursor, 64 scans | 47.33 µs | 49.56 µs |
+| Index range scan | 0.700 ms | 0.327 ms |
+| Cached index bounds | 0.944 ms | 0.766 ms |
+| Sparse tile remap | 81.9 ns | 26.7 ns |
+| Duplicate removal across 512 pages | 15.71 µs | 4.33 µs |
+| Collect affected tiles | 38.19 µs | 7.63 µs |
+
+The single-step cursor took about 5% longer. The bulk scan was faster in 199 of 200 pairs. Performance depends on how often replay can use the bulk path.
+
+On Rust 1.95 and 1.100, the texture test ran 27 workloads with 256 alternating pairs for each of two baselines. It checked the result bytes and surrounding guard bytes. Sampling a 32×32 grid from a 512×512 RGBA8 texture was 1.64× faster than [PR #20](https://github.com/mstits/FEONX2APPLE/pull/20) for a repeated image and 1.37–1.41× faster for rotating images. A narrow 1×2048 input beat the previous Rust implementation but took about 16% longer than the pinned C path. These tests exclude GPU execution and presentation.
+
+Run the optional comparisons at the repository root with PR #20 available in local Git history. Set `FEO_CPU=native` on other Apple silicon devices.
+
+```sh
+for name in bindings commands indices learning shader_map sparse; do
+    FEO_BENCH=1 FEO_CPU=apple-m4 "native/checks/metal_$name.sh"
+done
+FEO_BENCH=1 FEO_CPU=apple-m4 native/checks/texture.sh
+RUSTUP_TOOLCHAIN=1.100.0 FEO_BENCH=1 FEO_CPU=apple-m4 native/checks/texture.sh
+```

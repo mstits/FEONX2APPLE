@@ -156,25 +156,5 @@ def published_parts(out, work, arch, most=0, legacy_pipelines=None, trim=''):
                     if old != chosen: old.unlink()
             publish.update(arch_publish)"#,
     )?;
-    change(
-        script,
-        "            for src, target, (cb, cc) in zip(partials, published[arch], chunk_items):",
-        "                publish(src, target)",
-        r#"            _trim_archives([(src, src) for src in partials], a.platform)
-            for src, target, (cb, cc) in zip(partials, published[arch], chunk_items):
-"#,
-    )?;
-    change(
-        script,
-        "                    parts_record(work, arch).write_text(parts_text(len(files)",
-        "\n",
-        "                    _store_parts(work, arch, len(files), a.part_pipelines, trim)",
-    )?;
-    change(
-        script,
-        "            parts_record(work, arch).write_text(parts_text(total,",
-        "\n",
-        "            _store_parts(work, arch, total, a.part_pipelines, trim, key + _FEO_INDEX)",
-    )?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Plan Metal prewarm jobs in one pass over the exported descriptors. Retain
 //! complete groups before trying partial reuse. A retained member must match
 //! both its host lookup key and its individual Metal compiler inputs.
-use crate::{regular::regular, shader_keys::hex};
+use crate::{pso_schedule, regular::regular, shader_keys::hex};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fmt::Write,
-    io::{self, Read},
+    io::{self, BufWriter, Read, Write as _},
     path::{Path, PathBuf},
     thread,
 };
@@ -20,6 +20,7 @@ type Digest32 = [u8; 32];
 #[derive(Deserialize)]
 struct Entry<'a> {
     key: Option<String>,
+    sparse_fallback_key: Option<String>,
     kind: String,
     #[serde(borrow)]
     desc: &'a RawValue,
@@ -42,11 +43,43 @@ struct Plan<'a> {
 struct Request<'a> {
     #[serde(borrow)]
     plan: Option<Plan<'a>>,
+    schedule: Option<Schedule<'a>>,
     config: Option<&'a RawValue>,
     archs: Vec<String>,
     platform: String,
     os_min: &'a RawValue,
     toolchain: &'a RawValue,
+}
+
+#[derive(Default, Deserialize)]
+struct FunctionsIn<'a> {
+    #[serde(default, borrow)]
+    library_function_descriptors: Vec<&'a RawValue>,
+    #[serde(default, borrow)]
+    specialized_function_descriptors: Vec<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Export<'a> {
+    #[serde(default, borrow)]
+    pipelines: Option<Vec<Entry<'a>>>,
+    #[serde(default, borrow)]
+    libraries: Vec<&'a RawValue>,
+    #[serde(default, borrow)]
+    function_descriptors: FunctionsIn<'a>,
+}
+
+#[derive(Deserialize)]
+struct Schedule<'a> {
+    #[serde(borrow)]
+    doc: Export<'a>,
+    fields: Vec<String>,
+    size: usize,
+    out: PathBuf,
+    pw: PathBuf,
+    export: PathBuf,
+    trim: String,
+    maximum: u64,
 }
 
 // Python sends sorted, compact, ensure_ascii JSON. Borrow descriptor values
@@ -521,22 +554,7 @@ impl<'a> Planner<'a> {
     }
 }
 
-pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
-    ensure!(args.is_empty(), "metal-jobs reads a JSON request on stdin");
-    let mut data = Vec::new();
-    io::stdin().lock().read_to_end(&mut data)?;
-    let req: Request = serde_json::from_slice(&data)?;
-    ensure!(!req.archs.is_empty(), "Missing Metal target");
-    let targets: Vec<_> = req
-        .archs
-        .iter()
-        .map(|a| Target::new(&req, a))
-        .collect::<Result<_>>()?;
-    if let Some(config) = req.config {
-        serde_json::to_writer(io::stdout().lock(), &hex(&targets[0].digest(config.get())))?;
-        return Ok(());
-    }
-    let plan = req.plan.as_ref().context("Missing Metal prewarm plan")?;
+fn jobs<'a>(req: &Request<'_>, plan: &'a Plan<'a>, targets: Vec<Target>) -> Result<Vec<Job<'a>>> {
     let keys = plan
         .entries
         .iter()
@@ -559,6 +577,134 @@ pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
         folder,
         size,
     };
-    serde_json::to_writer(io::stdout().lock(), &planner.jobs(&req.archs)?)?;
+    planner.jobs(&req.archs)
+}
+
+#[derive(Deserialize)]
+struct Label {
+    label: String,
+}
+
+type Indices = HashMap<String, usize>;
+
+// Mirror the exporter's "last label wins" rule for duplicate definitions.
+// The planner views sorted descriptors for cache identities. The callbacks
+// fetch the corresponding unsorted originals only when compilation is needed.
+fn by_label<'a>(values: Vec<&'a RawValue>) -> Result<(Table<'a>, Indices)> {
+    let mut table = Table::with_capacity(values.len());
+    let mut indices = Indices::with_capacity(values.len());
+    for (n, value) in values.into_iter().enumerate() {
+        let Label { label } = serde_json::from_str(value.get())?;
+        indices.insert(label.clone(), n);
+        table.insert(label, value);
+    }
+    Ok((table, indices))
+}
+
+fn project(
+    job: Job<'_>,
+    entries: &[Entry<'_>],
+    libs: &Indices,
+    lfns: &Indices,
+    sfns: &Indices,
+) -> pso_schedule::Job {
+    let rows = job
+        .rows
+        .iter()
+        .map(|&i| {
+            let row = &entries[i];
+            (
+                row.kind.clone(),
+                row.key.clone(),
+                row.sparse_fallback_key.clone(),
+            )
+        })
+        .collect();
+    let compile = job.labels.map(|labels| pso_schedule::Projection {
+        rows: job.rows,
+        libraries: labels.libs.into_iter().map(|k| libs[k]).collect(),
+        functions: labels.lfns.into_iter().map(|k| lfns[k]).collect(),
+        specialized: labels.sfns.into_iter().map(|k| sfns[k]).collect(),
+    });
+    pso_schedule::Job {
+        rows,
+        subset: compile.is_none(),
+        compile,
+        keys: job.keys,
+        members: job.members,
+    }
+}
+
+impl Schedule<'_> {
+    fn plan(self, req: &Request<'_>, targets: Vec<Target>) -> Result<pso_schedule::Plan> {
+        let entries = self.doc.pipelines.unwrap_or_default();
+        ensure!(
+            !entries.is_empty(),
+            "the prebuild exporter produced 0 pipelines"
+        );
+        let fns = self.doc.function_descriptors;
+        let (libs, lib_indices) = by_label(self.doc.libraries)?;
+        let (lfns, lfn_indices) = by_label(fns.library_function_descriptors)?;
+        let (sfns, sfn_indices) = by_label(fns.specialized_function_descriptors)?;
+        let plan = Plan {
+            entries,
+            libs,
+            lfns,
+            sfns,
+            fields: self.fields,
+            size: self.size,
+            out: Some(self.out.clone()),
+            pw: Some(self.pw.clone()),
+        };
+        let jobs = jobs(req, &plan, targets)?
+            .into_iter()
+            .map(|job| project(job, &plan.entries, &lib_indices, &lfn_indices, &sfn_indices))
+            .collect();
+        Ok(pso_schedule::Plan {
+            out: self.out,
+            export: self.export,
+            pw: self.pw,
+            archs: req.archs.clone(),
+            platform: req.platform.clone(),
+            trim: self.trim,
+            maximum: self.maximum,
+            jobs,
+        })
+    }
+}
+
+pub(crate) fn run(args: &[PathBuf]) -> Result<()> {
+    ensure!(args.is_empty(), "metal-jobs reads a JSON request on stdin");
+    let mut data = Vec::new();
+    io::stdin().lock().read_to_end(&mut data)?;
+    let mut req: Request = serde_json::from_slice(&data)?;
+    ensure!(!req.archs.is_empty(), "Missing Metal target");
+    let targets: Vec<_> = req
+        .archs
+        .iter()
+        .map(|a| Target::new(&req, a))
+        .collect::<Result<_>>()?;
+    if let Some(config) = req.config {
+        serde_json::to_writer(io::stdout().lock(), &hex(&targets[0].digest(config.get())))?;
+        return Ok(());
+    }
+    if let Some(schedule) = req.schedule.take() {
+        #[derive(Serialize)]
+        struct Message {
+            op: &'static str,
+            plan: pso_schedule::Plan,
+        }
+        let message = Message {
+            op: "schedule",
+            plan: schedule.plan(&req, targets)?,
+        };
+        let mut out = BufWriter::new(io::stdout().lock());
+        serde_json::to_writer(&mut out, &message)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+        return Ok(());
+    }
+    let plan = req.plan.as_ref().context("Missing Metal prewarm plan")?;
+    serde_json::to_writer(io::stdout().lock(), &jobs(&req, plan, targets)?)?;
     Ok(())
 }

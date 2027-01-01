@@ -5,8 +5,8 @@ use std::{fs, path::Path};
 const FRONT: &str = "bbc4b89ca06157854a6a40b1ca9deb46c78f76c4d47c731d9d1aab475a43f2c7";
 const SETTINGS: &str = "a12e6d59ef27868772dd5f5e01c1c8ef9756b688828d74603c060aeb2003c721";
 
-// Keep window construction, notification registration and the remaining
-// menu UI in the pinned tree. Rust owns the live settings and overlays.
+// Rust owns startup, notification handlers and live menus. Keep the AppKit
+// run loop in Objective-C, along with the pinned panel and picker.
 pub fn apply(tree: &Path) -> Result<()> {
     let host = tree.join("dm/host");
     let path = host.join("front_mac.m");
@@ -54,35 +54,25 @@ fn render(source: &str) -> Result<String> {
         "@implementation DmCheatsPanel",
         "",
     )?;
+    // Retain the existing optional menus as a single block. Rust installs
+    // them between Quit and Window just as in the original setup.
     splice(
         &mut src,
-        "void front_run(",
-        "    @autoreleasepool {",
-        "void feo_front_window(void (*guest)(void)) {\n",
+        "static void mac_power_observe(",
+        "        // Cheats (hle_cheats.c): the rows rebuild",
+        APPKIT,
     )?;
     splice(
         &mut src,
-        "        __block int hold =",
-        "        v.wantsLayer = YES;",
-        "",
-    )?;
-    splice(
-        &mut src,
-        "        {   // HDR (DmHdrMenu",
-        "        NSMenu *controls =",
-        "        install_hdr_menu(wm);\n",
-    )?;
-    splice(
-        &mut src,
-        "            if (e.window != win)",
-        "        }];",
-        "            return key_event(e);\n",
-    )?;
-    splice(
-        &mut src,
-        "// Progress screen of the prepare step",
+        "        [[bar addItemWithTitle:@\"Window\"",
         "#include \"front_mac_live_settings_mac.inc\"",
-        "",
+        "}\n\n",
+    )?;
+    splice(
+        &mut src,
+        "static void dm_mac_hdr_save_choice(",
+        "static NSString *dm_mac_amiibo_dir(void);",
+        "extern void dm_mac_hud_env_init(void);\n",
     )?;
 
     for (from, to) in [
@@ -96,68 +86,9 @@ fn render(source: &str) -> Result<String> {
             "#include \"modal_alert_mac.h\"",
         ),
         ("#import \"front_mac_settings.h\"", ""),
-        (
-            "static void dm_mac_hdr_save_choice(int mode); static void dm_mac_hud_env_init(void); static void dm_mac_hud_init(CAMetalLayer *layer); static void dm_mac_fps_init(void); ",
-            "extern void dm_mac_hud_env_init(void), dm_mac_hud_init(CAMetalLayer *), dm_mac_fps_init(void);\n",
-        ),
-        (
-            "static void dm_mac_menu_finalize(NSMenu *bar);",
-            "extern void dm_mac_menu_finalize(NSMenu *bar);",
-        ),
-        (
-            "static void mac_power_observe(void)",
-            "void feo_front_power_observe(void)",
-        ),
-        (
-            "[NSApplication sharedApplication];",
-            "[NSApplication sharedApplication]; register_view_classes();",
-        ),
-        (
-            "static DmAppDelegate *app_delegate; app_delegate = [DmAppDelegate new];",
-            "static id<NSApplicationDelegate> app_delegate; app_delegate = [NSClassFromString(@\"DmAppDelegate\") new];",
-        ),
-        (
-            "static DmWinDelegate *wd; wd = [DmWinDelegate new];",
-            "static id<NSWindowDelegate> wd; wd = [NSClassFromString(@\"DmWinDelegate\") new];",
-        ),
-        (
-            "[[DmGameView alloc]",
-            "[[NSClassFromString(@\"DmGameView\") alloc]",
-        ),
-        ("v.syncKeepOnTop =", "g_sync_top ="),
-        (
-            "g_layer = [CAMetalLayer layer];",
-            "g_layer = [CAMetalLayer layer]; feo_front_set_layer(g_layer);",
-        ),
-        ("g_win = win;", "g_win = win; feo_front_set_window(win);"),
-        (
-            "g_shot_target = [DmShotTarget new];",
-            "static id g_shot_target; g_shot_target = shot_target();",
-        ),
-        (
-            "g_fs_asked = CACurrentMediaTime(); g_fs_starting = 1;",
-            "start_fullscreen();",
-        ),
-        (
-            "key_map_default(&g_keys); key_state_clear(&g_key_state);",
-            "",
-        ),
-        (
-            "if (keys) key_map_parse(&g_keys, keys.UTF8String);",
-            "init_bindings(keys.UTF8String);",
-        ),
-        ("front_mac_input_init(&g_in, ", "init_input("),
-        ("g_has_window", "G_HAS_WINDOW"),
-        ("g_fullscreen", "G_FULLSCREEN"),
-        ("g_fs_starting", "G_FS_STARTING"),
-        ("g_fs_entering", "G_FS_ENTERING"),
-        ("g_fs_exiting", "G_FS_EXITING"),
-        ("g_window_covered", "G_WINDOW_COVERED"),
-        ("g_focus_keep", "G_FOCUS_KEEP"),
-        ("g_text_box", "feo_front_modal()"),
-        ("g_bg", "bg_active()"),
-        ("g_dc.paused", "dc_paused()"),
-        ("sync_hold(", "feo_sync_window_hold("),
+        (" static void dm_mac_menu_finalize(NSMenu *bar);", ""),
+        ("#include \"front_mac_input.h\"", ""),
+        ("#include \"input_preferences_mac.h\"", ""),
     ] {
         anyhow::ensure!(src.contains(from), "Missing Mac front end binding {from}");
         src = src.replace(from, to);
@@ -166,50 +97,28 @@ fn render(source: &str) -> Result<String> {
 }
 
 const BRIDGE: &str = r#"
+#include <pthread.h>
 _Static_assert(sizeof(BOOL) == 1 && sizeof(NSRect) == 32 && sizeof(NSSize) == 16, "AppKit ABI");
 _Static_assert(DM_CLOCK_MAC_FOCUS == 6 && TASK_CATEGORY_POLICY == 1 &&
                TASK_CATEGORY_POLICY_COUNT == 1 && TASK_DEFAULT_APPLICATION == 7, "Host activity policy");
 _Static_assert((NSActivityUserInitiated | NSActivityLatencyCritical) == 0xff00ffffffULL,
                "Game activity options");
-static CAMetalLayer *g_layer;
+_Static_assert((NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                NSWindowStyleMaskResizable) == 11 && NSBackingStoreBuffered == 2,
+               "Mac window creation");
+_Static_assert(NSWindowCollectionBehaviorFullScreenPrimary == 128 &&
+               (NSWindowCollectionBehaviorCanJoinAllSpaces |
+                NSWindowCollectionBehaviorFullScreenAuxiliary) == 257 &&
+               NSWindowStyleMaskFullScreen == (1 << 14) && NSWindowOcclusionStateVisible == 2 &&
+               NSFloatingWindowLevel == 3 && NSNormalWindowLevel == 0 &&
+               NSApplicationActivationPolicyRegular == 0, "Mac window policy");
+_Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8, "Mac thread attributes");
 static NSWindow *g_win;
-typedef struct { void (*fn)(void); } guest_arg;
-extern void *guest_tramp(void *);
-extern void feo_front_set_window(NSWindow *), feo_front_set_layer(CAMetalLayer *);
-extern void register_view_classes(void), install_hdr_menu(NSMenu *);
-extern void front_hdr_layer_apply(CAMetalLayer *, int);
-extern id shot_target(void);
-extern void screen_refresh(NSScreen *), layer_opaque_sync(NSScreen *, int);
-extern int win_fullscreen(NSWindow *);
-extern void screen_match_apply(void), start_fullscreen(void);
-extern _Atomic int G_FULLSCREEN, G_HAS_WINDOW, G_FS_ENTERING, G_FS_EXITING;
-extern _Atomic int G_FS_STARTING, G_WINDOW_COVERED;
-extern int G_FOCUS_KEEP, feo_front_modal(void);
-extern void init_input(int, int, int), init_bindings(const char *);
-extern void input_sync(int, int, int), focus_sync(void), display_awake(int);
-extern void kbd_player_start(void), dc_count_changed(int);
-extern void hq_start(void), hq_close(void), hq_log_setting(void), bg_start(void);
-extern bool bg_active(void), dc_paused(void);
-extern NSEvent *key_event(NSEvent *);
-extern void feo_sync_window_hold(BOOL, BOOL, BOOL);
-@interface DmGameView : NSView
-@property(nonatomic) BOOL pauseOnFocusLoss;
-@property(nonatomic) BOOL keepOnTop;
-- (void)fitDrawable;
-- (void)togglePauseOnFocusLoss:(id)sender;
-- (void)toggleKeepOnTop:(id)sender;
-- (void)toggleMuteSound:(id)sender;
-- (void)toggleStickMotion:(id)sender;
-- (void)reassignPlayers:(id)sender;
-@end
-static void (^g_sync_top)(BOOL);
-static void (^g_fs_failed)(void), (^g_fs_exit_failed)(void), (^g_fs_cancel)(void);
-void sync_keep_on_top(bool on) { if (g_sync_top) g_sync_top(on); }
-void fs_failed(void) { void (^cb)(void) = g_fs_failed; if (cb) cb(); }
-void fs_exit_failed(void) { void (^cb)(void) = g_fs_exit_failed; if (cb) cb(); }
-void fs_cancel(void) { void (^cb)(void) = g_fs_cancel; g_fs_cancel = nil; if (cb) cb(); }
-void set_fs_failed(void (*cb)(void)) { if (cb) g_fs_failed = ^{ cb(); }; else g_fs_failed = nil; }
-void set_fs_exit_failed(void (*cb)(void)) { if (cb) g_fs_exit_failed = ^{ cb(); }; else g_fs_exit_failed = nil; }
+extern void feo_front_set_window(NSWindow *);
+void feo_front_publish_window(NSWindow *win) {
+    g_win = win;
+    feo_front_set_window(win);
+}
 
 // These header-only AppKit factories return borrowed objects under ARC.
 NSView *feo_hq_card_view(NSRect r, NSString *title, NSString *note, NSString *yes, NSString *no,
@@ -230,4 +139,21 @@ NSTextField *feo_hq_label(NSString *text, CGFloat size, NSFontWeight weight, NSC
 NSImageView *feo_hq_glyph(NSString *symbol, NSString *fallback, CGFloat size, NSColor *color) {
     return hq_glyph(symbol, fallback, size, color);
 }
+"#;
+
+// Keep Cocoa's autorelease pool, shared application and event loop together.
+// Rust finishes the complete window setup before control enters -run.
+const APPKIT: &str = r#"
+extern void feo_front_setup(void (*guest)(void));
+void feo_front_window(void (*guest)(void)) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        feo_front_setup(guest);
+        [NSApp run];
+    }
+}
+void feo_sync_panel_level(void) {
+    if (g_cheats_panel) [g_cheats_panel syncWindowLevel];
+}
+void feo_front_extra_menus(NSMenu *bar) {
 "#;

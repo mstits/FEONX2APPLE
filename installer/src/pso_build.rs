@@ -109,11 +109,6 @@ pub(crate) fn adapt(script: &mut String) -> Result<()> {
             "    if kf.is_file() and _feo_current(work, arch, key, piece=True):\n",
         ),
         (
-            "        current = kf.is_file()",
-            "        if files and current:",
-            "        current = kf.is_file() and _feo_current(work, arch, key + _FEO_INDEX)\n",
-        ),
-        (
             "def groups_of(",
             "def part_name(",
             r#"def groups_of(bases, computes, batch_size, compute_size=COMPUTE_BATCH):

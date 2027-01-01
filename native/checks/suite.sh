@@ -4,11 +4,17 @@ set -eu
 cd "$(dirname "$0")/../.."
 export FEO_CPU=${FEO_CPU:-native}
 cargo build --release --locked -p feo-install --bin feo-install
-for test in metal_dirty metal_mdx metal_pending metal_pool metal_reports metal_write \
+for test in metal_bindings metal_commands metal_indices metal_learning metal_shader_map metal_sparse \
+    metal_dirty metal_mdx metal_pending metal_pool metal_reports metal_write \
+    nvn_map nvn_present nvn_present_config nvn_present_display nvn_present_stats \
+    nvn_acquire nvn_bind nvn_draw nvn_program nvn_scaler nvn_submit nvn_sync nvn_resource nvn_write \
     nvn_buffer nvn_commands nvn_device nvn_objects nvn_pools nvn_queue nvn_sampler nvn_texture \
-    front front_dialog front_display front_hdr front_home front_hud front_input front_prefs front_settings front_shot front_view \
+    front front_cursor front_devices front_dialog front_display front_fullscreen front_hdr \
+    front_home front_hud front_input front_keymap front_lifecycle front_menu front_power \
+    front_prefs front_screen front_settings front_shot front_view front_window \
     vk_caps vk_cmd vk_desc vk_format vk_record \
-    gl_draw gl_fixed gl_raster gl_shader gl_uniform \
+    vk_memory vk_image vk_view vk_pipeline vk_submit vk_sync vk_swap vk_lookup \
+    gl_buffer gl_draw gl_encoder gl_fixed gl_program gl_raster gl_sampler gl_shader gl_texture_bind gl_transfer gl_uniform gl_upload \
     hapt \
     arm32 audio_host fs guest_file lan_discovery ldn loader loader_sdk loader_maps \
     net_backend regions save_sync svc thread vk_msl gl_state metal_ops nvn_owner nvn_state \

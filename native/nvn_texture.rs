@@ -688,3 +688,12 @@ unsafe extern "C" fn h_nvnTextureViewCompare(a: *const View, b: *const View) -> 
             && (flags & DS_MODE == 0 || x.flags >> 6 == y.flags >> 6),
     )
 }
+
+// Lifecycle and readback share the exact object prefixes above.
+#[cfg(feo_host_msl)]
+#[path = "nvn_resource.rs"]
+mod resource;
+
+#[cfg(feo_host_msl)]
+#[path = "nvn_write.rs"]
+mod nvn_write;

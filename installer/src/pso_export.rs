@@ -89,14 +89,6 @@ def clear_prewarm(out):
 
 "#;
 
-const FINAL: &str = r#"    _feo_export('clean', out=str(out), names=[f.name for files in published.values() for f in files],
-                gpus=gpus, stamp=st)
-    prewarm = update_prewarm(a, lib_dir, out, work, gpus, zero, scratch=scratch, rows=warm)
-    _feo_export('summary', out=str(out), archs=archs, platform=a.platform, osmin=osmin, toolchain=tv,
-                bases=len(bases), computes=len(computes), rest=rest, failed_bases=failed_bases,
-                failed_computes=failed_computes, published={k:len(v) for k,v in published.items()}, prewarm=prewarm)
-"#;
-
 pub(crate) fn adapt(script: &mut String) -> Result<()> {
     for (start, end, body) in [
         ("def prewarm_tables(", "def script_libraries(", EXPORT),
@@ -104,16 +96,6 @@ pub(crate) fn adapt(script: &mut String) -> Result<()> {
             "    total = len(jobs)\n    files, failed, publish =",
             "def update_prewarm(",
             SCHEDULE,
-        ),
-        (
-            "            text = (out / 'archive.tsv').read_text()",
-            "        save_run(work,",
-            "            _feo_export('refresh', out=str(out), prewarm=prewarm)\n",
-        ),
-        (
-            "    keep = {f.name for files in published.values()",
-            "    save_run(work,",
-            FINAL,
         ),
     ] {
         ensure!(
