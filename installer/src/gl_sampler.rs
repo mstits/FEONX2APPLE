@@ -77,12 +77,12 @@ _Static_assert(MTLSamplerMinMagFilterNearest == 0 && MTLSamplerMinMagFilterLinea
                MTLSamplerBorderColorTransparentBlack == 0 && MTLSamplerBorderColorOpaqueBlack == 1 &&
                MTLSamplerBorderColorOpaqueWhite == 2, "Metal sampler enums");
 _Static_assert(sizeof(MTLTextureSwizzleChannels) == 4 && MTLTextureSwizzleZero == 0 && MTLTextureSwizzleOne == 1, "Metal swizzles");
-extern MTLTextureSwizzleChannels feo_gl_sampler_swizzle(MTLTextureSwizzleChannels, const GLint *);
+extern uint32_t feo_gl_sampler_swizzle(MTLTextureSwizzleChannels, const GLint *);
 extern int feo_gl_sampler_select(feo_gl_sampler_cache *, const samp_p *, const samp_p *, GLenum,
                                  int, int, int, int, feo_gl_sampler_plan *);
 
 static MTLTextureSwizzleChannels tex_swz(const tex_t *t) {
-    return feo_gl_sampler_swizzle(g_fmt[t->fmt].swz, t->swz);
+    return __builtin_bit_cast(MTLTextureSwizzleChannels, feo_gl_sampler_swizzle(g_fmt[t->fmt].swz, t->swz));
 }
 
 static feo_gl_sampler_cache g_sampler_keys;

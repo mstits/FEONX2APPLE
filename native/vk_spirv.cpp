@@ -6,18 +6,14 @@
 #include "spirv_msl.hpp"
 #include <cstdio>
 #include <exception>
-#include <vector>
+#include <optional>
 
 namespace {
-// @PREPARATION@
 using namespace spirv_cross;
 
 struct EntryOptions {
     const char *name;
     bool active_only, query_workgroup, flip_y;
-};
-struct Input {
-    uint32_t set, binding, group, dimensions, count;
 };
 struct Binding {
     uint32_t set, binding, count, buffer, texture, sampler, used;
@@ -36,7 +32,7 @@ struct Plan {
     uint32_t platform, major, minor, tier;
     bool decorations, one_as_two, native_texels, argument_buffers;
 };
-static_assert(sizeof(Input) == 20 && sizeof(EntryOptions) == 16 && sizeof(Binding) == 36);
+static_assert(sizeof(EntryOptions) == 16 && sizeof(Binding) == 36);
 static_assert(sizeof(Plan) == 472 && offsetof(Plan, offsets) == 448);
 static_assert(sizeof(vk_spirv_res) == 10 && sizeof(vk_spirv_entry) == 120 && sizeof(vk_spirv_result) == 272);
 static_assert(spv::ExecutionModelVertex == 0 && spv::ExecutionModelFragment == 4 && spv::ExecutionModelGLCompute == 5);
@@ -46,14 +42,12 @@ static_assert(uint32_t(CompilerMSL::Options::ArgumentBuffersTier::Tier1) == 0);
 
 extern "C" bool feo_vk_msl_begin(void *, size_t, const char *, size_t, uint32_t, EntryOptions *);
 extern "C" bool feo_vk_msl_workgroup(void *, bool, uint32_t, uint32_t, uint32_t);
-extern "C" bool feo_vk_msl_plan(void *, const Input *, size_t, size_t, Plan *);
+extern "C" void feo_vk_msl_resource(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+extern "C" bool feo_vk_msl_plan(void *, size_t, Plan *);
 extern "C" void feo_vk_msl_finish(void *, const char *, size_t);
 
-void compile_entry(void *ctx, const std::vector<uint32_t> &words, const EntryPoint &ep, size_t total) {
+void compile_entry(void *ctx, CompilerMSL &comp, const EntryPoint &ep, const EntryOptions &entry) {
     const auto model = ep.execution_model;
-    EntryOptions entry;
-    if (!feo_vk_msl_begin(ctx, total, ep.name.data(), ep.name.size(), model, &entry)) return;
-    CompilerMSL comp(words);
     comp.set_entry_point(ep.name, model);
     auto active = comp.get_active_interface_variables();
     if (entry.active_only) comp.set_enabled_interface_variables(active);
@@ -69,20 +63,19 @@ void compile_entry(void *ctx, const std::vector<uint32_t> &words, const EntryPoi
     }
 
     auto sr = comp.get_shader_resources(active);
-    std::vector<Input> inputs;
     uint32_t group = 0;
     for (const auto *list : {&sr.uniform_buffers, &sr.storage_buffers, &sr.separate_images,
                              &sr.storage_images, &sr.separate_samplers, &sr.sampled_images}) {
         for (const auto &r : *list) {
             const auto &t = comp.get_type(r.type_id);
-            inputs.push_back({comp.get_decoration(r.id, spv::DecorationDescriptorSet),
+            feo_vk_msl_resource(ctx, comp.get_decoration(r.id, spv::DecorationDescriptorSet),
                 comp.get_decoration(r.id, spv::DecorationBinding), group, uint32_t(t.array.size()),
-                t.array.size() == 1 && t.array_size_literal[0] ? t.array[0] : 0u});
+                t.array.size() == 1 && t.array_size_literal[0] ? t.array[0] : 0u);
         }
         ++group;
     }
     Plan plan;
-    if (!feo_vk_msl_plan(ctx, inputs.data(), inputs.size(), sr.push_constant_buffers.size(), &plan)) return;
+    if (!feo_vk_msl_plan(ctx, sr.push_constant_buffers.size(), &plan)) return;
 
     auto common = comp.get_common_options();
     common.vertex.flip_vert_y = entry.flip_y;
@@ -127,19 +120,24 @@ void compile_entry(void *ctx, const std::vector<uint32_t> &words, const EntryPoi
 }
 } // namespace
 
-extern "C" int feo_vk_cross(void *ctx, const uint32_t *raw, size_t count, char *error) noexcept {
+extern "C" bool feo_vk_cross(void *ctx, const uint32_t *words, size_t count, char *error) noexcept {
     try {
-        std::vector<uint32_t> words;
-        int rc = feo_vk_prepare(raw, count, &words, resize_words);
-        if (rc != 1) return rc;
-        CompilerMSL probe(words);
-        auto entries = probe.get_entry_points_and_stages();
-        for (const auto &ep : entries) compile_entry(ctx, words, ep, entries.size());
-        return 1;
+        // Enumeration returns copies without mutating the compiler. Reuse
+        // that parse once, then isolate each subsequent accepted entry.
+        std::optional<CompilerMSL> compiler(std::in_place, words, count);
+        auto entries = compiler->get_entry_points_and_stages();
+        for (const auto &ep : entries) {
+            EntryOptions entry;
+            if (!feo_vk_msl_begin(ctx, entries.size(), ep.name.data(), ep.name.size(), ep.execution_model, &entry)) continue;
+            if (!compiler) compiler.emplace(words, count);
+            compile_entry(ctx, *compiler, ep, entry);
+            compiler.reset();
+        }
+        return true;
     } catch (const std::exception &e) {
         std::snprintf(error, 256, "%s", e.what());
     } catch (...) {
         std::snprintf(error, 256, "unknown SPIRV-Cross exception");
     }
-    return -2;
+    return false;
 }

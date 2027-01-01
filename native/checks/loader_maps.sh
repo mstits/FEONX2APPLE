@@ -13,46 +13,20 @@ case ${FEO_SANITIZER:-} in
     address) set -- +nightly -Zsanitizer=address ;;
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
-"$cc" -mcpu="$cpu" -O2 -Wall -Werror -Wno-unused-function -Iengine/dm/host \
-    -c native/checks/loader_maps.c -o "$work/check.o"
-rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings - \
-    -Clink-arg="$work/check.o" -o "$work/check" <<'RS'
-#[allow(dead_code)]
-#[path = "native/profile.rs"]
-mod profile;
-include!(concat!(env!("PWD"), "/native/loader_abi.rs"));
-#[path = "native/loader_maps.rs"]
-mod maps;
-unsafe extern "C" {
-    #[link_name = "maps_install"]
-    fn install_key_page(m: *mut Module);
-    fn compare_mappings();
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn rust_begin(modules: *mut Module, n: i32) {
-    unsafe {
-        g_mod = modules;
-        maps::jit_layout_init();
-        maps::mod_span_init(n);
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn rust_image(m: *mut Module) {
-    unsafe { maps::map_image(m, (*m).dir) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn rust_end(n: i32) {
-    unsafe {
-        for i in 0..n {
-            maps::unmap_image(g_mod.add(i as usize));
-        }
-        maps::teardown_spans();
-        free(g_mod.cast());
-        g_mod = ptr::null_mut();
-    }
-}
-fn main() { unsafe { compare_mappings() } }
-RS
+# Give linkage to five private entry points in the pinned translation unit.
+# The fixture calls the original function bodies, including the same TSD
+# installer for both mapping layers. Rename only colliding public symbols.
+sed -E 's/^static (void (create_keys|install_key_page|map_image|jit_layout_init|mod_span_init)\()/\1/' \
+    engine/dm/host/loader.c | \
+    "$cc" -x c -mcpu="$cpu" -O2 -Wall -Werror -Wno-unused-function -Iengine/dm/host \
+        -DDM_ARM32_IMPL -DDM_GAME_PROFILE_IMPL -DDM_LOG_IMPL \
+        -Dg_mod=ref_mod -Dg_nmod=ref_nmod -Dg_key18=ref_key18 -Dg_keytls=ref_keytls \
+        -Dg_keytlr=ref_keytlr -Dg_keygate=ref_keygate -Ddm_jit_layout_base=ref_jit_layout_base \
+        -Ddm_jit_serve_dir=ref_jit_serve_dir -Ddm_mod_rtld_slot=ref_mod_rtld_slot \
+        -c - -o "$work/check.o"
+rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -O -Dwarnings \
+    -Clink-arg="$work/check.o" -Clink-arg=-Wl,-dead_strip \
+    native/checks/loader_maps.rs -o "$work/check"
 (
     cd "$work"
     env -i HOME="$work" TMPDIR="$work" PATH=/usr/bin:/bin ./check

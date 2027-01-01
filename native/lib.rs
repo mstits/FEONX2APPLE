@@ -55,6 +55,8 @@ mod friends;
 #[cfg(feo_host_msl)]
 mod front;
 #[cfg(feo_host_msl)]
+mod front_catalog;
+#[cfg(feo_host_msl)]
 mod front_cursor;
 #[cfg(feo_host_msl)]
 mod front_devices;
@@ -79,9 +81,13 @@ mod front_lifecycle;
 #[cfg(feo_host_msl)]
 mod front_menu;
 #[cfg(feo_host_msl)]
+mod front_picker;
+#[cfg(feo_host_msl)]
 mod front_power;
 #[cfg(feo_host_msl)]
 mod front_prefs;
+#[cfg(feo_host_msl)]
+mod front_prompt;
 #[cfg(feo_host_msl)]
 mod front_screen;
 #[cfg(feo_host_msl)]
@@ -99,13 +105,23 @@ mod gestures;
 #[cfg(feo_host_msl)]
 mod gl_buffer;
 #[cfg(feo_host_msl)]
+mod gl_capture;
+#[cfg(feo_host_msl)]
 mod gl_draw;
+#[cfg(feo_host_msl)]
+mod gl_egl;
 #[cfg(feo_host_msl)]
 mod gl_encoder;
 #[cfg(feo_host_msl)]
 mod gl_fixed;
 #[cfg(feo_host_msl)]
+mod gl_framebuffer;
+#[cfg(feo_host_msl)]
+mod gl_lookup;
+#[cfg(feo_host_msl)]
 mod gl_program;
+#[cfg(feo_host_msl)]
+mod gl_query;
 #[cfg(feo_host_msl)]
 mod gl_raster;
 #[cfg(feo_host_msl)]
@@ -114,6 +130,8 @@ mod gl_sampler;
 mod gl_shader;
 #[cfg(feo_host_msl)]
 mod gl_state;
+#[cfg(feo_host_msl)]
+mod gl_texture;
 #[cfg(feo_host_msl)]
 mod gl_transfer;
 #[cfg(feo_host_msl)]
@@ -164,6 +182,8 @@ mod mapping;
 #[cfg(feo_host_msl)]
 mod memstat;
 #[cfg(feo_host_msl)]
+mod metal_archive;
+#[cfg(feo_host_msl)]
 mod metal_bindings;
 #[cfg(feo_host_msl)]
 mod metal_commands;
@@ -181,6 +201,8 @@ mod metal_mdx;
 #[cfg(feo_host_msl)]
 mod metal_ops;
 #[cfg(feo_host_msl)]
+mod metal_pack;
+#[cfg(feo_host_msl)]
 mod metal_pending;
 #[cfg(feo_host_msl)]
 mod metal_pool;
@@ -189,7 +211,13 @@ mod metal_reports;
 #[cfg(feo_host_msl)]
 mod metal_shader_map;
 #[cfg(feo_host_msl)]
+mod metal_spans;
+#[cfg(feo_host_msl)]
 mod metal_sparse;
+#[cfg(feo_host_msl)]
+mod metal_state;
+#[cfg(feo_host_msl)]
+mod metal_vertex;
 #[cfg(feo_host_msl)]
 mod metal_write;
 #[cfg(feo_host_msl)]
@@ -236,6 +264,8 @@ mod nvn_draw;
 #[cfg(feo_host_msl)]
 mod nvn_map;
 #[cfg(feo_host_msl)]
+mod nvn_movie;
+#[cfg(feo_host_msl)]
 mod nvn_owner;
 #[cfg(feo_host_msl)]
 mod nvn_pools;
@@ -250,9 +280,15 @@ mod nvn_program;
 #[cfg(feo_host_msl)]
 mod nvn_queue;
 #[cfg(feo_host_msl)]
+mod nvn_record;
+#[cfg(feo_host_msl)]
 mod nvn_sampler;
 #[cfg(feo_host_msl)]
 mod nvn_scaler;
+#[cfg(feo_host_msl)]
+mod nvn_scheduler;
+#[cfg(feo_host_msl)]
+mod nvn_sparse;
 #[cfg(feo_host_msl)]
 mod nvn_state;
 #[cfg(feo_host_msl)]
@@ -261,6 +297,8 @@ mod nvn_submit;
 mod nvn_sync;
 #[cfg(feo_host_msl)]
 mod nvn_texture;
+#[cfg(feo_host_msl)]
+mod nvn_upload;
 #[cfg(feo_host_msl)]
 mod oe;
 #[cfg(feo_host_msl)]
@@ -345,11 +383,17 @@ mod uemalloc;
 mod vi_host;
 mod video;
 #[cfg(feo_host_msl)]
+mod vk_bind;
+#[cfg(feo_host_msl)]
 mod vk_caps;
 #[cfg(feo_host_msl)]
 mod vk_cmd;
 #[cfg(feo_host_msl)]
 mod vk_desc;
+#[cfg(feo_host_msl)]
+mod vk_draw;
+#[cfg(feo_host_msl)]
+mod vk_fan;
 #[cfg(feo_host_msl)]
 mod vk_format;
 #[cfg(feo_host_msl)]
@@ -361,17 +405,27 @@ mod vk_memory;
 #[cfg(feo_host_msl)]
 mod vk_msl;
 #[cfg(feo_host_msl)]
+mod vk_pass;
+#[cfg(feo_host_msl)]
 mod vk_pipeline;
 #[cfg(feo_host_msl)]
 mod vk_prepare;
 #[cfg(feo_host_msl)]
 mod vk_record;
 #[cfg(feo_host_msl)]
+mod vk_replay;
+#[cfg(feo_host_msl)]
+mod vk_shader;
+#[cfg(feo_host_msl)]
 mod vk_submit;
 #[cfg(feo_host_msl)]
 mod vk_swap;
 #[cfg(feo_host_msl)]
 mod vk_sync;
+#[cfg(feo_host_msl)]
+mod vk_table;
+#[cfg(feo_host_msl)]
+mod vk_transfer;
 #[cfg(feo_host_msl)]
 mod vk_view;
 #[cfg(feo_host_msl)]

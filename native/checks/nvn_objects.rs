@@ -19,6 +19,8 @@ mod nvn_device;
 mod nvn_draw;
 #[path = "../nvn_map.rs"]
 mod nvn_map;
+#[path = "../nvn_movie.rs"]
+mod nvn_movie;
 #[path = "../nvn_pools.rs"]
 mod nvn_pools;
 #[path = "../nvn_present_config.rs"]
@@ -31,10 +33,16 @@ mod nvn_present_stats;
 mod nvn_program;
 #[path = "../nvn_queue.rs"]
 mod nvn_queue;
+#[path = "../nvn_record.rs"]
+mod nvn_record;
 #[path = "../nvn_sampler.rs"]
 mod nvn_sampler;
 #[path = "../nvn_scaler.rs"]
 mod nvn_scaler;
+#[path = "../nvn_scheduler.rs"]
+mod nvn_scheduler;
+#[path = "../nvn_sparse.rs"]
+mod nvn_sparse;
 #[path = "../nvn_state.rs"]
 mod nvn_state;
 #[path = "../nvn_submit.rs"]
@@ -43,6 +51,8 @@ mod nvn_submit;
 mod nvn_sync;
 #[path = "../nvn_texture.rs"]
 mod nvn_texture;
+#[path = "../nvn_upload.rs"]
+mod nvn_upload;
 #[path = "../pacing.rs"]
 mod pacing;
 #[allow(dead_code)]

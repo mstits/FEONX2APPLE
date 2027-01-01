@@ -19,6 +19,7 @@ const REGISTER: &str = r#"#define VK_RUST(name, ret, ...) \
     __asm__(".text\n.p2align 2\n.globl _h_" #name "_bs\n.private_extern _h_" #name "_bs\n_h_" #name "_bs:\n" \
             "    adrp x16, _h_" #name "@PAGE\n    add x16, x16, _h_" #name "@PAGEOFF\n    b _dm_bigstack_enter\n"); \
     DM_REGISTER("swhle", hle_ent, e_##name, {#name, (void *)h_##name##_bs})
+// VKB: Metal calls above retain the big host stack entry.
 "#;
 
 pub(crate) fn apply(tree: &Path) -> Result<()> {
@@ -27,10 +28,9 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         &path,
         "090eb43be743482734ef0964c9203447a977b367dd227098ac72a960b2026dbd",
     )?;
-    let at = text
-        .find("// VKB:")
-        .context("Missing Vulkan registration macros")?;
-    text.insert_str(at, REGISTER);
+    let first = text.find("// VK:").context("Vulkan declarations")?;
+    let aliases = text.find("// VK_ALIAS:").context("Vulkan aliases")?;
+    text.replace_range(first..aliases, REGISTER);
     vk_caps::apply(&mut text)?;
     vk_format::apply(&mut text)?;
     vk_desc::apply(&mut text)?;
@@ -44,6 +44,14 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
     vk_sync::apply(&mut text)?;
     vk_swap::apply(&mut text)?;
     vk_lookup::apply(&mut text)?;
+    crate::vk_table::apply(&mut text)?;
+    crate::vk_shader::apply(&mut text)?;
+    crate::vk_pass::apply(&mut text)?;
+    crate::vk_bind::apply(&mut text)?;
+    crate::vk_draw::apply(&mut text)?;
+    crate::vk_fan::apply(&mut text)?;
+    crate::vk_transfer::apply(&mut text)?;
+    crate::vk_replay::apply(&mut text)?;
     fs::write(path, text)?;
     Ok(())
 }

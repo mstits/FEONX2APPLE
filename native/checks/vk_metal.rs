@@ -17,27 +17,8 @@ use std::{
     slice,
 };
 
-#[repr(C)]
-struct Format {
-    vk: u32,
-    pixel: usize,
-    vertex: usize,
-    bytes: u8,
-    width: u8,
-    height: u8,
-    kind: u8,
-    conversion: u8,
-}
-
-// Minimal VkImage_T in the existing vk_format.m reference fixture.
-#[repr(C)]
-struct LinearImage {
-    format: *const Format,
-    w: u32,
-    h: u32,
-    pitch: u32,
-    shadow: *mut u8,
-}
+mod vk_texture_abi;
+use vk_texture_abi::{Format, LinearImage};
 
 // conv_copy_params_t in hle_vk.m. Metal ulong and NSUInteger are both
 // eight bytes on Apple silicon. Origins and sizes are passed by value.
@@ -60,8 +41,6 @@ struct Params {
 #[derive(Clone, Copy)]
 struct Triple(usize, usize, usize);
 const _: () = {
-    assert!(size_of::<Format>() == 32 && std::mem::offset_of!(Format, conversion) == 28);
-    assert!(size_of::<LinearImage>() == 32 && std::mem::offset_of!(LinearImage, pitch) == 16);
     assert!(size_of::<Params>() == 64);
     assert!(size_of::<Triple>() == 24);
 };

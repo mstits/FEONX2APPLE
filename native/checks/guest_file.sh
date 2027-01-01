@@ -18,43 +18,28 @@ sed -n '/^static size_t env_size(/,/^static void \*alias_windows_thread(void \*a
     /^static void \*alias_windows_thread(void \*arg);/!p
 }
 /^static void guest_file_teardown(/,/^}/p' "$host/hle_svc.c" > "$work/reference.inc"
-cat native/guest_file.rs native/checks/guest_file.rs > "$work/guest_file.rs"
-cat > "$work/check.rs" <<RS
-#![no_main]
-#[allow(dead_code)]
-#[path = "$PWD/native/profile.rs"] mod profile;
-mod memstat {
-    pub(crate) fn guest_file_vm() -> [u64;4] { [1 << 30, 2 << 30, 3 << 30, 4 << 30] }
-}
-mod svc {
-    unsafe extern "C" {
-        fn gf_sleep(sec:u32) -> i32;
-        fn gf_sweep();
-        fn gf_spans(out:*mut usize);
-    }
-    pub(crate) fn bg_sleep(sec:u32) -> bool { unsafe { gf_sleep(sec) != 0 } }
-    pub(crate) fn guest_file_sweep() { unsafe { gf_sweep() } }
-    pub(crate) fn guest_file_spans() -> [(usize,usize);3] {
-        let mut spans = [0;6];
-        unsafe { gf_spans(spans.as_mut_ptr()); }
-        [(spans[0],spans[1]),(spans[2],spans[3]),(spans[4],spans[5])]
-    }
-}
-mod guest_file;
-RS
-compile() {
-    "$cc" -I"$host" -I"$work" -Wall -Werror -Wno-unused-function -O2 -mcpu="$cpu" \
-        -DDM_GAME_PROFILE_IMPL -DDM_LOG_IMPL $san native/checks/guest_file.c "$@"
-}
-compile -DREFERENCE -framework CoreFoundation -o "$work/ref"
-san=
-compile -c -o "$work/fixture.o"
+mkdir "$work/checks"
+cat native/guest_file.rs native/checks/guest_file.rs > "$work/checks/guest_file.rs"
+cp native/profile.rs "$work/profile.rs"
+cp native/checks/guest_file_driver.rs "$work/checks/main.rs"
 set --
 if [ "${FEO_SANITIZER:-}" = address ]; then
+    # Use CC matching nightly Rust (for example, llvm@22) for both objects.
     set -- +nightly -Zsanitizer=address
 fi
-rustc "$@" --edition 2024 --cfg test -Cpanic=abort -Ccodegen-units=1 -Ctarget-cpu="$cpu" \
-    -Dwarnings -O "$work/check.rs" -Clink-arg="$work/fixture.o" -o "$work/rust"
+# Only the implementation and the pin's static accessors differ.
+for side in ref rust; do
+    define=
+    cfg=
+    if [ "$side" = ref ]; then
+        define=-DREFERENCE
+        cfg="--cfg reference"
+    fi
+    "$cc" -I"$host" -I"$work" -Wall -Werror -Wno-unused-function -O2 -mcpu="$cpu" \
+        -DDM_GAME_PROFILE_IMPL -DDM_LOG_IMPL $san $define -c native/checks/guest_file.c -o "$work/$side.o"
+    rustc "$@" --edition 2024 --cfg test $cfg -Cpanic=abort -Ccodegen-units=1 -Ctarget-cpu="$cpu" \
+        -Dwarnings -O "$work/checks/main.rs" -Clink-arg="$work/$side.o" -o "$work/$side"
+done
 cd "$work"
 mkdir sparse
 compare() {

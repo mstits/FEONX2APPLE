@@ -27,8 +27,12 @@ static feo_gl_program_view gl_program_view(prog_t *p) {
 extern char *feo_gl_program_source(GLsizei, const GLchar *const *, const GLint *, size_t *, feo_gl_program_alloc);
 extern GLenum feo_gl_program_text(const char *, GLsizei, GLsizei *, GLchar *);
 extern int feo_gl_program_shader_query(GLenum, size_t, int, int, int, GLenum, GLint *);
-extern int feo_gl_program_merge(puni_t *, int, const shinfo *, size_t);
-extern const char *feo_gl_program_link(feo_gl_program_view *, feo_gl_program_alloc);
+static int gl_program_encoder(void *context, size_t st, int slot) {
+    prog_t *p = context;
+    p->ae[st] = [p->fn[st] newArgumentEncoderWithBufferIndex:slot];
+    return p->ae[st].encodedLength && p->ae[st].alignment <= 256;
+}
+extern int feo_gl_program_build(feo_gl_program_view *, uint8_t **, void *, int (*)(void *, size_t, int), feo_gl_program_alloc, const char **);
 extern GLenum feo_gl_program_bind(abind_t **, int *, int *, GLuint, const GLchar *);
 extern const char *feo_gl_program_validate(feo_gl_program_view);
 extern int feo_gl_program_query(feo_gl_program_view, int, GLenum, GLint *);
@@ -62,14 +66,13 @@ GL(glGetShaderSource, void, GLuint sh, GLsizei size, GLsizei *len, GLchar *src) 
 }
 "#;
 
-const LINK: &str = r#"        if (si->ub_size < 0) { RED1("shader %s: invalid uniform buffer size", si->key); return; }
-        p->ub[st] = zalloc((size_t)si->ub_size + 16);
-        p->nu = feo_gl_program_merge(p->u, p->nu, si, st);
-    }
-    feo_gl_program_view view = gl_program_view(p);
-    const char *conflict = feo_gl_program_link(&view, zalloc);
-    p->blk = view.blocks; p->nblk = view.nb; p->bm = view.members; p->nbm = view.nm;
-    if (conflict) { RED1("uniform block %s: conflicting bindings across stages", conflict); return; }
+const LINK: &str = r#"    feo_gl_program_view view = gl_program_view(p);
+    const char *reason = NULL;
+    int result = feo_gl_program_build(&view, p->ub, p, gl_program_encoder, zalloc, &reason);
+    p->u = view.u; p->nu = view.nu; p->blk = view.blocks; p->nblk = view.nb; p->bm = view.members; p->nbm = view.nm;
+    if (result == 1) { RED1("shader %s: invalid argument buffer layout", reason); return; }
+    if (result == 2) { RED1("shader %s: invalid uniform buffer size", reason); return; }
+    if (result == 3) { RED1("uniform block %s: conflicting bindings across stages", reason); return; }
 "#;
 
 const PROGRAM: &str = r#"GL(glBindAttribLocation, void, GLuint pr, GLuint index, const GLchar *name) {
@@ -114,7 +117,7 @@ pub(crate) fn apply(text: &mut String) -> Result<()> {
         ("GL(glShaderSource,", "// OpenGL ES 2.0 §2.10.2", SOURCE),
         ("GL(glGetShaderiv,", "static void shader_free(", SHADER),
         (
-            "        p->ub[st] = zalloc(si->ub_size + 16);",
+            "    int cap = p->si[0]->nu + p->si[0]->nt",
             "    p->serial = ++serials;",
             LINK,
         ),

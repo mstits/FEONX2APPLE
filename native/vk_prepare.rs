@@ -4,10 +4,9 @@
 //! Keep the original instruction stream intact except for missing array
 //! strides and function names that can collide with the Metal library.
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet, TryReserveError},
-    ffi::c_void,
     ops::Range,
-    slice,
 };
 
 const MAGIC: u32 = 0x0723_0203;
@@ -20,7 +19,8 @@ const DECORATE: u32 = 71;
 const MEMBER_DECORATE: u32 = 72;
 const ARRAY_STRIDE: u32 = 6;
 
-enum Error {
+#[derive(Debug)]
+pub(super) enum Error {
     Malformed,
     Allocation,
 }
@@ -30,11 +30,41 @@ impl From<TryReserveError> for Error {
     }
 }
 
-fn prepare<'a>(
-    raw: &[u32],
-    allocate: impl FnOnce(usize) -> Result<&'a mut [u32], Error>,
-) -> Result<(), Error> {
-    if raw.len() < 6 || raw[0] != MAGIC || raw[4] != 0 {
+// The compiler's pointer/count constructor makes its own private copy.
+// Unchanged aligned input can therefore remain borrowed through translation.
+pub(super) fn prepare(bytes: &[u8]) -> Result<Cow<'_, [u32]>, Error> {
+    prepare_with(bytes, Vec::try_reserve_exact)
+}
+
+// Keep reservation fallible and independently testable, even for a module
+// whose final size changes after stripping names or adding decorations.
+pub(super) fn prepare_with(
+    bytes: &[u8],
+    reserve: impl FnOnce(&mut Vec<u32>, usize) -> Result<(), TryReserveError>,
+) -> Result<Cow<'_, [u32]>, Error> {
+    if bytes.len() < 24 || !bytes.len().is_multiple_of(4) {
+        return Err(Error::Malformed);
+    }
+    // SAFETY: every bit pattern is valid for u32. An unaligned caller
+    // needs an aligned buffer for the compiler as well as for this pass.
+    let input = match unsafe { bytes.align_to::<u32>() } {
+        ([], words, []) => Cow::Borrowed(words),
+        _ => {
+            let mut words = Vec::new();
+            words.try_reserve_exact(bytes.len() / 4)?;
+            words.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u32::from_ne_bytes),
+            );
+            Cow::Owned(words)
+        }
+    };
+    let raw = &*input;
+    if raw[0] != MAGIC || raw[4] != 0 {
         return Err(Error::Malformed);
     }
 
@@ -102,74 +132,32 @@ fn prepare<'a>(
     }
 
     names.retain(|name| functions.contains(&raw[name.start + 1]));
+    if extra.is_empty() && names.is_empty() {
+        return Ok(input);
+    }
     let removed: usize = names.iter().map(Range::len).sum();
     let count = (raw.len() - removed)
         .checked_add(extra.len())
         .filter(|&n| n <= isize::MAX as usize / size_of::<u32>())
         .ok_or(Error::Allocation)?;
-    let words = allocate(count)?;
+    let mut words = Vec::new();
+    reserve(&mut words, count)?;
 
-    // Copy the runs between edits straight into the C++ vector. A stride
-    // insertion always falls on an instruction boundary outside an OpName.
-    let mut written = 0;
-    let mut append = |part: &[u32]| {
-        words[written..written + part.len()].copy_from_slice(part);
-        written += part.len();
-    };
+    // Copy each run between edits once. A stride insertion always falls
+    // on an instruction boundary outside an OpName.
     let mut start = 0;
     for skip in names
         .into_iter()
         .chain(std::iter::once(raw.len()..raw.len()))
     {
         if start < insert_at && insert_at <= skip.start {
-            append(&raw[start..insert_at]);
-            append(&extra);
+            words.extend_from_slice(&raw[start..insert_at]);
+            words.extend_from_slice(&extra);
             start = insert_at;
         }
-        append(&raw[start..skip.start]);
+        words.extend_from_slice(&raw[start..skip.start]);
         start = skip.end;
     }
-    debug_assert_eq!(written, count);
-    Ok(())
-}
-
-type Resize = unsafe extern "C" fn(*mut c_void, usize) -> *mut u32;
-
-// The bridge passes readable code for the duration of this call and an
-// independent vector. Its noexcept callback returns initialized writable
-// storage for exactly count words, or null on failure.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_prepare(
-    raw: *const u32,
-    count: usize,
-    vector: *mut c_void,
-    resize: Resize,
-) -> i32 {
-    if raw.is_null() || count < 6 || count > isize::MAX as usize / size_of::<u32>() {
-        return 0;
-    }
-    let mut aligned = Vec::new();
-    let input = if raw.is_aligned() {
-        unsafe { slice::from_raw_parts(raw, count) }
-    } else {
-        // The public translator takes a byte buffer.
-        if aligned.try_reserve_exact(count).is_err() {
-            return -1;
-        }
-        let words = unsafe { slice::from_raw_parts(raw.cast::<[u8; 4]>(), count) };
-        aligned.extend(words.iter().copied().map(u32::from_ne_bytes));
-        &aligned
-    };
-    match prepare(input, |n| {
-        let ptr = unsafe { resize(vector, n) };
-        if ptr.is_null() {
-            Err(Error::Allocation)
-        } else {
-            Ok(unsafe { slice::from_raw_parts_mut(ptr, n) })
-        }
-    }) {
-        Ok(()) => 1,
-        Err(Error::Malformed) => 0,
-        Err(Error::Allocation) => -1,
-    }
+    debug_assert_eq!(words.len(), count);
+    Ok(Cow::Owned(words))
 }

@@ -22,8 +22,10 @@ case ${FEO_SANITIZER:-} in
     address) san=-fsanitize=address; set -- +nightly -Zsanitizer=address -Coverflow-checks=yes ;;
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
+printf '#[path="%s/native/gl_raster.rs"] mod gl_raster;\n#[path="%s/native/gl_framebuffer.rs"] mod gl_framebuffer;\n' \
+    "$PWD" "$PWD" >"$work/raster.rs"
 rustc "$@" --edition 2024 -O -Dwarnings -Cpanic=abort -Ctarget-cpu="$cpu" \
-    --crate-type=staticlib native/gl_raster.rs -o "$work/gl_raster.a"
+    --crate-type=staticlib "$work/raster.rs" -o "$work/gl_raster.a"
 
 # Only the scalar GL handlers run here. The two independent builds use their
 # own upstream state declarations, enum values and default initializers.
@@ -43,9 +45,7 @@ build() {
         /^\/\/ ---------- State ----------/,/^GL(glPixelStorei,/ {
             /^GL(glPixelStorei,/!p
         }
-        /^GL(glMaxShaderCompilerThreadsARB,/,/^static const uint8_t g_format_bits/ {
-            /^static const uint8_t g_format_bits/!p
-        }
+        /^GL(glMaxShaderCompilerThreadsARB,/,/^}/p
         /^static GLint framebuffer_component_bits(/,/^\/\/ ---------- Buffers and vertex arrays/ {
             /^static GLint framebuffer_component_bits(/,/^}/d
             p
@@ -70,12 +70,14 @@ sed -n '/^typedef uint32_t GLenum/p
         /^typedef struct { int fmt; GLint ifmt;.*rb_t;/p
         /^typedef struct { int kind; GLuint name;.*att_t;/p
         /^typedef struct { att_t col\[NGL_COLORS\].*fb_t;/p
-        /^enum { K_COL,/,/^};/p
-        /^static int att_same(.* { return /p' "$original" >"$work/frame.inc"
+        /^enum { K_COL,/,/^};/p' "$original" >"$work/frame.inc"
 frame() {
-    sed -n '/^static int fb_target_valid(/,/^GL(glInvalidateFramebuffer,/ {
+    sed -n '/^static int att_same(.* { return /p' "$1" >"$work/handlers.inc"
+    start='^static int fb_target_valid('
+    if [ "$2" = adapted ]; then start='^_Static_assert(sizeof(level_t) == 40 '; fi
+    sed -n "/$start/"',/^GL(glInvalidateFramebuffer,/ {
                 /^GL(glInvalidateFramebuffer,/!p
-            }' "$1" >"$work/handlers.inc"
+            }' "$1" >>"$work/handlers.inc"
     out=$2
     shift 2
     "$cc" -O2 -Wall -Wextra -Werror -mcpu="$cpu" -fobjc-arc $san -I"$work" \

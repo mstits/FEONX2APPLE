@@ -3,9 +3,7 @@
 use anyhow::{Context, Result, ensure};
 
 const WRITE_RESULT: &str = r#"extern void feo_vk_write_query_result(uint8_t *, uint64_t, int, VkQueryResultFlags);
-static inline void write_query_result(uint8_t *out, uint64_t value, int available, VkQueryResultFlags flags) {
-    feo_vk_write_query_result(out, value, available, flags);
-}
+#define write_query_result feo_vk_write_query_result
 
 "#;
 

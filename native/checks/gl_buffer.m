@@ -19,7 +19,12 @@ typedef struct {
 } gl_state;
 static gl_state S;
 static vao_t vertex;
+#ifdef ADAPTED
+NAMES(vao_t, g_vaos, g_nvaos, g_capvaos)
+#define g_vao0 vertex
+#else
 static vao_t *cur_vao(void) { return &vertex; }
+#endif
 static void texture_buffer_attach(tex_t *t, buf_t *obj) {
     if (obj) ++obj->refs;
     buf_release(t->buffer);

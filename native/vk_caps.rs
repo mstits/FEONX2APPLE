@@ -270,14 +270,20 @@ unsafe extern "C" fn h_vkCreateInstance(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn h_vkDestroyInstance(_: Handle, _: Input) {}
 
-// The VKB entry initializes Metal on the host stack before this call.
+unsafe extern "C-unwind" {
+    fn feo_vk_device() -> Handle;
+}
+
+// Metal initialization still runs on the VKB_RUST host stack.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_vk_create_device(
+unsafe extern "C-unwind" fn h_vkCreateDevice(
+    _: Handle,
     ci: *const DeviceInfo,
-    device: Handle,
+    _: Input,
     out: *mut Handle,
 ) -> i32 {
     unsafe {
+        let device = feo_vk_device();
         let mut buf = [0; 512];
         let ext = join_names((*ci).extensions, (*ci).extension_count, &mut buf);
         let mut queues = 0u32;

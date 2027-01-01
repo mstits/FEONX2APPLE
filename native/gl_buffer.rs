@@ -4,6 +4,9 @@
 //! the old Metal allocation until any replacement has been populated.
 use std::{ffi::c_void, mem::offset_of, ptr};
 
+#[path = "gl_names.rs"]
+mod gl_names;
+
 const INVALID_VALUE: u32 = 0x501;
 const INVALID_OPERATION: u32 = 0x502;
 const OUT_OF_MEMORY: u32 = 0x505;

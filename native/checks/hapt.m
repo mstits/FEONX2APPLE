@@ -79,9 +79,7 @@ VALUE(FaultPattern, CHHapticPattern)
 #define CHHapticDynamicParameter FaultDynamicParameter
 #define CHHapticEvent FaultEvent
 #define CHHapticPattern FaultPattern
-#define run_check unused_core_suite
 #include "haptics_core.m"
-#undef run_check
 #include "../haptics_guard.m"
 
 @interface FaultPlayer : TestPlayer
@@ -154,78 +152,17 @@ VALUE(FaultPattern, CHHapticPattern)
 }
 @end
 
-static NSArray *session(BOOL rust, BOOL plain, int variant, NSUInteger index, NSUInteger *length) {
-    atomic_store(&testTime, 100 * NSEC_PER_SEC);
-    TestController *pad = [TestController new];
-    TestHaptics *h = [FaultHaptics new];
-    h.noAdvanced = plain;
-    pad.haptics = h;
-    gain = 1.f + 0.125f * variant;
-    rumble_min = variant * 0.015f;
+void mock_inject(NSUInteger index, NSUInteger kind) {
     calls = [NSMutableArray new];
     faultIndex = index;
-    // Upstream catches NSException. Rust also has to contain other throws
-    // and exceptions raised by diagnostic accessors.
-    throwKind = rust && variant >= 4 ? 1 + variant % 2 : 0;
+    throwKind = kind;
     fired = NO;
-    dm_haptics_init(rust ? submit : apply, 1);
-    drain();
-    uint64_t start = dm_haptics_epoch(0);
-    dispatch_sync(queue, ^{
-        if (rust) check_configure((__bridge void *)pad, gain, rumble_min);
-        else configure(0, (id)pad);
-    });
-    NSMutableArray *trace = [NSMutableArray new];
-    send_pair(0.25f + variant * 0.03f, 0.15f);
-    record(trace, h, start);
-    void (^oldReset)(void) = h.engines.firstObject.startingReset;
-    advance(0.37 + variant * 0.02);
-    send_pair(0, 0);
-    advance(1.1);
-    record(trace, h, start);
-    assert(fired == (index != 0));
-    *length = calls.count;
-    advance(1.3);
-    send_pair(0.42f, 0.15f + variant * 0.025f);
-    if (oldReset) oldReset();
-    record(trace, h, start);
-    dispatch_sync(queue, ^{
-        if (rust) check_configure(NULL, 1, 0);
-        else configure(0, nil);
-    });
-    advance(2);
-    record(trace, h, start);
-    assert(!timers.count);
-    dm_haptics_init(NULL, 0);
-    [trace addObject:calls];
-    calls = nil;
-    return trace;
 }
-
-void run_check(void) { @autoreleasepool {
-    queue = dispatch_queue_create("test.haptics.faults",
-        dispatch_queue_attr_make_with_autorelease_frequency(DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM));
-    dispatch_queue_set_specific(queue, &queue, &queue, NULL);
-    timers = [NSMutableArray new];
-    unsigned cases = 0;
-    for (int plain = 0; plain <= 1; plain++) for (int variant = 0; variant < 8; variant++) {
-        NSUInteger count = 0;
-        for (NSUInteger index = 0; index <= count; index++) {
-            @autoreleasepool {
-                NSUInteger length;
-                NSArray *expected = session(NO, plain, variant, index, &length);
-                if (!index) count = length;
-                NSArray *actual = session(YES, plain, variant, index, &length);
-                if (![expected isEqual:actual]) {
-                    NSLog(@"plain %d variant %d fault %lu expected %@ actual %@",
-                          plain, variant, (unsigned long)index, expected, actual);
-                    abort();
-                }
-                if (index) cases++;
-            }
-            assert(atomic_load(&live) == 0);
-        }
-    }
-    assert(cases >= 200);
-    printf("Core Haptics matched %u throwing mock sessions including ARC cleanup and recovery\n", cases);
-} }
+BOOL mock_fired(void) { return fired; }
+NSUInteger mock_count(void) { return calls.count; }
+void *mock_calls(void) {
+    NSArray *record = calls;
+    calls = nil;
+    return (__bridge_retained void *)record;
+}
+int mock_live(void) { return atomic_load(&live); }

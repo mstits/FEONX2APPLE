@@ -22,7 +22,7 @@ sed -n '/^static void write_query_result(/,/^}/p
         /^static void wait_done(uint64_t v) {/,/^VK(vkDestroySemaphore,/p' \
     "$src" > "$work/reference.inc"
 sed -n '/^#define VK_RUST(/,/^\/\/ VKB:/p
-        /^extern void feo_vk_write_query_result(/,/^}/p
+        /^extern void feo_vk_write_query_result(/,/^#define write_query_result /p
         /^static void wait_done(uint64_t v) {/,/^VK_RUST(vkDestroySemaphore,/p' \
     "$dest/hle_vk.m" > "$work/installed.inc"
 test "$(grep -c '^VK_RUST(' "$work/installed.inc")" = 8

@@ -11,7 +11,7 @@ const BRIDGE: &str = r#"        [System.Runtime.InteropServices.DllImport("feo_r
         private sealed class Batch : IDisposable
         {
             private uint[] _words;
-            private int _used = 16; // version, bound, addressing, memory, twelve section ends
+            private int _used = 8; // version, bound, addressing, memory, four section ends
             private int _length = 8; // emitted header and OpMemoryModel, in words
 
             internal Batch(Module module)
@@ -68,7 +68,7 @@ const BRIDGE: &str = r#"        [System.Runtime.InteropServices.DllImport("feo_r
                 _words[5] = (uint)_used;
             }
 
-            internal void Records(int section, IEnumerable<Instruction> list)
+            internal void Records(int section, List<Instruction> list)
             {
                 foreach (Instruction inst in list)
                 {
@@ -119,16 +119,8 @@ const BRIDGE: &str = r#"        [System.Runtime.InteropServices.DllImport("feo_r
                 using Batch batch = new(this);
                 batch.Capabilities(_capabilities);
                 batch.Extensions(_extensions);
-                batch.Records(2, _extInstImports.Values);
-                batch.Records(3, _entrypoints);
-                batch.Records(4, _executionModes);
-                batch.Records(5, _debug);
-                batch.Records(6, _annotations);
-                batch.Records(7, _typeDeclarationsList);
-                batch.Records(8, _globals);
-                batch.Records(9, _constants.Values);
-                batch.Records(10, _functionsDeclarations);
-                batch.Records(11, _functionsDefinitions);
+                batch.Records(2, _module);
+                batch.Records(3, _functionsDefinitions);
                 return batch.Finish();
             }
             finally
@@ -149,10 +141,74 @@ pub(crate) fn apply(tree: &Path) -> Result<()> {
         &path,
         "bcd13e6e535ba1e81c136c96a779d7f7b0d0728f4cc4939d56e86bcee16450e1",
     )?;
+    // The closed translator does not import OpenCL. The extended grammar
+    // adapter verifies that no consumer calls the handwritten printf helper.
     let start = module
-        .find("        public byte[] Generate()")
-        .context("Missing SPIR-V generator")?;
+        .find("        // TODO: Find a way to make the auto generate one used.")
+        .context("Missing SPIR-V OpenCL helper boundary")?;
+    ensure!(
+        module[start..].starts_with("        // TODO: Find a way to make the auto generate one used.\n        public Instruction OpenClPrintf("),
+        "Unexpected OpenCL wrapper"
+    );
     module.truncate(start);
+    // The object graph keeps the original call order. A single Rust batch
+    // partitions module records by opcode and checks declaration IDs. In
+    // particular, interned constants appear in the batch only on insertion.
+    let first = module
+        .find("        private readonly List<Instruction> _entrypoints;")
+        .context("Missing generator list fields")?;
+    let last = module
+        .find("        private readonly List<Instruction> _functionsDefinitions;")
+        .context("Missing generator function body")?;
+    module.replace_range(
+        first..last,
+        r#"        private readonly Dictionary<TypeDeclarationKey, Instruction> _typeDeclarations;
+        private readonly Dictionary<ConstantKey, Instruction> _constants;
+        private readonly List<Instruction> _module;
+"#,
+    );
+    let first = module
+        .find("            _entrypoints = [];")
+        .context("Missing generator list initializers")?;
+    let last = module
+        .find("            _functionsDefinitions = [];")
+        .context("Missing function initializer")?;
+    module.replace_range(
+        first..last,
+        r#"            _typeDeclarations = new Dictionary<TypeDeclarationKey, Instruction>();
+            _constants = new Dictionary<ConstantKey, Instruction>();
+            _module = [];
+"#,
+    );
+    for old in [
+        "_entrypoints",
+        "_executionModes",
+        "_debug",
+        "_annotations",
+        "_typeDeclarationsList",
+        "_globals",
+    ] {
+        let call = format!("{old}.Add(");
+        ensure!(
+            module.matches(&call).count() == 1,
+            "Unexpected {old} insertion"
+        );
+        module = module.replace(&call, "_module.Add(");
+    }
+    for (table, value) in [
+        ("_extInstImports", "instruction"),
+        ("_constants", "constant"),
+    ] {
+        let insertion = format!("{table}.Add(key, {value});");
+        ensure!(
+            module.matches(&insertion).count() == 1,
+            "Missing {table} insertion"
+        );
+        module = module.replace(
+            &insertion,
+            &format!("{insertion}\n            _module.Add({value});"),
+        );
+    }
     module.push_str(BRIDGE);
 
     let op = dir.join("Instruction.cs");

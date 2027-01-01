@@ -23,7 +23,7 @@ caps "$src" > "$work/reference.inc"
 sed -n '/^#define VK_RUST(/,/^\/\/ VKB:/p' "$dest/hle_vk.m" > "$work/installed.inc"
 caps "$dest/hle_vk.m" >> "$work/installed.inc"
 test "$(grep -c '^VK_RUST(' "$work/installed.inc")" = 29
-test "$(grep -c '^VKB(vkCreateDevice,' "$work/installed.inc")" = 1
+test "$(grep -c '^VKB_RUST(vkCreateDevice,' "$work/installed.inc")" = 1
 
 cc=${CC:-clang}
 check() {

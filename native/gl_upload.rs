@@ -20,74 +20,77 @@ const FACE: u32 = 0x8515;
 const BLOCK: u8 = 3;
 
 #[repr(C)]
-struct Texture {
-    target: u32,
-    format: i32,
-    made: i32,
-    levels: i32,
-    storage: i32,
-    defined: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-}
-
-#[repr(C)]
-struct Level {
-    data: *mut u8,
-    pitch: usize,
-    size: usize,
-    width: u32,
-    height: u32,
-    depth: u32,
+pub(crate) struct Texture {
+    pub(crate) target: u32,
+    pub(crate) format: i32,
+    pub(crate) made: i32,
+    pub(crate) levels: i32,
+    pub(crate) storage: i32,
+    pub(crate) defined: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Region {
-    x: i32,
-    y: i32,
-    z: i32,
-    w: i32,
-    h: i32,
-    d: i32,
+pub(crate) struct Level {
+    pub(crate) data: *mut u8,
+    pub(crate) pitch: usize,
+    pub(crate) size: usize,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
 }
 
 #[repr(C)]
-struct Block {
-    bytes: u8,
-    bw: u8,
-    bh: u8,
-    kind: u8,
+#[derive(Clone, Copy)]
+pub(crate) struct Region {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) z: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) d: i32,
 }
 
 #[repr(C)]
-struct Compressed {
-    target: u32,
-    format: u32,
-    level: i32,
-    x: i32,
-    y: i32,
-    z: i32,
-    border: i32,
-    w: i32,
-    h: i32,
-    d: i32,
-    size: i32,
-    data: *const u8,
-    sub: i32,
-    dims: i32,
-    dsa: i32,
-    name: u32,
+#[derive(Clone, Copy)]
+pub(crate) struct Block {
+    pub(crate) bytes: u8,
+    pub(crate) bw: u8,
+    pub(crate) bh: u8,
+    pub(crate) kind: u8,
 }
 
 #[repr(C)]
-struct Plan {
-    target: u32,
-    face: i32,
-    pitch: usize,
-    layer: usize,
-    copy: *mut u8,
+pub(crate) struct Compressed {
+    pub(crate) target: u32,
+    pub(crate) format: u32,
+    pub(crate) level: i32,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) z: i32,
+    pub(crate) border: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) d: i32,
+    pub(crate) size: i32,
+    pub(crate) data: *const u8,
+    pub(crate) sub: i32,
+    pub(crate) dims: i32,
+    pub(crate) dsa: i32,
+    pub(crate) name: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Plan {
+    pub(crate) target: u32,
+    pub(crate) face: i32,
+    pub(crate) pitch: usize,
+    pub(crate) layer: usize,
+    pub(crate) copy: *mut u8,
 }
 
 fn mip(v: u32, level: i32) -> u32 {
@@ -132,7 +135,11 @@ extern "C" fn feo_gl_upload_storage(
 // Resolve the texture target and validate dimensions before format lookup.
 // A return of one is the original unsupported 3D-target diagnostic, not a GL error.
 #[unsafe(no_mangle)]
-extern "C" fn feo_gl_upload_begin(a: &Compressed, object_target: u32, plan: &mut Plan) -> u32 {
+pub(crate) extern "C" fn feo_gl_upload_begin(
+    a: &Compressed,
+    object_target: u32,
+    plan: &mut Plan,
+) -> u32 {
     let target = if a.dsa != 0 {
         if object_target != TEX2D {
             return INVALID_OPERATION;
@@ -164,7 +171,12 @@ extern "C" fn feo_gl_upload_begin(a: &Compressed, object_target: u32, plan: &mut
 
 // Every array layer rounds independently, including a mip smaller than a block.
 #[unsafe(no_mangle)]
-extern "C" fn feo_gl_upload_layout(a: &Compressed, block: Block, pbo: i32, plan: &mut Plan) -> u32 {
+pub(crate) extern "C" fn feo_gl_upload_layout(
+    a: &Compressed,
+    block: Block,
+    pbo: i32,
+    plan: &mut Plan,
+) -> u32 {
     if block.kind != BLOCK || block.bw == 0 || block.bh == 0 || block.bytes == 0 {
         return INVALID_ENUM;
     }
@@ -260,7 +272,7 @@ unsafe fn patch(l: &mut Level, r: Region, block: Block, src: *const u8, pitch: u
 // A 2D subimage patches only an existing pending allocation. A volume/array
 // may lazily allocate one if its dimensions match the current mip.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_gl_upload_pending(
+pub(crate) unsafe extern "C" fn feo_gl_upload_pending(
     t: &Texture,
     l: &mut Level,
     level: i32,
@@ -294,7 +306,7 @@ unsafe extern "C" fn feo_gl_upload_pending(
 // Results 0, 1 and 2 respectively mean complete, define a level, or upload to
 // the Metal object. Higher values are GL errors. The bridge owns all objects.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_gl_upload_finish(
+pub(crate) unsafe extern "C" fn feo_gl_upload_finish(
     a: &Compressed,
     t: &Texture,
     level: &mut Level,
@@ -366,17 +378,18 @@ unsafe extern "C" fn feo_gl_upload_finish(
 }
 
 #[repr(C)]
-struct Clear {
-    data: *mut u8,
-    pitch: usize,
-    w: u32,
-    h: u32,
-    slices: u32,
-    layers: u32,
+#[derive(Default)]
+pub(crate) struct Clear {
+    pub(crate) data: *mut u8,
+    pub(crate) pitch: usize,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+    pub(crate) slices: u32,
+    pub(crate) layers: u32,
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn feo_gl_upload_clear(
+pub(crate) unsafe extern "C" fn feo_gl_upload_clear(
     t: &Texture,
     level: i32,
     bytes: u32,

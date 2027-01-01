@@ -3,6 +3,7 @@
 //! Runtime Vulkan fallback. Rust plans all compiler options, registrations and
 //! output records. The pinned library is C++ only. Its objects and exceptions
 //! stay in vk_spirv.cpp, which borrows the plan for a single compile call.
+use crate::vk_prepare::{self, Error};
 use std::{
     ffi::{CStr, c_void},
     ptr, slice,
@@ -14,7 +15,7 @@ const EXCEEDED: &[u8] = b"resource slots exceeded Metal limits";
 type Result<T> = std::result::Result<T, &'static [u8]>;
 
 unsafe extern "C" {
-    fn feo_vk_cross(ctx: *mut c_void, raw: *const u32, count: usize, error: *mut u8) -> i32;
+    fn feo_vk_cross(ctx: *mut c_void, raw: *const u32, count: usize, error: *mut u8) -> bool;
     fn CC_SHA256(bytes: *const c_void, count: u32, id: *mut u8) -> *mut u8;
     fn malloc(size: usize) -> *mut c_void;
     fn calloc(count: usize, size: usize) -> *mut u8;
@@ -57,15 +58,6 @@ struct EntryOptions {
     active_only: bool,
     query_workgroup: bool,
     flip_y: bool,
-}
-
-#[repr(C)]
-struct Input {
-    set: u32,
-    binding: u32,
-    group: u32,
-    dimensions: u32,
-    count: u32,
 }
 
 // The last two fields are private to Rust. Using a common stride keeps
@@ -113,9 +105,7 @@ struct Plan {
 }
 const _: () = {
     assert!(size_of::<Resource>() == 10 && size_of::<Entry>() == 120 && size_of::<Output>() == 272);
-    assert!(
-        size_of::<Input>() == 20 && size_of::<EntryOptions>() == 16 && size_of::<Binding>() == 36
-    );
+    assert!(size_of::<EntryOptions>() == 16 && size_of::<Binding>() == 36);
     assert!(size_of::<Plan>() == 472 && std::mem::offset_of!(Plan, offsets) == 448);
 };
 
@@ -296,47 +286,7 @@ fn argument_sets(bindings: &[Binding], push: bool) -> Result<[bool; 8]> {
     }
 }
 
-fn plan(input: &[Input], push_count: usize, bindings: &mut Vec<Binding>) -> Result<Layout> {
-    if push_count > 1 {
-        return Err(b"multiple push constant blocks are not supported");
-    }
-    // Fixed host table bounds also bound all slot arithmetic. Later resource
-    // lists overwrite earlier declarations at the same (set, binding).
-    let mut indices = [u16::MAX; 8 * 128];
-    bindings.clear();
-    bindings
-        .try_reserve(input.len().min(indices.len()))
-        .map_err(|_| OOM)?;
-    for r in input {
-        if r.set >= 8 || r.binding >= 128 {
-            return Err(b"descriptor binding out of host table bounds");
-        }
-        let count = match r.dimensions {
-            0 => 1,
-            1 if (1..=4096).contains(&r.count) => r.count,
-            1 => return Err(b"unsupported resource array length"),
-            _ => return Err(b"multidimensional resource arrays are not supported"),
-        };
-        let item = Binding {
-            set: r.set,
-            binding: r.binding,
-            // Flattened ShaderResources lists: uniform, storage, separate image,
-            // storage image, separate sampler, combined image sampler.
-            kind: *b"ubttsc"
-                .get(r.group as usize)
-                .ok_or(&b"invalid reflection group"[..])?,
-            count,
-            dynamic_index: NONE,
-            ..Binding::default()
-        };
-        let i = &mut indices[(r.set * 128 + r.binding) as usize];
-        if *i == u16::MAX {
-            *i = bindings.len() as u16;
-            bindings.push(item);
-        } else {
-            bindings[*i as usize] = item;
-        }
-    }
+fn plan(bindings: &mut [Binding], push_count: usize) -> Result<Layout> {
     bindings.sort_unstable_by_key(|b| (b.set, b.binding));
     let chosen = argument_sets(bindings, push_count != 0)?;
     let mut next_id = [0; 8];
@@ -544,6 +494,8 @@ struct Translation {
     last_error: &'static [u8],
     name: [u8; 56],
     bindings: Vec<Binding>,
+    indices: [u16; 8 * 128],
+    reflection_error: Option<&'static [u8]>,
     layout: Layout,
 }
 
@@ -568,6 +520,9 @@ impl Translation {
         };
         let entry = unsafe { &mut *self.output.entries.add(self.output.count as usize) };
         *entry = unsafe { std::mem::zeroed() };
+        self.bindings.clear();
+        self.indices.fill(u16::MAX);
+        self.reflection_error = None;
         entry.stage = stage;
         entry.metal_key[..16].copy_from_slice(&self.key);
         let mut len = 16;
@@ -590,6 +545,49 @@ impl Translation {
         }
         self.name[..3].copy_from_slice(b"vk_");
         self.name[3..4 + len].copy_from_slice(&entry.metal_key[..=len]);
+        Ok(())
+    }
+
+    // Consume descriptors directly from the compiler. Later groups replace
+    // earlier declarations at the same (set, binding). The host table bounds
+    // both the resulting vector and the slot arithmetic.
+    fn resource(
+        &mut self,
+        set: u32,
+        binding: u32,
+        group: u32,
+        dimensions: u32,
+        count: u32,
+    ) -> Result<()> {
+        if set >= 8 || binding >= 128 {
+            return Err(b"descriptor binding out of host table bounds");
+        }
+        let count = match dimensions {
+            0 => 1,
+            1 if (1..=4096).contains(&count) => count,
+            1 => return Err(b"unsupported resource array length"),
+            _ => return Err(b"multidimensional resource arrays are not supported"),
+        };
+        let item = Binding {
+            set,
+            binding,
+            // Uniform, storage, separate image, storage image, separate
+            // sampler and combined image sampler lists, in that order.
+            kind: *b"ubttsc"
+                .get(group as usize)
+                .ok_or(&b"invalid reflection group"[..])?,
+            count,
+            dynamic_index: NONE,
+            ..Binding::default()
+        };
+        let i = &mut self.indices[(set * 128 + binding) as usize];
+        if *i == u16::MAX {
+            self.bindings.try_reserve(1).map_err(|_| OOM)?;
+            *i = self.bindings.len() as u16;
+            self.bindings.push(item);
+        } else {
+            self.bindings[*i as usize] = item;
+        }
         Ok(())
     }
 
@@ -694,20 +692,38 @@ unsafe extern "C" fn feo_vk_msl_workgroup(
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn feo_vk_msl_resource(
+    ctx: *mut Translation,
+    set: u32,
+    binding: u32,
+    group: u32,
+    dimensions: u32,
+    count: u32,
+) {
+    let ctx = unsafe { &mut *ctx };
+    // Preserve the first descriptor error, after the higher-priority
+    // push-constant check in plan. No further scratch space is needed.
+    if ctx.reflection_error.is_none() {
+        ctx.reflection_error = ctx.resource(set, binding, group, dimensions, count).err();
+    }
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn feo_vk_msl_plan(
     ctx: *mut Translation,
-    input: *const Input,
-    count: usize,
     push: usize,
     output: *mut Plan,
 ) -> bool {
     let ctx = unsafe { &mut *ctx };
-    let input = if count == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(input, count) }
-    };
-    let plan = plan(input, push, &mut ctx.bindings).and_then(|layout| {
+    if push > 1 {
+        ctx.last_error = b"multiple push constant blocks are not supported";
+        return false;
+    }
+    if let Some(error) = ctx.reflection_error {
+        ctx.last_error = error;
+        return false;
+    }
+    let plan = plan(&mut ctx.bindings, push).and_then(|layout| {
         ctx.layout = layout;
         ctx.layout.compiler_plan(&mut ctx.bindings)
     });
@@ -767,6 +783,8 @@ unsafe extern "C" fn vk_spirv_translate(
         last_error: b"SPIR-V module has no entry points",
         name: [0; 56],
         bindings: Vec::new(),
+        indices: [u16::MAX; 8 * 128],
+        reflection_error: None,
         layout: Layout::default(),
     };
     let mut exception = [0; 256];
@@ -776,25 +794,34 @@ unsafe extern "C" fn vk_spirv_translate(
         || unsafe { CStr::from_ptr(key.cast()) }.to_bytes().len() != 16
     {
         b"invalid SPIR-V buffer or key"
+    } else if !(24..=isize::MAX as usize).contains(&size) {
+        b"malformed SPIR-V module"
     } else {
-        unsafe { ptr::copy_nonoverlapping(key, ctx.key.as_mut_ptr(), 16) };
-        let status = unsafe {
-            feo_vk_cross(
-                ptr::from_mut(&mut ctx).cast(),
-                code.cast(),
-                size / 4,
-                exception.as_mut_ptr(),
-            )
-        };
-        match status {
-            1 if ctx.output.count > 0 => {
-                unsafe { out.write(ctx.output) };
-                return 1;
+        // SAFETY: the caller supplies readable bytes until we return. The
+        // C++ compiler copies the aligned words and retains no slice pointer.
+        let bytes = unsafe { slice::from_raw_parts(code.cast::<u8>(), size) };
+        match vk_prepare::prepare(bytes) {
+            Err(Error::Malformed) => b"malformed SPIR-V module",
+            Err(Error::Allocation) => OOM,
+            Ok(words) => {
+                unsafe { ptr::copy_nonoverlapping(key, ctx.key.as_mut_ptr(), 16) };
+                let compiled = unsafe {
+                    feo_vk_cross(
+                        ptr::from_mut(&mut ctx).cast(),
+                        words.as_ptr(),
+                        words.len(),
+                        exception.as_mut_ptr(),
+                    )
+                };
+                if !compiled {
+                    &exception
+                } else if ctx.output.count > 0 {
+                    unsafe { out.write(ctx.output) };
+                    return 1;
+                } else {
+                    ctx.last_error
+                }
             }
-            1 => ctx.last_error,
-            0 => b"malformed SPIR-V module",
-            -1 => OOM,
-            _ => &exception,
         }
     };
     unsafe { vk_spirv_free(&mut ctx.output) };

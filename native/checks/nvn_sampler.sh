@@ -20,7 +20,7 @@ case ${FEO_SANITIZER:-} in
     *) echo 'Use address with FEO_SANITIZER' >&2; exit 2 ;;
 esac
 rustc "$@" --edition 2024 -Ctarget-cpu="$cpu" -Cpanic=abort -Dwarnings -O \
-    --crate-type=staticlib native/nvn_sampler.rs -o "$work/sampler.a"
+    --crate-type=staticlib native/checks/nvn_sampler.rs -o "$work/sampler.a"
 "${CC:-clang}" -mcpu="$cpu" -O2 $san -Wall -Wextra -Werror -Wno-missing-field-initializers \
     -I"$work" -I"$pkg" -I"$pkg/include" -Iengine/dm/host \
     native/checks/nvn_sampler.c "$work/sampler.a" -o "$work/check"

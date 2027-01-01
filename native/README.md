@@ -84,7 +84,7 @@ The keyboard checks cover 1,024 simulated input scenarios and 8,448 encoding cas
 
 The audio renderer checks compare 4,096 work budgets and 1,680 sessions across seven SDK layouts. Movie tests cover 256 ARM64 and 32 ARM32 lifecycles plus 256 AVC flushes that preserve the previous frame until new output arrives. The codec tests check 101 SDK entries and 256 trials per codec. Separate fixtures exercise Vorbis interleaving, packet timing and frame conversion.
 
-The network and Apple TLS checks each run 256 offline scenarios. The JIT tests exercise the service with a mock plugin. Controller and haptics tests simulate 256 Bluetooth sessions and 256 output sessions, including late callbacks. Core Haptics has another 288 mock sequences. Crash tests simulate 256 sessions and six fatal signals. The NVN write tracker checks ring wraparound, alias handling, pool reuse and stalled writers.
+The network and Apple TLS checks each run 256 offline scenarios. The JIT tests exercise the service with a mock plugin. Controller and haptics tests simulate 256 Bluetooth sessions and 256 output sessions, including late callbacks. Core Haptics has another 576 mock sequences, 640 exception trials and 256 adapter trials. Crash tests simulate 256 sessions and six fatal signals. The NVN write tracker checks ring wraparound, alias handling, pool reuse and stalled writers.
 
 To repeat the focused AddressSanitizer checks, install nightly Rust and LLVM 22. The movie and haptics fixtures link instrumented C and Rust code in the same process. Use LLVM Clang for those tests because Apple's Clang and the Rust nightly toolchain on this Mac require different sanitizer runtimes.
 
@@ -161,6 +161,8 @@ The audio renderer owns both ends of its notification event. The client receives
 The offline WebKit test queues a new session, then delivers messages and completion callbacks from the previous page before the main queue can replace it. The Rust host checks the page generation while holding the session lock. All 256 simulated replacements kept the new session intact. The fixture uses mock WebKit objects.
 
 ### Native translator measurements
+
+During the control-flow port, 8,192 synthetic graph constructions matched the pinned translator across 1,236,117 operations. Another 4,096 graphs with 199,879 blocks matched the structured statements, labels and jumps. The instruction comparison checked operand identity, use and assignment links and diagnostics for 75,264 Maxwell words and 1,048,576 Ampere words. These were development comparisons. The installed `ryu_spv_generator` test checks emitted SPIR-V and metadata against the pinned executable.
 
 The installed arm64 translator matched the pinned executable on 384 distinct synthetic Maxwell and Ampere programs, including 64 with double precision arithmetic. A second comparison linked 200 synthetic vertex pairs, checked SPIR-V and reflection and compiled eight Metal variants. The standalone generator test compared and validated 256 compute modules.
 
@@ -259,6 +261,16 @@ On M4 Max, all 14,336 timed pairs matched in output bytes and counts. Each of 32
 These are CPU measurements during a shared build. Dense geometry on Rust 1.100 regressed by about 5%. The benchmark does not measure game frame rate.
 
 ## M4 Max Metal and texture measurements
+
+During the Vulkan port, a local M4 Max comparison used the same optimized SPIRV-Cross library for the pin, [PR #21](https://github.com/mstits/FEONX2APPLE/pull/21) and the new Rust preparation and descriptor code. Each of nine runs rotated call order over 256 inputs per class after four warmups. All three returned identical output. The following CPU medians include copying results and releasing the output. They exclude Metal compilation and rendering.
+
+| Synthetic shader | PR #21 | Rust preparation and descriptor collection |
+| --- | ---: | ---: |
+| Compute | 4.50 µs | 3.12 µs |
+| Two compute entry points | 8.83 µs | 7.25 µs |
+| Dual-source fragment | 98.56 µs | 89.04 µs |
+
+The Metal pass scan had a mixed result. Compared with PR #21, median thread CPU time rose from 1,259 to 1,397 ns per synthetic 128-draw set. In a separate comparison against the original engine, it fell from 1,864 to 1,381 ns. Each comparison used ten alternating pairs of 25,000 sets. Some snapshot workloads also added 0.3–0.6 ns per request. These development measurements came from a shared machine. They do not establish a frame rate.
 
 The Rust command reader walks linked NVN command lists. Scanning several commands per call reduces crossings between Objective-C and Rust. The texture sampler reads selected blocks directly from tiled images. It builds a 512-byte table of column offsets, processes eight samples per iteration and uses narrower strips for widely spaced samples.
 

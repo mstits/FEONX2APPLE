@@ -6,10 +6,14 @@
 //! Based on Spv.Generator, Copyright (c) Ryujinx Team and Contributors.
 //! SPDX-License-Identifier: MIT. See the Ryujinx and Spv.Generator licenses.
 
+// Native parity tests also compile this generator as a standalone cdylib.
+#[path = "spv_hash.rs"]
+mod spv_hash;
+
 use std::{panic::catch_unwind, slice};
 
 const MISSING: u32 = u32::MAX;
-const SECTION_COUNT: usize = 12;
+const SECTION_COUNT: usize = 4;
 const META: usize = 4 + SECTION_COUNT;
 const OP_EXTENSION: u32 = 10;
 const OP_MEMORY_MODEL: u32 = 14;
@@ -45,7 +49,7 @@ impl Output<'_> {
     }
 
     fn emit(&mut self, i: Instruction<'_>) -> Result<()> {
-        let count = 1 + usize::from(i.ty != MISSING) + usize::from(i.id != MISSING) + i.args.len();
+        let count = i.word_count();
         if count > u16::MAX as usize || i.op > u16::MAX.into() {
             return Err(Error::WordCount);
         }
@@ -98,6 +102,103 @@ fn read<'a>(records: &mut &'a [u32]) -> Result<Instruction<'a>> {
     })
 }
 
+// The managed builder records non-function instructions as they arrive.
+// These are the logical layout groups of the pinned Spv.Generator grammar.
+// OpMemoryModel is synthesized after the import group.
+const IMPORT: usize = 0;
+const ENTRY: usize = 1;
+const MODE: usize = 2;
+const DEBUG: usize = 3;
+const ANNOTATION: usize = 4;
+const DECLARATION: usize = 5;
+const GROUPS: usize = DECLARATION + 1;
+
+impl Instruction<'_> {
+    fn group(&self) -> usize {
+        match self.op {
+            11 => IMPORT, // OpExtInstImport
+            15 => ENTRY,  // OpEntryPoint
+            16 => MODE,   // OpExecutionMode
+            2..=8 | 317 | 330 => DEBUG,
+            71..=75 | 332 | 5632 | 5633 => ANNOTATION,
+            _ => DECLARATION,
+        }
+    }
+
+    fn word_count(&self) -> usize {
+        1 + usize::from(self.ty != MISSING) + usize::from(self.id != MISSING) + self.args.len()
+    }
+}
+
+fn module(records: &[u32], out: &mut Output<'_>, bound: u32, memory: &[u32]) -> Result<()> {
+    // Count once to find the final output ranges. Unlike functions this
+    // prefix is small and interleaved. Neither pass copies operand lists.
+    let mut remaining = records;
+    let mut lengths = [0usize; GROUPS];
+    let mut previous = 0;
+    let mut ordered = true;
+    let mut declarations = 0;
+    while !remaining.is_empty() {
+        let i = read(&mut remaining)?;
+        let group = i.group();
+        lengths[group] += i.word_count();
+        if group == DECLARATION {
+            if i.id == 0 || i.id >= bound {
+                return Err(Error::Declaration);
+            }
+            ordered &= previous < i.id;
+            previous = i.id;
+            declarations += 1;
+        }
+    }
+
+    let mut slots = [0; GROUPS];
+    let mut total = 0;
+    for (group, length) in lengths.into_iter().enumerate() {
+        slots[group] = total;
+        total += length;
+        if group == IMPORT {
+            total += 3;
+        }
+    }
+    let data = out.reserve(total)?;
+    Output(&mut data[lengths[IMPORT]..]).plain(OP_MEMORY_MODEL, memory)?;
+
+    // IDs normally increase at insertion time. Only a caller rebinding IDs
+    // after insertion needs the former generator's declaration sort.
+    let mut pending = Vec::new();
+    if !ordered {
+        pending
+            .try_reserve_exact(declarations)
+            .map_err(|_| Error::Allocation)?;
+    }
+    let mut remaining = records;
+    while !remaining.is_empty() {
+        let i = read(&mut remaining)?;
+        let group = i.group();
+        if group == DECLARATION && !ordered {
+            pending.push(i);
+        } else {
+            let at = slots[group];
+            slots[group] += i.word_count();
+            Output(&mut data[at..slots[group]]).emit(i)?;
+        }
+    }
+    if !ordered {
+        pending.sort_unstable_by_key(|i| i.id);
+        let mut dst = Output(&mut data[slots[DECLARATION]..]);
+        previous = 0;
+        for i in pending {
+            if i.id == previous {
+                return Err(Error::Declaration);
+            }
+            previous = i.id;
+            dst.emit(i)?;
+        }
+    }
+    Ok(())
+}
+
 fn generate(batch: &[u32], output: &mut [u32]) -> Result<()> {
     let meta = batch.get(..META).ok_or(Error::Layout)?;
     let mut sections = [&[][..]; SECTION_COUNT];
@@ -109,20 +210,7 @@ fn generate(batch: &[u32], output: &mut [u32]) -> Result<()> {
     if start != batch.len() || meta[1] == 0 {
         return Err(Error::Layout);
     }
-    let [
-        caps,
-        mut extensions,
-        imports,
-        entries,
-        modes,
-        debug,
-        annotations,
-        types,
-        globals,
-        constants,
-        declarations,
-        functions,
-    ] = sections;
+    let [caps, mut extensions, records, functions] = sections;
     let mut out = Output(output);
     out.reserve(5)?
         .copy_from_slice(&[0x0723_0203, meta[0], 0, meta[1], 0]);
@@ -137,36 +225,7 @@ fn generate(batch: &[u32], output: &mut [u32]) -> Result<()> {
         }
         out.plain(OP_EXTENSION, text)?;
     }
-    out.section(imports)?;
-    out.plain(OP_MEMORY_MODEL, &meta[2..4])?;
-    for group in [entries, modes, debug, annotations] {
-        out.section(group)?;
-    }
-
-    // Type, global and constant definitions may reference one another.
-    // Emit in ID order, retaining borrowed operand ranges during the sort.
-    let mut defs = Vec::new();
-    defs.try_reserve_exact((types.len() + globals.len() + constants.len()) / 4)
-        .map_err(|_| Error::Allocation)?;
-    for mut group in [types, globals, constants] {
-        while !group.is_empty() {
-            let i = read(&mut group)?;
-            if i.id == 0 || i.id >= meta[1] {
-                return Err(Error::Declaration);
-            }
-            defs.push(i);
-        }
-    }
-    defs.sort_unstable_by_key(|i| i.id);
-    let mut previous = 0;
-    for i in defs {
-        if i.id == previous {
-            return Err(Error::Declaration);
-        }
-        previous = i.id;
-        out.emit(i)?;
-    }
-    out.section(declarations)?;
+    module(records, &mut out, meta[1], &meta[2..4])?;
     out.section(functions)?;
     if !out.0.is_empty() {
         return Err(Error::Output);
@@ -223,15 +282,9 @@ mod tests {
         let sections: [&[u32]; SECTION_COUNT] = [
             &[1],
             &[1, 0x0063_6261],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[21, MISSING, 1, 2, 32, 0, 28, MISSING, 3, 2, 1, 2],
-            &[],
-            &[43, 1, 2, 1, 4],
-            &[],
+            &[
+                21, MISSING, 1, 2, 32, 0, 28, MISSING, 3, 2, 1, 2, 43, 1, 2, 1, 4,
+            ],
             &[253, MISSING, MISSING, 0],
         ];
         for (index, group) in sections.into_iter().enumerate() {
@@ -277,6 +330,61 @@ mod tests {
         );
     }
 
+    // Independent model of the original managed lists, including IDs
+    // reassigned after insertion. The synthetic argument payloads identify
+    // each record so we can observe stability within each list.
+    #[test]
+    fn interleaved_module_records_follow_logical_layout() {
+        let debug = [2, 3, 4, 5, 6, 7, 8, 317, 330];
+        let annotations = [71, 72, 73, 74, 75, 332, 5632, 5633];
+        for seed in 0..512u32 {
+            let mut input = Vec::new();
+            let mut imports = Vec::new();
+            let mut entries = Vec::new();
+            let mut modes = Vec::new();
+            let mut names = Vec::new();
+            let mut decorations = Vec::new();
+            let mut declarations = Vec::new();
+            let mut next = 1;
+            for j in 0..(seed % 95) {
+                let n = seed * 97 + j;
+                let (op, dst) = match n % 7 {
+                    0 => (11, &mut imports),
+                    1 => (15, &mut entries),
+                    2 => (16, &mut modes),
+                    3 => (debug[n as usize % debug.len()], &mut names),
+                    4 => (
+                        annotations[n as usize % annotations.len()],
+                        &mut decorations,
+                    ),
+                    _ => {
+                        let id = if seed & 1 == 0 { next } else { 96 - next };
+                        next += 1;
+                        input.extend([43, 97, id, 1, n]);
+                        declarations.push([0x4_002b, 97, id, n]);
+                        continue;
+                    }
+                };
+                let len = n % 4 + 1;
+                input.extend([op, MISSING, MISSING, len]);
+                input.extend(n..n + len);
+                dst.push((len + 1) << 16 | op);
+                dst.extend(n..n + len);
+            }
+            declarations.sort_by_key(|item| item[2]);
+            let mut expected = imports;
+            expected.extend([0x3_000e, 0, 1]);
+            expected.extend(entries);
+            expected.extend(modes);
+            expected.extend(names);
+            expected.extend(decorations);
+            expected.extend(declarations.into_iter().flatten());
+            let mut actual = vec![0; expected.len()];
+            module(&input, &mut Output(&mut actual), 98, &[0, 1]).unwrap();
+            assert_eq!(actual, expected, "seed {seed}");
+        }
+    }
+
     #[test]
     fn malformed_lengths_and_declarations_are_rejected() {
         let mut words = [0; 25];
@@ -293,7 +401,7 @@ mod tests {
             assert_eq!(generate(&data, &mut words), Err(Error::Record));
             *data.last_mut().unwrap() = original;
         }
-        let id = data[4 + 8] as usize + 2;
+        let id = data[5] as usize + 12 + 2;
         data[id] = 1;
         assert_eq!(generate(&data, &mut words), Err(Error::Declaration));
         data[id] = 0;

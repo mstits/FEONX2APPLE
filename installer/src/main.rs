@@ -50,14 +50,21 @@ mod fingerprints;
 mod frame_plan;
 mod front;
 mod gl_buffer;
+mod gl_capture;
 mod gl_draw;
+mod gl_egl;
 mod gl_encoder;
 mod gl_fixed;
+mod gl_framebuffer;
+mod gl_lookup;
+mod gl_names;
 mod gl_program;
+mod gl_query;
 mod gl_raster;
 mod gl_sampler;
 mod gl_shader;
 mod gl_state;
+mod gl_texture;
 mod gl_transfer;
 mod gl_uniform;
 mod gl_upload;
@@ -87,6 +94,7 @@ mod nacp_meta;
 mod nup;
 mod nup_label;
 mod nvn_objects;
+mod nvn_runtime;
 mod nvn_state;
 mod profile_guess;
 mod profile_lookup;
@@ -116,13 +124,27 @@ mod ryu_amp_decode;
 mod ryu_ampere;
 mod ryu_ast_optimizer;
 mod ryu_attributes;
+mod ryu_backend;
+mod ryu_basic_blocks;
 mod ryu_bindless;
 mod ryu_branches;
 mod ryu_cohort;
+mod ryu_common;
 mod ryu_decode;
 mod ryu_decode_cfg;
+mod ryu_decode_table;
 mod ryu_decoder;
 mod ryu_direct_cbe;
+mod ryu_emit_amp_alu;
+mod ryu_emit_amp_mem;
+mod ryu_emit_batch;
+mod ryu_emit_compare;
+mod ryu_emit_convert;
+mod ryu_emit_float;
+mod ryu_emit_integer;
+mod ryu_emit_memory;
+mod ryu_emit_move;
+mod ryu_emit_texture;
 mod ryu_fence;
 mod ryu_float_opts;
 mod ryu_float_patterns;
@@ -130,8 +152,10 @@ mod ryu_folding;
 mod ryu_geometry;
 mod ryu_geometry_lower;
 mod ryu_gmem;
+mod ryu_gmem_access;
 mod ryu_gmem_plan;
 mod ryu_goto;
+mod ryu_handle_lower;
 mod ryu_handles;
 mod ryu_header;
 mod ryu_helpers;
@@ -141,25 +165,36 @@ mod ryu_lop3;
 mod ryu_matchers;
 mod ryu_maxwell_fields;
 mod ryu_opcode;
+mod ryu_opt_copy;
 mod ryu_optimizer;
 mod ryu_program;
 mod ryu_ray_control;
+mod ryu_ray_hit;
 mod ryu_registers;
+mod ryu_resource_bindings;
 mod ryu_resource_plan;
 mod ryu_resources;
 mod ryu_sample_mask;
+mod ryu_scopes;
+mod ryu_shader_context;
 mod ryu_simplify;
 mod ryu_spills;
 mod ryu_spirv;
 mod ryu_spirv_types;
 mod ryu_spv_declarations;
 mod ryu_spv_dispatch;
+mod ryu_spv_enums;
+mod ryu_spv_extended;
+mod ryu_spv_grammar;
+mod ryu_spv_hash;
 mod ryu_spv_modes;
+mod ryu_spv_operands;
 mod ryu_spv_ops;
 mod ryu_spv_resources;
 mod ryu_ssa;
 mod ryu_structured;
 mod ryu_tensor;
+mod ryu_tensor_lower;
 mod ryu_texture_lower;
 mod ryu_xmad;
 mod seen_shaders;
@@ -212,20 +247,27 @@ mod tool_probe;
 mod translator;
 mod versions;
 mod vk;
+mod vk_bind;
 mod vk_caps;
 mod vk_cmd;
 mod vk_desc;
+mod vk_draw;
+mod vk_fan;
 mod vk_format;
 mod vk_image;
 mod vk_lookup;
 mod vk_memory;
 mod vk_msl;
+mod vk_pass;
 mod vk_pipeline;
-mod vk_prepare;
 mod vk_record;
+mod vk_replay;
+mod vk_shader;
 mod vk_submit;
 mod vk_swap;
 mod vk_sync;
+mod vk_table;
+mod vk_transfer;
 mod vk_view;
 
 include!("ported.rs");
@@ -293,7 +335,6 @@ fn marker(dir: &Path, name: &str) -> Result<String> {
 }
 const ID: &str = include_str!("../../native/engine-id");
 const PARTS: &[&str] = &[
-    "vk_prepare",
     "exl",
     "pacing",
     "mapping",
@@ -310,6 +351,7 @@ const PARTS: &[&str] = &[
     "kbd_mac",
     "metal_driver",
     "nvn_objects",
+    "nvn_runtime",
     "front",
     "vk",
 ];
@@ -330,7 +372,6 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         }
     }
     match unit {
-        "vk_prepare" => vk_prepare::apply(tree),
         "gl_state" => gl_state::apply(tree),
         "nvn_state" => nvn_state::apply(tree),
         "vk_msl" => vk_msl::apply(tree),
@@ -338,6 +379,7 @@ fn adapt(tree: &Path, unit: &str) -> Result<()> {
         "kbd_mac" => kbd_mac::apply(tree),
         "metal_driver" => metal_driver::apply(tree),
         "nvn_objects" => nvn_objects::apply(tree),
+        "nvn_runtime" => nvn_runtime::apply(tree),
         "front" => front::apply(tree),
         "vk" => vk::apply(tree),
         "dirty" => dirty::apply(tree),

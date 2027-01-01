@@ -108,14 +108,14 @@ pub(crate) struct Member {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct Shader {
-    key: [u8; 17],
+    pub(crate) key: [u8; 17],
     frag: i32,
     depth_output: i32,
     clip: i32,
     ub_slot: i32,
-    ub_size: i32,
-    arg_slot: i32,
-    nargs: i32,
+    pub(crate) ub_size: i32,
+    pub(crate) arg_slot: i32,
+    pub(crate) nargs: i32,
     pub(crate) na: i32,
     pub(crate) nu: i32,
     pub(crate) nt: i32,

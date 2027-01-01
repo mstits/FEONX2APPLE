@@ -26,7 +26,7 @@ sed -n '/^static MTLSamplerAddressMode wrap_of(/,/^}/p
         /^static MTLTextureSwizzleChannels tex_swz(/,/^static void lv_free(/{ /^static void lv_free(/!p; }
         /^static int samp_param(/,/^GL(glSamplerParameteriv,/p
         /^GL(glSamplerParameteriv,/,/^}/ { /^GL(glSamplerParameteriv,/!p; }' "$original" >"$work/original.inc"
-sed -n '/^\/\/ GL sampler selection/,/^static void lv_free(/{ /^static void lv_free(/!p; }
+sed -n '/^\/\/ GL sampler selection/,/^\/\/ GL texture lifetime/{ /^\/\/ GL texture lifetime/!p; }
         /^\/\/ GL sampler parameters and binding/,/^GL(glSamplerParameteriv,/p' "$staged" >"$work/adapter.inc"
 sed -n '/^    for (int i = 0; i < g_nsamp_cache;/,/^    g_nsamp_cache = 0;/p' \
     "$gl/hle_gl_teardown.inc" >"$work/release.inc"

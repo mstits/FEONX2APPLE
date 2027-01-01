@@ -88,7 +88,8 @@ struct Page {
     stamp: u64,
 }
 
-// Only the prefix through pt is needed under the sparse pool lock.
+// The planner uses the prefix through pt. The VM implementation owns the
+// backing and change tracking fields that follow the page table.
 #[repr(C)]
 struct Reservation {
     pool: *const Pool,
@@ -101,7 +102,9 @@ struct Reservation {
     taken: i32,
     registered: i32,
     run: Arg,
-    table: *const *const Page,
+    table: *mut *mut Page,
+    #[cfg(feo_host_msl)]
+    extra: vm::Extra,
 }
 
 const _: () = {
@@ -525,3 +528,7 @@ unsafe extern "C" fn h_nvnMemoryPoolMapVirtual(
         result
     }
 }
+
+#[cfg(feo_host_msl)]
+#[path = "nvn_vm.rs"]
+mod vm;

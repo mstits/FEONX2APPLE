@@ -38,7 +38,7 @@ run() {
     file=$2
     shift 2
     sed -n '/^static void count_ops(/,/^}$/p
-        /^_Static_assert(sizeof(query_write)/,/^    const MTLCounterResultTimestamp .*);$/p
+        /^_Static_assert(sizeof(query_write).*__builtin_offsetof(query_write, kind)/,/^    const MTLCounterResultTimestamp .*);$/p
         /^\/\/ Empty submissions and small buffer-only transfers/,/^VK(vkQueueBindSparse,/p
         /^VK(vkQueueBindSparse,/,/^}$/ { /^VK(vkQueueBindSparse,/!p; }
         /^\/\/ Vulkan queue submission$/,/^VK_RUST(vkQueueBindSparse,/p' "$file" >"$work/queue.inc"

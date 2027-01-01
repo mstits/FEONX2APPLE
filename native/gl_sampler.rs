@@ -125,8 +125,9 @@ unsafe extern "C" fn feo_gl_sampler_param(
 struct Channels([u8; 4]);
 
 #[unsafe(no_mangle)]
-extern "C" fn feo_gl_sampler_swizzle(format: Channels, gl: &[i32; 4]) -> Channels {
-    Channels(gl.map(|c| match c {
+extern "C" fn feo_gl_sampler_swizzle(format: Channels, gl: &[i32; 4]) -> u32 {
+    // Clang returns this four-byte Metal aggregate in w0. Use the exact scalar width.
+    u32::from_ne_bytes(gl.map(|c| match c {
         0x1903..=0x1906 => format.0[(c - 0x1903) as usize],
         1 => 1,
         _ => 0,
