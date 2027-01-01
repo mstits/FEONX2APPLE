@@ -977,13 +977,13 @@ unsafe fn link_pool(id: i32) {
             return;
         }
         let key = (&raw const r.desc.pool).cast();
-        let head = nvn_hm_get(s.pool_index, key) as usize as i32;
+        // Insertion returns the old chain head. Pool readers share g_rmu.
+        let head = nvn_hm_put(s.pool_index, key, (id + 1) as usize as Object) as usize as i32;
         r.pool_prev = 0;
         r.pool_next = head;
         if head != 0 {
             (*texture(head - 1)).pool_prev = id + 1
         }
-        nvn_hm_put(s.pool_index, key, (id + 1) as usize as Object);
         r.in_pool = 1;
     }
 }
@@ -1179,13 +1179,14 @@ unsafe fn register(id: i32, t: *const Descriptor, v: *const View, bump: bool) ->
             if live && (*t).serial != 0 {
                 (*r).retired = i32::from(own_tex_live((*t).serial) == 0);
                 let key = (&raw const (*t).serial).cast();
-                let head = nvn_hm_get(s.serial_index, key) as usize as i32;
+                // Publish both links before any serial-only reader can see the new head.
+                os_unfair_lock_lock(s.serial_lock);
+                let head =
+                    nvn_hm_put(s.serial_index, key, (id + 1) as usize as Object) as usize as i32;
                 (*r).next = head;
                 if head != 0 {
                     (*texture(head - 1)).prev = id + 1
                 }
-                os_unfair_lock_lock(s.serial_lock);
-                nvn_hm_put(s.serial_index, key, (id + 1) as usize as Object);
                 os_unfair_lock_unlock(s.serial_lock);
             }
         }
