@@ -137,6 +137,10 @@ impl Map {
     // the existing slot or the end of the probe chain for a new key.
     #[inline]
     unsafe fn probe(&self, key: *const u8) -> usize {
+        // Serial numbers, pool pointers and spatial cells use one word.
+        if self.klen == 8 {
+            return unsafe { self.probe_words::<1>(key) };
+        }
         let len = self.klen as usize;
         let mask = self.cap as usize - 1;
         let mut slot = unsafe { key_hash(key, len) } as usize & mask;
@@ -160,7 +164,7 @@ impl Map {
     // Common serial and resource keys fit entirely in registers. Keep them
     // loaded across collisions and avoid variable-length memcmp per probe.
     #[inline(always)]
-    unsafe fn get_words<const N: usize>(&self, key: *const u8) -> Value {
+    unsafe fn probe_words<const N: usize>(&self, key: *const u8) -> usize {
         let words: [u64; N] =
             core::array::from_fn(|i| unsafe { key.cast::<u64>().add(i).read_unaligned() });
         let hash = words.into_iter().fold(SEED ^ (N * 8) as u64, mix);
@@ -172,10 +176,15 @@ impl Map {
             if value.is_null()
                 || (0..N).all(|i| unsafe { stored.add(i).read_unaligned() == words[i] })
             {
-                return value;
+                return slot;
             }
             slot = (slot + 1) & mask;
         }
+    }
+
+    #[inline(always)]
+    unsafe fn get_words<const N: usize>(&self, key: *const u8) -> Value {
+        unsafe { self.vals.add(self.probe_words::<N>(key)).read() }
     }
 
     unsafe fn insert(&mut self, key: *const u8, value: Value) -> Value {
