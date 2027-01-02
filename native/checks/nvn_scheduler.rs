@@ -636,6 +636,22 @@ extern "C" fn fixture_run(only_rt: i32) {
         let expected = run_case(trial, true);
         let actual = run_case(trial, false);
         assert_eq!(expected, actual, "scheduler trial {trial}");
+        unsafe {
+            let s = &feo_nvn_scheduler;
+            for slot in [s.start, s.wait, s.drain, s.drain_late] {
+                *slot = u64::from(trial) + 1;
+            }
+            (*s.screen_at).store(SECOND, SeqCst);
+            let seq = (*s.settle_seq).load(SeqCst);
+            restart_frame_step();
+            unlocked(s.acq_mu);
+            assert_eq!(DRIVER.take().locks, 1);
+            assert_eq!((*s.settle_seq).load(SeqCst), seq.wrapping_add(1));
+            assert_eq!((*s.screen_at).load(SeqCst), 0);
+            for slot in [s.start, s.wait, s.drain, s.drain_late] {
+                assert_eq!(*slot, 0);
+            }
+        }
     }
     println!(
         "NVN scheduler matched 2,048 suspension cycles, 2,048 display pacing cases and 4,096 deferred waits"

@@ -75,7 +75,8 @@ Boolean CFPreferencesAppSynchronize(CFStringRef domain) {
 @end
 enum { NSControlStateValueOn = 1, NSControlStateValueOff = 0 };
 @interface NSMenuItem : NSObject
-@property(copy) NSString *title, *subtitle, *toolTip;
+@property(copy) NSString *title, *subtitle, *toolTip, *keyEquivalent;
+@property NSUInteger keyEquivalentModifierMask;
 @property(weak) id target;
 @property(strong) NSMenu *submenu;
 @property SEL action;
@@ -146,6 +147,47 @@ void dm_mac_l10n_apply(NSMenu *bar) {
 #include "reference.inc"
 #else
 extern void dm_mac_menu_finalize(NSMenu *bar);
+
+// Keep the reference comparison on the unsupported path. Only the Rust
+// menu offers the additional session setting when the host supports it.
+static int cap = -1;
+int fixture_frame_cap(bool toggle) {
+    if (toggle && cap >= 0) cap ^= 1;
+    return cap;
+}
+
+static void check_cap(NSMenu *settings, int i) {
+    NSString *title = dm_mac_menu_str("settings.hostFPSCap", @"Host FPS cap");
+    NSString *hint = dm_mac_menu_str("settings.sessionOnly", @"For this session only");
+    assert(![settings itemWithTitle:title]);
+    cap = i & 1;
+    [settings.delegate menuNeedsUpdate:settings];
+    NSMenuItem *item = [settings itemWithTitle:title];
+    assert(settings.items.count == 8 && item == settings.items[3]);
+    assert(item.enabled && item.target == settings.delegate && item.state == cap);
+    assert(item.action == NSSelectorFromString(@"toggleHostFPSCap:"));
+    assert([item.keyEquivalent isEqual:@"L"]);
+    assert(item.keyEquivalentModifierMask == ((1u << 17) | (1u << 20)));
+    assert([(i % 4 == 1 ? item.toolTip : item.subtitle) isEqual:hint]);
+    int fps = g_fps_on;
+    // Vary repeated shortcut presses and stale checkmarks. The backend's
+    // new state must reach the sender before the menu is next opened.
+    if (i & 2) cap ^= 1;
+    for (int j = 0; j < 1 + (i >> 2) % 4; j++) {
+        int next = !cap;
+        ((void (*)(id, SEL, id))objc_msgSend)(item.target, item.action, item);
+        assert(cap == next && item.state == next && g_fps_on == fps);
+    }
+    [settings.delegate menuNeedsUpdate:settings];
+    item = [settings itemWithTitle:title];
+    assert(item && item.state == cap);
+    int last = cap;
+    cap = -1;
+    ((void (*)(id, SEL, id))objc_msgSend)(item.target, item.action, item);
+    assert(cap == -1 && item.state == last);
+    [settings.delegate menuNeedsUpdate:settings];
+    assert(settings.items.count == 7 && ![settings itemWithTitle:title]);
+}
 #endif
 
 static void dump(NSMenu *menu, id delegate) {
@@ -212,6 +254,9 @@ static void run(int i) {
     }
     [settings.delegate menuNeedsUpdate:settings];
     dump(settings, delegate);
+#ifndef REFERENCE
+    check_cap(settings, i);
+#endif
     printf("end %d %d %d %d %d\n", opmode, g_fps_on, g_hud_on, rumble, muted);
 }
 

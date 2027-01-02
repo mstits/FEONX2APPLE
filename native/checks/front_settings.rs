@@ -33,6 +33,26 @@ mod front_hud {
     }
 }
 
+mod frame_cap {
+    unsafe extern "C" {
+        fn fixture_frame_cap(toggle: bool) -> i32;
+    }
+    pub(crate) fn status() -> Option<bool> {
+        read(false)
+    }
+    pub(crate) fn toggle() -> Option<bool> {
+        read(true)
+    }
+    fn read(toggle: bool) -> Option<bool> {
+        match unsafe { fixture_frame_cap(toggle) } {
+            -1 => None,
+            0 => Some(false),
+            1 => Some(true),
+            _ => unreachable!(),
+        }
+    }
+}
+
 mod mac_l10n {
     use crate::metal_library::Id;
     use std::ffi::c_char;

@@ -163,6 +163,15 @@ int hidpad_available(IOHIDDeviceRef);
 int hidpad_player(hid_pad *);
 int jc1pad_player(jc1_pad *);
 void hidpad_motion(hid_pad *,const float *,const float *,uint64_t);
+size_t controller_panel_count(void);
+void *controller_panel_pad(size_t,const char **,const char **,int *,int *,int *,int *);
+static void check_panel_pad(size_t index,const char *expected,int assigned){
+    const char *name=NULL,*model=NULL;
+    int player=-2,map[24],pads[2],gyro;
+    assert(controller_panel_pad(index,&name,&model,&player,map,pads,&gyro));
+    assert(name && !strcmp(name,expected) && model);
+    assert(assigned ? player>=0 : player==-1);
+}
 #endif
 
 @interface Button:NSObject
@@ -250,8 +259,15 @@ static void session(int i){
     assert(c.elementValueDidChangeHandler && c.queue==dispatch_get_main_queue());
     c.buttons[GCInputButtonA].value=1;c.lastEventTimestamp=5;c.elementValueDidChangeHandler(c,nil);
     assert(!front_controllers_connected_count());
+#ifndef REFERENCE
+    assert(controller_panel_count()==1);
+    check_panel_pad(0,"Synthetic",0);
+#endif
     c.lastEventTimestamp=6;c.elementValueDidChangeHandler(c,nil);
     assert(front_controllers_connected_count()==1);
+#ifndef REFERENCE
+    check_panel_pad(0,"Synthetic",1);
+#endif
     c.motion.hasGravityAndUserAcceleration=i&1;
     for(int t=0;t<5;t++){
         c.motion.rotationRate=(GCRotationRate){1,2,t==0?NAN:t<3?3:t};
@@ -263,6 +279,11 @@ static void session(int i){
     gip_pad g={.name="Synthetic GIP"};
     Side right={1};jc1_pad j={.name="Synthetic Joy",.side={NULL,&right}};
     g_jc1_pads=&j;hidpad_attach(&h);gippad_attach(&g);jc1pad_attach(&j);
+#ifndef REFERENCE
+    assert(controller_panel_count()==4);
+    check_panel_pad(1,"Synthetic HID",hidpad_player(&h)>=0);
+    check_panel_pad(3,"Synthetic Joy",jc1pad_player(&j)>=0);
+#endif
     s2_pad s={.name="Synthetic Switch"};
     s.st.pro.have=1;s.st.pro.r.lx=s.st.pro.r.ly=s.st.pro.r.rx=s.st.pro.r.ry=2048;switch_pads=&s;
     assert(front.attach(&s));
@@ -311,6 +332,9 @@ static void session(int i){
     listed=@[];
     [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidDisconnectNotification object:c];
     assert(!c.elementValueDidChangeHandler && !front_controllers_connected_count());
+#ifndef REFERENCE
+    assert(!controller_panel_count());
+#endif
     on_remove(NULL,0,NULL,hid);sample(c);
 }
 int main(int argc,char **argv){

@@ -6,7 +6,10 @@
 use core::{
     ffi::{c_char, c_void},
     ptr,
-    sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed},
+    sync::atomic::{
+        AtomicI32, AtomicU32,
+        Ordering::{Relaxed, Release},
+    },
 };
 use std::sync::OnceLock;
 
@@ -33,6 +36,7 @@ unsafe extern "C" {
     fn feo_nvn_pc_fstep_t120() -> i32;
     fn feo_nvn_pc_fstep_tick(window: Ptr, cap: i32);
     fn feo_nvn_pc_present_cfg(window: Ptr);
+    fn feo_nvn_restart_step(window: Ptr) -> *const AtomicI32;
 
     fn getenv(name: Text) -> *mut c_char;
     fn atoi(text: Text) -> i32;
@@ -48,6 +52,33 @@ unsafe extern "C" {
 unsafe fn target(page: *mut u8) -> f32 {
     let bits = unsafe { AtomicU32::from_ptr(page.cast()).load(Relaxed) };
     f32::from_bits(bits)
+}
+
+// Only the presenting thread consumes menu requests. The loader validates
+// these aligned words and keeps the page mapped until all guests stop.
+// +0x24 (the game's override), +0x30 (elapsed units) and +0x38 (the
+// stub's unit for the entire run) remain owned by the game and loader.
+#[cold]
+unsafe fn change_target(window: Ptr, page: *mut u8, rate: u32) {
+    unsafe {
+        let ticks = AtomicU32::from_ptr(page.add(0x38).cast()).load(Relaxed) == 120;
+        if !matches!(rate, 0 | 30 | 40 | 60)
+            || (rate == 40 && !ticks)
+            || target(page) == rate as f32
+        {
+            return;
+        }
+        let clock = feo_nvn_restart_step(window);
+        crate::nvn_scheduler::restart_frame_step();
+        // Zero is the stubs' undecided step until the first fresh tick.
+        AtomicU32::from_ptr(page.add(0x20).cast()).store(0, Relaxed);
+        if !clock.is_null() {
+            // Uncapped game intervals always use 60 Hz vsyncs. An explicit
+            // DM_PRESENT_HZ (including zero) remains in effect in both modes.
+            (*clock).store(if ticks && rate != 0 { 120 } else { 60 }, Relaxed);
+        }
+        AtomicU32::from_ptr(page.cast()).store((rate as f32).to_bits(), Release);
+    }
 }
 
 #[cold]
@@ -186,6 +217,9 @@ pub(crate) unsafe fn begin(window: Ptr, presents: u64) {
         let sequence = feo_nvn_pc_movie_next();
         let page = dm_fps_state;
         let rate = if !page.is_null() {
+            if let Some(rate) = crate::frame_cap::pending() {
+                change_target(window, page, rate);
+            }
             target(page) as i32
         } else if feo_nvn_pc_fps_high() != 0 {
             120

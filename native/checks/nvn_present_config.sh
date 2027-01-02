@@ -29,6 +29,8 @@ awk '
 # Compile the same thin accessors used in the installed translation unit.
 awk '/^(uint64_t|int|void) feo_nvn_pc_/ {print; ++n} END {if (n != 9) exit 1}' \
     installer/src/nvn_objects.rs > "$work/accessors.inc"
+sed -n '/^_Atomic int \*feo_nvn_restart_step(/,/^}/p' \
+    installer/src/nvn_runtime.rs >> "$work/accessors.inc"
 
 set --
 case ${FEO_SANITIZER:-} in
@@ -48,4 +50,4 @@ while [ "$round" -lt 256 ]; do
     "$work/check" "$round"
     round=$((round + 1))
 done
-echo 'NVN present configuration matched 256 diagnostic settings and 16,384 synthetic presents'
+echo 'NVN present configuration matched 256 diagnostic settings and 16,384 synthetic presents. Verified 1,024 live cap switches.'

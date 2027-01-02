@@ -101,6 +101,20 @@ static int g_rt_stall_inited;
 #endif
 "#;
 
+// Only fstep_tick and the presenting thread's mode switch touch the
+// controller histories. Keep the layout of those private C records opaque.
+const FRAME_STEP: &str = r#"
+_Atomic int *feo_nvn_restart_step(win_t *window) {
+    memset(&g_fs, 0, sizeof g_fs);
+    memset(&g_fg, 0, sizeof g_fg);
+    memset(&g_fscr, 0, sizeof g_fscr);
+    atomic_store(&g_fs_k, 0);
+    if (atomic_exchange(&g_fs_fine, 0)) mtl_set_fstep_fine(0);
+    window->pace = 0;
+    return atomic_load(&feo_auto_hz) ? &g_hz : NULL;
+}
+"#;
+
 // These tables share existing host-owned storage and locks with replay.
 const SHARED: &str = r#"
 _Static_assert(sizeof(struct vpool) == 144 && offsetof(struct vpool, pt) == 72 && offsetof(struct vpool, sh) == 120, "NVN VM reservation ABI");
@@ -466,6 +480,47 @@ pub fn apply(tree: &Path) -> Result<()> {
     ] {
         replace(&mut code, first, after, replacement)?;
     }
+    // Acquisition and the display link also read the clock. Publish rate
+    // changes atomically and distinguish an explicit clock (even 0) from
+    // the default that follows the frame-step unit. Until present_cfg has
+    // run, leave its sentinel alone so the interval mode is still read.
+    for (first, after, replacement) in [
+        (
+            "static int g_hz = -1, g_display_mode;",
+            "\n",
+            "static _Atomic int g_hz = -1, g_display_mode, feo_auto_hz;",
+        ),
+        (
+            "    const int *hz;\n    uint8_t *holds;",
+            "\n    uint8_t *holds;",
+            "    const _Atomic int *hz;",
+        ),
+        (
+            "g_hz = hz; g_display_mode = display_mode;",
+            " }",
+            "feo_auto_hz = 0; g_hz = hz; g_display_mode = display_mode;",
+        ),
+        (
+            "g_hz = e ? atoi(e) : fstep_hz();",
+            "\n",
+            "feo_auto_hz = !e; g_hz = e ? atoi(e) : fstep_hz();",
+        ),
+        // A new controller also starts a fresh time sample and speed log.
+        // The guest's cumulative step counter keeps running.
+        (
+            "    uint64_t span = prev && st > prev",
+            "uint64_t span = prev && st > prev",
+            "    if (!g_fs.k) { prev = t0 = v0 = fixed_sum = drain_before = drain_n = drain_cut = 0; memset(held, 0, sizeof held); }\n    ",
+        ),
+        (
+            "    if (settled) screen_since = pres;",
+            "\n",
+            "    if (settled || !g_fs.k) screen_since = pres;",
+        ),
+    ] {
+        replace(&mut code, first, after, replacement)?;
+    }
+    code.push_str(FRAME_STEP);
     code.push_str(SHARED);
     fs::write(end, cleanup)?;
     Ok(fs::write(path, code)?)

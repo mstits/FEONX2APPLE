@@ -37,22 +37,49 @@ struct Panel {
     cache: Retained<NSButton>,
     hud: Retained<NSButton>,
     mute: Retained<NSButton>,
+    host_cap: Retained<NSButton>,
 }
 impl Panel {
+    fn play_options(&self) -> jobs::PlayOptions {
+        jobs::PlayOptions {
+            hud: self.hud.state() == 1,
+            mute: self.mute.state() == 1,
+            host_cap: self.host_cap.state() == 1,
+        }
+    }
+
     fn smoke_test(&self) {
-        for _ in 0..200 {
+        assert!(self.play_options().host_cap);
+        for enabled in [false, true] {
+            // The live main-thread checkbox targets this window's delegate.
+            unsafe { self.host_cap.performClick(None) };
+            assert_eq!(self.play_options().host_cap, enabled);
+            let status = self.status.stringValue().to_string();
+            assert!(status.starts_with(if enabled {
+                "Host cap on"
+            } else {
+                "Host cap off"
+            }));
+        }
+        for index in 0..200 {
+            self.host_cap.setState(index % 2);
             self.activity(Activity::Building);
+            assert!(!self.host_cap.isEnabled());
             assert!(!self.play.isEnabled() && self.cancel.isEnabled() && !self.cache.isEnabled());
             assert_eq!(self.build.title().to_string(), "Building…");
             self.activity(Activity::Watching);
+            assert!(!self.host_cap.isEnabled());
             assert!(!self.cancel.isEnabled() && !self.build.isEnabled());
             assert_eq!(
                 self.window.title().to_string(),
                 "FEONX2APPLE — Build in progress"
             );
             self.activity(Activity::Playing);
+            assert!(!self.host_cap.isEnabled());
             assert!(!self.cancel.isEnabled() && !self.play.isEnabled());
             self.activity(Activity::Idle);
+            assert!(self.host_cap.isEnabled());
+            assert_eq!(self.play_options().host_cap, index % 2 == 1);
             assert_eq!(self.build.title().to_string(), "Build from NUP or Folder…");
             assert_eq!(self.window.title().to_string(), "FEONX2APPLE");
             assert!(self.build.isEnabled() && self.bake.state() == 1);
@@ -82,6 +109,7 @@ impl Panel {
             &self.cache,
             &self.hud,
             &self.mute,
+            &self.host_cap,
         ] {
             button.setEnabled(activity == Activity::Idle)
         }
@@ -130,6 +158,14 @@ define_class!(
  fn build(&self,_:&NSButton){self.choose(true)}
  #[unsafe(method(play:))]
  fn play(&self,_:&NSButton){self.choose(false)}
+ #[unsafe(method(capChanged:))]
+ fn cap_changed(&self,sender:&NSButton){
+     self.panel().message(if sender.state()==1 {
+         "Host cap on. Next launch uses the configured frame rate."
+     }else{
+         "Host cap off. Next launch uses the game's own timing, which may be slower."
+     })
+ }
  #[unsafe(method(refresh:))]
  fn refresh(&self,_:&NSButton){self.panel().devices.setStringValue(&NSString::from_str(&hardware::summary()))}
  #[unsafe(method(games:))]
@@ -293,7 +329,7 @@ impl Delegate {
                 keep_cache: p.cache.state() == 1,
             }
         } else {
-            jobs::Job::Play(path, p.hud.state() == 1, p.mute.state() == 1)
+            jobs::Job::Play(path, p.play_options())
         };
         match job.start() {
             Err(e) => p.message(&e.to_string()),
@@ -329,7 +365,7 @@ impl Delegate {
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(m),
-                rect(0., 0., 590., 405.),
+                rect(0., 0., 590., 427.),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
                     | NSWindowStyleMask::Miniaturizable,
@@ -371,9 +407,9 @@ impl Delegate {
             view.addSubview(&b);
             b
         };
-        label("FEONX2APPLE", 341., 40., 29., true);
-        let devices = label(&hardware::summary(), 285., 48., 14., false);
-        button("Refresh", 453., 340., 110., Some(sel!(refresh:)));
+        label("FEONX2APPLE", 363., 40., 29., true);
+        let devices = label(&hardware::summary(), 282., 73., 14., false);
+        button("Refresh", 453., 362., 110., Some(sel!(refresh:)));
         label("Build for this Mac", 243., 26., 17., true);
         let bake = button("Precompile Metal pipelines", 26., 209., 303., None);
         bake.setState(1);
@@ -387,9 +423,21 @@ impl Delegate {
             Some(sel!(build:)),
         );
         label("Play a Mac build", 157., 26., 17., true);
-        let hud = button("Metal HUD", 26., 123., 132., None);
-        let mute = button("Mute audio", 170., 123., 132., None);
-        let play = button("Play…", 378., 124., 186., Some(sel!(play:)));
+        let hud = button("Metal HUD", 26., 123., 116., None);
+        let mute = button("Mute audio", 145., 123., 116., None);
+        // capChanged: takes the sending checkbox and runs on the main thread.
+        let host_cap = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                ns_string!("Host FPS cap"),
+                Some(self),
+                Some(sel!(capChanged:)),
+                m,
+            )
+        };
+        host_cap.setFrame(rect(270., 123., 132., 32.));
+        host_cap.setState(1);
+        view.addSubview(&host_cap);
+        let play = button("Play…", 410., 124., 154., Some(sel!(play:)));
         let status = label(
             "Ready. Build only from files you own and trust.",
             61.,
@@ -412,6 +460,7 @@ impl Delegate {
             cache,
             hud,
             mute,
+            host_cap,
         });
         let window = &self.panel().window;
         window.center();

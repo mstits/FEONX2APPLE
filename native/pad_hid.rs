@@ -50,6 +50,9 @@ unsafe extern "C" {
     fn strtoul(s: Text, end: *mut *mut c_char, base: i32) -> u64;
     fn atexit(f: extern "C" fn()) -> i32;
     fn objc_retain(o: Id) -> Id;
+    static GCProductCategoryDualSense: Id;
+    static GCProductCategoryDualShock4: Id;
+    static GCProductCategoryXboxOne: Id;
     static kCFBooleanTrue: Object;
     static kCFRunLoopCommonModes: Object;
     fn CFRunLoopGetMain() -> Id;
@@ -300,10 +303,11 @@ fn collection(e: Id) -> u8 {
     }
     f
 }
-fn describe(hid: Id, model: (i32, i32)) -> (Elements, u8, bool) {
+fn describe(hid: Id, model: (i32, i32)) -> (Elements, u8, bool, bool) {
     let mut has = [false; 8];
     let mut nin = 0;
     let mut composite = false;
+    let mut buttons = false;
     let elements = Owned(unsafe { IOHIDDeviceCopyMatchingElements(hid, null(), 0) });
     for e in items(elements.0) {
         if collection(e) & 3 == 2 {
@@ -311,18 +315,16 @@ fn describe(hid: Id, model: (i32, i32)) -> (Elements, u8, bool) {
             continue;
         }
         let page = unsafe { IOHIDElementGetUsagePage(e) };
+        let kind = unsafe { IOHIDElementGetType(e) };
+        if page == 9 && matches!(kind, 1 | 2) {
+            buttons |= matches!(unsafe { IOHIDElementGetUsage(e) }, 1..=32)
+        }
         if unsafe { IOHIDElementIsRelative(e) } == 0
             && let Some(a) = axis(page, unsafe { IOHIDElementGetUsage(e) })
         {
             has[a] = true
         }
-        nin |= match unsafe {
-            (
-                IOHIDElementGetType(e) == 129,
-                IOHIDElementGetReportID(e),
-                page,
-            )
-        } {
+        nin |= match (kind == 129, unsafe { IOHIDElementGetReportID(e) }, page) {
             (true, 1, _) => 8,
             (true, 0x10, _) => 16,
             (false, 0x3f, 9) => 1,
@@ -343,7 +345,7 @@ fn describe(hid: Id, model: (i32, i32)) -> (Elements, u8, bool) {
             mapped[layout.remap(a)] = true
         }
     }
-    (Elements::new(layout, mapped), nin, composite)
+    (Elements::new(layout, mapped), nin, composite, buttons)
 }
 
 fn mapped(bits: u32, from: &[u8]) -> u64 {
@@ -536,9 +538,6 @@ fn equal(s: Id, name: &CStr) -> bool {
     let p = unsafe { send!(s,c"UTF8String";Text) };
     !p.is_null() && unsafe { CStr::from_ptr(p) } == name
 }
-fn listed(name: &CStr) -> bool {
-    controllers().any(|c| has_pad(c) && equal(unsafe { send!(c,c"vendorName";Id) }, name))
-}
 fn property(hid: Id, key: &CStr) -> Id {
     unsafe { IOHIDDeviceGetProperty(hid, ns(key)).cast_mut() }
 }
@@ -641,12 +640,22 @@ struct Decoder {
     steam: Steam,
     ds: DualShock,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum GcHint {
+    Unsupported,
+    Native,
+    ByName,
+    ByNameOrCategory(Id),
+}
+fn native(vid: i32) -> bool {
+    matches!(vid, 0x045e | 0x054c | 0x057e)
+}
 struct Pad {
     hid: Id,
     model: (i32, i32),
     name: CString,
     nin: u8,
-    hint: bool,
+    hint: GcHint,
     auto: bool,
     bluetooth: bool,
     route: Cell<Route>,
@@ -678,16 +687,42 @@ struct Pad {
 impl Pad {
     fn new(hid: Id, model: (i32, i32), name: CString) -> Self {
         let special = matches!(model, DS3 | (STEAM, WIRED | RECEIVER | BLE));
-        let (elements, nin, other) = if special {
+        let (elements, nin, other, buttons) = if special {
             Default::default()
         } else {
             describe(hid, model)
         };
         let virt = number(hid, c"HIDVirtualDevice") != 0;
         let auto = if virt { !other } else { model == PRO };
-        let hint =
-            !special && unsafe { send!(class(c"GCController"),c"supportsHIDDevice:",Id=>hid;bool) };
-        let bluetooth = equal(property(hid, c"Transport"), c"Bluetooth");
+        let transport = property(hid, c"Transport");
+        let bluetooth = equal(transport, c"Bluetooth");
+        let hint = if special
+            || !unsafe { send!(class(c"GCController"),c"supportsHIDDevice:",Id=>hid;bool) }
+        {
+            GcHint::Unsupported
+        } else if virt || !native(model.0) {
+            GcHint::ByName
+        } else if buttons
+            && !other
+            && nin & 1 == 0
+            && (bluetooth || equal(transport, c"BluetoothLowEnergy") || equal(transport, c"USB"))
+        {
+            // A physical pad can have a different HID product and GC name.
+            // Only try HID when the profile can also be identified by category.
+            // Keep Joy-Con pairs and the Pro Controller's report reader intact.
+            match model {
+                (0x045e, _) => GcHint::ByNameOrCategory(unsafe { GCProductCategoryXboxOne }),
+                (0x054c, 0x05c4 | 0x09cc | 0x0ba0) => {
+                    GcHint::ByNameOrCategory(unsafe { GCProductCategoryDualShock4 })
+                }
+                (0x054c, 0x0ce6 | 0x0df2) => {
+                    GcHint::ByNameOrCategory(unsafe { GCProductCategoryDualSense })
+                }
+                _ => GcHint::Native,
+            }
+        } else {
+            GcHint::Native
+        };
         Self {
             hid: unsafe { CFRetain(hid).cast_mut() },
             model,
@@ -740,11 +775,8 @@ impl Pad {
     fn steam(&self) -> bool {
         matches!(self.model, (STEAM, WIRED | RECEIVER | BLE))
     }
-    fn native(&self) -> bool {
-        matches!(self.model.0, 0x45e | 0x54c | 0x57e)
-    }
     fn eligible(&self) -> bool {
-        !self.steam() && (self.model == PRO || !self.native())
+        !self.steam() && (self.model == PRO || !native(self.model.0))
     }
     fn active_pro(&self) -> bool {
         self.model == PRO && self.special()
@@ -1101,6 +1133,14 @@ fn gc_seen(c: Id) -> bool {
     })
 }
 impl Pad {
+    fn name_or_category(&self, c: Id) -> bool {
+        equal(unsafe { send!(c,c"vendorName";Id) }, &self.name)
+            || matches!(self.hint, GcHint::ByNameOrCategory(category)
+                if unsafe { send!(send!(c,c"productCategory";Id),c"isEqualToString:",Id=>category;bool) })
+    }
+    fn listed(&self) -> bool {
+        controllers().any(|c| has_pad(c) && self.name_or_category(c))
+    }
     fn matches(&self, c: Id) -> bool {
         has_pad(c)
             && if self.model == PRO {
@@ -1109,7 +1149,7 @@ impl Pad {
                     c"Switch Pro Controller",
                 )
             } else {
-                equal(unsafe { send!(c,c"vendorName";Id) }, &self.name)
+                self.name_or_category(c)
             }
     }
     fn unique(&self) -> Option<Id> {
@@ -1360,7 +1400,7 @@ pub(crate) unsafe extern "C" fn hidpad_gc_connected(c: Id) {
         {
             continue;
         }
-        if p.hint && !p.twin.get() && p.matches(c) {
+        if p.hint != GcHint::Unsupported && !p.twin.get() && p.matches(c) {
             p.move_to(Removed);
             unsafe { hidpad_detach(p.id()) };
             p.keep();
@@ -1724,7 +1764,7 @@ fn steam_held(hid: Id) -> bool {
         held
     }
 }
-fn steam_ignored(pid: i32) -> bool {
+fn steam_ignored((vid, pid): (i32, i32)) -> bool {
     let Some(list) = env("SDL_GAMECONTROLLER_IGNORE_DEVICES") else {
         return false;
     };
@@ -1732,7 +1772,7 @@ fn steam_ignored(pid: i32) -> bool {
         let mut end = null_mut();
         // strtoul stops at a comma, slash or the list's NUL terminator.
         unsafe {
-            if strtoul(part.as_ptr().cast(), &mut end, 16) as i32 == STEAM
+            if strtoul(part.as_ptr().cast(), &mut end, 16) as i32 == vid
                 && *end == b'/' as c_char
                 && strtoul(end.add(1), null_mut(), 16) as i32 == pid
             {
@@ -1809,7 +1849,7 @@ impl Pad {
         unsafe { hidpad_read(self.id()) }
     }
     fn find_steam(self: &Rc<Self>) {
-        if steam_ignored(self.model.1) {
+        if steam_ignored(self.model) {
             note!("Steam Input is providing the Steam Controller as a virtual gamepad");
             return;
         }
@@ -2004,11 +2044,11 @@ unsafe extern "C" fn found(_: Id, status: i32, _: Id, hid: Id) {
         }
         return;
     }
-    if !p.hint {
+    if p.hint == GcHint::Unsupported {
         p.use_pad();
         return;
     }
-    if (p.native() && number(hid, c"HIDVirtualDevice") == 0) || listed(&p.name) {
+    if p.hint == GcHint::Native || p.listed() {
         p.keep();
         changed();
         return;
@@ -2016,11 +2056,15 @@ unsafe extern "C" fn found(_: Id, status: i32, _: Id, hid: Id) {
     p.move_to(Waiting);
     p.later(Waiting, 2 * SECOND, |p| {
         p.move_to(Removed);
-        if listed(&p.name) {
+        if p.listed() {
             p.keep();
             changed()
         } else if !p.available() {
             defer(p.hid)
+        } else if matches!(p.hint, GcHint::ByNameOrCategory(_))
+            && (steam_ignored(p.model) || steam_held(p.hid))
+        {
+            note!("[hid] Leaving '{}' to Steam Input", p.label())
         } else {
             note!(
                 "[hid] '{}': GameController has not listed this device after 2 s. Reading as HID",

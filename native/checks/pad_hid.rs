@@ -527,6 +527,27 @@ struct Haptics {
     motor: [[f32; 4]; 2],
 }
 
+#[cfg(rust)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PhysicalCase {
+    Absent,
+    NoGamepad,
+    ListedAlias,
+    PromptAlias,
+    ListedName,
+    Unrelated,
+    Deferred,
+    Denied,
+    Keyboard,
+    Mouse,
+    Unplugged,
+    SteamOwned,
+    Synthetic,
+    OutputOnly,
+    VirtualTransport,
+    VirtualPad,
+}
+
 struct Trials(u32);
 impl Trials {
     fn next(&mut self) -> u32 {
@@ -804,6 +825,165 @@ impl Trials {
         }
         advance(4000);
     }
+    // The pin leaves physical Microsoft and Sony devices to GameController
+    // unconditionally. Test the Rust fallback separately from the paired traces.
+    #[cfg(rust)]
+    fn physical(&mut self) {
+        unsafe { g_supports = true }
+        for (vid, pid, category) in [
+            (0x045e, 0x028e, c"Synthetic Xbox"),
+            (0x045e, 0x0b12, c"Synthetic Xbox"),
+            (0x054c, 0x09cc, c"Synthetic DualShock"),
+            (0x054c, 0x0ce6, c"Synthetic DualSense"),
+            (0x054c, 0x0df2, c"Synthetic DualSense"),
+        ] {
+            for transport in [c"USB", c"Bluetooth", c"BluetoothLowEnergy"] {
+                use PhysicalCase::*;
+                for case in [
+                    Absent,
+                    NoGamepad,
+                    ListedAlias,
+                    PromptAlias,
+                    ListedName,
+                    Unrelated,
+                    Deferred,
+                    Denied,
+                    Keyboard,
+                    Mouse,
+                    Unplugged,
+                    SteamOwned,
+                    Synthetic,
+                    OutputOnly,
+                    VirtualTransport,
+                    VirtualPad,
+                ] {
+                    println!("physical {vid:x}:{pid:x} {transport:?} {case:?}");
+                    self.check_physical((vid, pid), transport, category, case);
+                }
+            }
+        }
+        // Joy-Cons can share one profile. Steam can supply a virtual controller
+        // for the physical DualShock named by SDL_GAMECONTROLLER_IGNORE_DEVICES.
+        for (vid, pid) in [(0x057e, 0x2006), (0x057e, 0x2007), (0x054c, 0x05c4)] {
+            let device = self.device(vid, pid, 21);
+            device.elements(&[unsafe { elem(0, 1, 9, 2) }]);
+            device.connect();
+            advance(2100);
+            assert!(!device.opened() && active_count() == 0);
+            device.remove();
+        }
+    }
+    #[cfg(rust)]
+    fn check_physical(
+        &mut self,
+        (vid, pid): (i32, i32),
+        transport: &CStr,
+        category: &CStr,
+        case: PhysicalCase,
+    ) {
+        use PhysicalCase::*;
+        let device = self.device(vid, pid, 20);
+        let profile = new(c"TestGC");
+        let c = profile.0;
+        let button = unsafe { elem(0, 1, 9, 2) };
+        unsafe {
+            send!(device.id(), c"setTransport:", Id => string(transport); ());
+            send!(c, c"setVendorName:", Id => string(c"Different name"); ());
+            send!(c, c"setProductCategory:", Id => string(category); ());
+            send!(c, c"setExtendedGamepad:", Id => kCFBooleanTrue; ());
+            device.elements(&[button]);
+            match case {
+                NoGamepad => send!(c, c"setExtendedGamepad:", Id => NIL; ()),
+                ListedName => {
+                    send!(c, c"setVendorName:", Id => send!(device.id(), c"name"; Id); ());
+                    send!(c, c"setProductCategory:", Id => NIL; ());
+                }
+                Unrelated => send!(c, c"setProductCategory:", Id => string(c"Other"); ()),
+                Deferred => AVAILABLE.set(false),
+                Denied => send!(device.id(), c"setRefuse:", i32 => NOT_PERMITTED; ()),
+                Keyboard | Mouse => {
+                    let extra = elem(0, 1, 9, 1);
+                    let parent = elem(0, 0, 1, if case == Keyboard { 6 } else { 2 });
+                    send!(extra, c"setParent:", Id => parent; ());
+                    device.elements(&[button, extra]);
+                }
+                SteamOwned => HELD.set(true),
+                Synthetic => send!(device.id(), c"setSynthetic:", bool => true; ()),
+                OutputOnly => device.elements(&[elem(1, 1, 9, 1)]),
+                VirtualTransport => {
+                    send!(device.id(), c"setTransport:", Id => string(c"Virtual"); ())
+                }
+                VirtualPad => {
+                    send!(device.id(), c"setVirtualDevice:", Id => kCFBooleanTrue; ())
+                }
+                _ => {}
+            }
+            if matches!(
+                case,
+                NoGamepad | ListedAlias | ListedName | Unrelated | VirtualPad
+            ) {
+                send!(g_gc, c"addObject:", Id => c; ());
+            }
+        }
+        device.connect();
+        let alias = self.device(vid, pid, 20);
+        alias.connect();
+        alias.remove();
+        advance(1999);
+        assert!(!device.opened() && active_count() == 0);
+        if case == Unplugged {
+            device.remove();
+            advance(1);
+            assert_eq!(active_count(), 0);
+            return;
+        }
+        unsafe {
+            if case == PromptAlias {
+                send!(g_gc, c"addObject:", Id => c; ());
+                hidpad_gc_connected(c);
+            }
+            advance(1);
+            if case == Deferred {
+                assert!(!device.opened() && active_count() == 0);
+                AVAILABLE.set(true);
+                hidpad_retry();
+                advance(2000);
+            }
+            let fallback = matches!(case, Absent | NoGamepad | Unrelated | Deferred | VirtualPad);
+            if fallback {
+                assert!(device.opened() && active_count() == 1);
+                let p = ACTIVE.with_borrow(|pads| pads[0]);
+                for value in [1, 0] {
+                    device.value(button, value);
+                    let mut mask = 0;
+                    hidpad_state(p, &mut mask, [0; 4].as_mut_ptr());
+                    assert_eq!(mask, value as u64);
+                }
+                if case == NoGamepad {
+                    hidpad_gc_connected(c);
+                    assert_eq!(active_count(), 1);
+                    send!(c, c"setExtendedGamepad:", Id => kCFBooleanTrue; ());
+                } else if !matches!(case, Unrelated | VirtualPad) {
+                    send!(g_gc, c"addObject:", Id => c; ());
+                }
+                hidpad_gc_connected(c);
+                assert_eq!(
+                    active_count(),
+                    usize::from(matches!(case, Unrelated | VirtualPad))
+                );
+            } else {
+                assert!(!device.opened() && active_count() == 0);
+            }
+            let attempts = opens;
+            assert_eq!(attempts, i32::from(fallback || case == Denied));
+            opens = 0;
+            device.remove();
+            HELD.set(false);
+            hidpad_gc_disconnected(c);
+            send!(g_gc, c"removeAllObjects"; ());
+            assert_eq!((active_count(), ntimers, nouts, nfeats), (0, 0, 0, 0));
+        }
+    }
     fn session(&mut self, i: usize) {
         println!("session {i}");
         PLAYER.set((i % 8) as i32);
@@ -834,6 +1014,11 @@ impl Trials {
             return;
         }
         assert!(ADD.get().is_some() && REMOVE.get().is_some());
+        #[cfg(rust)]
+        if std::env::var_os("FEO_HID_PHYSICAL").is_some() {
+            self.physical();
+            return;
+        }
         if std::env::var_os("DM_STEAM_PAD").is_some() {
             self.device(STEAM_VID, STEAM_WIRED, 1).connect();
             self.device(0x54c, 0x268, 2).connect();

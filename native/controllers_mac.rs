@@ -448,7 +448,9 @@ impl Pad {
 
 #[unsafe(no_mangle)]
 extern "C" fn controller_panel_count() -> usize {
-    PADS.with(|r| r.count() as usize)
+    // The mapping panel also shows pads waiting for their first input.
+    // Disconnect handling and player counts still use assigned slots only.
+    PADS.with(|r| r.devices.borrow().len())
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn controller_panel_pad(
@@ -462,7 +464,7 @@ unsafe extern "C" fn controller_panel_pad(
 ) -> Id {
     PADS.with(|r| unsafe {
         let devices = r.devices.borrow();
-        let Some(p) = devices.iter().filter(|p| p.slot.get() >= 0).nth(index) else {
+        let Some(p) = devices.get(index) else {
             return NIL;
         };
         let m = p.mapping.get();
@@ -925,6 +927,9 @@ impl Registry {
                 } else if p.slot.get() < 0 {
                     front_cp_poll();
                 }
+            }
+            if p.slot.get() < 0 {
+                controller_panel_refresh();
             }
             if kind != Kind::Hid {
                 self.notify()
