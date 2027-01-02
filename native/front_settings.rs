@@ -4,6 +4,7 @@
 //! before each open. Recheck provenance at action time as well, so a stale
 //! item cannot override a choice fixed by the launch environment.
 use crate::{
+    frame_cap,
     front::{class, ns},
     front_hud::{fps_on, fps_overlay_set, hud_live_available, hud_on, set_hud},
     front_prefs::{
@@ -28,6 +29,7 @@ const HUD: &CStr = c"DM_METAL_HUD";
 const RUMBLE: &CStr = c"DM_RUMBLE";
 const EDITABLE: i32 = 0;
 const FIXED_LAUNCH: i32 = 2;
+const SHIFT_COMMAND: usize = (1 << 17) | (1 << 20);
 
 unsafe extern "C" {
     fn dm_log(fmt: Text, ...);
@@ -93,6 +95,13 @@ unsafe extern "C" fn toggle_fps(_: Id, _: Id, _: Id) {
         if !next {
             dm_log(c"[dm] front end: frame-rate counter off".as_ptr());
         }
+    }
+}
+
+unsafe extern "C" fn toggle_host_fps_cap(_: Id, _: Id, item: Id) {
+    // A shortcut can arrive after the pacing backend has shut down.
+    if let Some(on) = frame_cap::toggle() {
+        unsafe { send!(item, c"setState:", isize => isize::from(on); ()) }
     }
 }
 
@@ -242,6 +251,23 @@ unsafe extern "C" fn update(target: Id, _: Id, menu: Id) {
             fps_on(),
             true,
         );
+        if let Some(on) = frame_cap::status() {
+            let item = choice(
+                menu,
+                target,
+                title(c"settings.hostFPSCap", c"Host FPS cap"),
+                c"toggleHostFPSCap:",
+                on,
+                true,
+            );
+            // AppKit matches the shifted character for letter shortcuts.
+            send!(item, c"setKeyEquivalent:", Id => ns(c"L"); ());
+            send!(item, c"setKeyEquivalentModifierMask:", usize => SHIFT_COMMAND; ());
+            set_subtitle(
+                item,
+                title(c"settings.sessionOnly", c"For this session only"),
+            );
+        }
         toggle(
             menu,
             target,
@@ -288,6 +314,7 @@ fn delegate_class() -> Id {
             (c"menuNeedsUpdate:", update as Ref),
             (c"pickConsoleMode:", pick_mode as Ref),
             (c"toggleShowFPS:", toggle_fps as Ref),
+            (c"toggleHostFPSCap:", toggle_host_fps_cap as Ref),
             (c"togglePerformanceHUD:", toggle_hud as Ref),
             (c"toggleRumble:", toggle_rumble as Ref),
             (c"toggleMuteAudio:", toggle_audio as Ref),

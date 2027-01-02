@@ -50,6 +50,8 @@ mod force;
 mod formats;
 #[cfg(feo_host_msl)]
 mod fpslock;
+#[cfg(any(feo_host_msl, test))]
+mod frame_cap;
 #[cfg(feo_host_msl)]
 mod friends;
 #[cfg(feo_host_msl)]

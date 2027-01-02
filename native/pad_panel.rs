@@ -11,6 +11,7 @@ use crate::{
 };
 use std::{
     cell::{Cell, OnceCell},
+    collections::HashSet,
     ffi::{CStr, CString, c_char, c_void},
     io::Write,
     ptr::{null, null_mut},
@@ -451,6 +452,7 @@ pub(crate) unsafe extern "C" fn controller_panel_start() {
 
 struct Choice {
     handle: Id,
+    joined: bool,
     label: String,
     model: CString,
     map: Mapping,
@@ -477,13 +479,16 @@ impl Choice {
                 return None;
             }
             // Text pointers expire on the next registry callback.
-            let label = format!(
-                "Player {}: {}",
-                player + 1,
-                CStr::from_ptr(name).to_string_lossy()
-            );
+            let name = CStr::from_ptr(name).to_string_lossy();
+            let joined = player >= 0;
+            let label = if joined {
+                format!("Player {}: {name}", player + 1)
+            } else {
+                format!("Waiting · {name}")
+            };
             Some(Self {
                 handle,
+                joined,
                 label,
                 model: CStr::from_ptr(model).into(),
                 map,
@@ -622,6 +627,7 @@ struct Panel {
     buttons: [Id; PHYSICAL],
     presets: [Id; 2],
     selected: Cell<Id>,
+    waiting: Cell<Id>,
 }
 impl Panel {
     fn new() -> Self {
@@ -706,21 +712,37 @@ impl Panel {
                 buttons,
                 presets,
                 selected: Cell::new(NIL),
+                waiting: Cell::new(NIL),
             }
         }
     }
-    fn refresh(&self) {
-        let choices: Vec<_> = Choice::all().collect();
-        let index = choices
-            .iter()
-            .position(|c| c.handle == self.selected.get())
+    fn refresh(&self, requested: Option<usize>) {
+        let mut choices: Vec<_> = Choice::all().collect();
+        choices.sort_by_key(|c| !c.joined);
+        // Follow an explicitly selected waiting pad as it joins. Otherwise
+        // the first player to join takes precedence over an idle device.
+        let index = requested
+            .filter(|&i| i < choices.len())
+            .or_else(|| {
+                choices.iter().position(|c| {
+                    c.handle == self.waiting.get() || (c.joined && c.handle == self.selected.get())
+                })
+            })
             .unwrap_or(0);
-        let selected = choices.get(index);
+        let choice = choices.get(index);
+        let selected = choice.filter(|c| c.joined);
+        self.waiting.set(
+            choice
+                .filter(|c| !c.joined && (requested.is_some() || c.handle == self.waiting.get()))
+                .map_or(NIL, |c| c.handle),
+        );
         self.selected.set(selected.map_or(NIL, |c| c.handle));
         let model = selected.map_or(c"", |c| c.model.as_c_str());
         let triton = model == TRITON;
         let (fixed, legacy) = PREFS.with(|p| (p.fixed.get(), get(p.legacy.0, ns(model))));
-        let note = if fixed {
+        let note = if choice.is_some() && selected.is_none() {
+            c"Press a button on this controller while the game window is active to join and edit its mapping."
+        } else if fixed {
             FIXED_NOTE
         } else if enabled() {
             SAVED_NOTE
@@ -731,10 +753,20 @@ impl Panel {
         let motion = selected.is_some_and(|c| c.map.gyro != 0);
         unsafe {
             send!(self.devices, c"removeAllItems"; ());
+            // NSPopUpButton replaces items with duplicate titles. Keep
+            // identical pads separately selectable, including in merge mode.
+            let mut titles = HashSet::new();
             for c in &choices {
-                send!(self.devices, c"addItemWithTitle:", Id => text(&c.label); ());
+                let mut label = c.label.clone();
+                let mut n = 2;
+                while titles.contains(&label) {
+                    label = format!("{} ({n})", c.label);
+                    n += 1;
+                }
+                send!(self.devices, c"addItemWithTitle:", Id => text(&label); ());
+                titles.insert(label);
             }
-            if selected.is_none() {
+            if choice.is_none() {
                 send!(self.devices, c"addItemWithTitle:", Id => ns(c"Connect a controller and press a button to configure it"); ());
             } else {
                 send!(self.devices, c"selectItemAtIndex:", isize => index as isize; ());
@@ -764,13 +796,11 @@ impl Panel {
     fn action(&self, sel: Id, sender: Id) {
         if sel == selector(c"selectDevice:") {
             let index = unsafe { send!(self.devices, c"indexOfSelectedItem"; isize) };
-            if let Some(c) = Choice::all().nth(index as usize) {
-                self.selected.set(c.handle);
-            }
-            self.refresh();
+            self.refresh(usize::try_from(index).ok());
             return;
         }
-        let Some(mut c) = Choice::all().find(|c| c.handle == self.selected.get()) else {
+        let Some(mut c) = Choice::all().find(|c| c.joined && c.handle == self.selected.get())
+        else {
             return;
         };
         if sel == selector(c"recenterGyro:") {
@@ -832,7 +862,7 @@ impl Panel {
                 }
                 controller_panel_publish();
             }
-            self.refresh();
+            self.refresh(None);
         }
     }
 }
@@ -843,7 +873,7 @@ unsafe extern "C" fn perform_action(_: Id, sel: Id, sender: Id) {
             PREFS.with(Preferences::reload);
             unsafe { controller_panel_publish() };
             let p = panel.get_or_init(Panel::new);
-            p.refresh();
+            p.refresh(None);
             unsafe { send!(p.window.0, c"makeKeyAndOrderFront:", Id => NIL; ()) };
         } else if let Some(p) = panel.get() {
             p.action(sel, sender);
@@ -879,7 +909,7 @@ fn action_target() -> Owned {
 pub(crate) unsafe extern "C" fn controller_panel_refresh() {
     PANEL.with(|panel| {
         if let Some(p) = panel.get() {
-            p.refresh();
+            p.refresh(None);
         }
     });
 }

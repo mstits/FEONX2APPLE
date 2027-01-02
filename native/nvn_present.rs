@@ -10,12 +10,12 @@ use super::{
 use crate::{
     nvn_present_config as config, nvn_present_display as display, nvn_present_stats as stats,
 };
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 #[repr(C)]
 struct Timing {
     screen_at: *const AtomicU64,
-    hz: *const i32,
+    hz: *const AtomicI32,
     holds: *mut u8,
     extended_ms: *mut f64,
 }
@@ -148,7 +148,7 @@ unsafe fn schedule(w: *mut Window, i: usize, presented: bool, frame: u64) {
         // VI needs a vsync grid only when this clock owns the timing. Even
         // an invalid image advances frame history, with a zero receipt.
         let hz = if dm_detclock_enabled() == 0 && !follow && period != 0 {
-            *state.hz
+            (*state.hz).load(Relaxed)
         } else {
             0
         };

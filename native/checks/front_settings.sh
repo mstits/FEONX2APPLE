@@ -35,3 +35,4 @@ test "$(grep -c '^round ' "$work/reference.out")" = 512
 grep -q '^write .*launcher.DM_RUMBLE default$' "$work/reference.out"
 cmp "$work/reference.out" "$work/rust.out"
 echo 'Mac live settings matched 512 synthetic menus and 2,560 actions with launch overrides and saved defaults'
+echo 'Host FPS cap passed 1,280 live toggles and 512 stale actions across 512 synthetic menus'

@@ -154,6 +154,22 @@ impl Drop for Lock {
     }
 }
 
+// With the cap off there is no frame-step tick to consume the first
+// acquire sample. Drop it under the same lock as pace() before stepping
+// again. No queue receipts or in-flight image availability change hands.
+pub(crate) unsafe fn restart_frame_step() {
+    unsafe {
+        let s = &feo_nvn_scheduler;
+        let _guard = Lock::take(s.acq_mu);
+        *s.start = 0;
+        *s.wait = 0;
+        *s.drain = 0;
+        *s.drain_late = 0;
+        (*s.screen_at).store(0, SeqCst);
+        dm_fstep_settle();
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dm_gfx_enter() {
     unsafe {

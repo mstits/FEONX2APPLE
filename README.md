@@ -18,14 +18,14 @@ The Mac build no longer ships the LibHac-based `nx_extract` program. The Rust pa
 
 ### How much has moved to Rust?
 
-At the [first Mac host checkpoint](https://github.com/mstits/FEONX2APPLE/tree/927afecaefbb55b6ea99e6ce6666d25c6a5e0878), the fork tracked 40,476 lines of Rust and checked 147 linked Rust functions. The current tree tracks **672,255 lines of Rust in 1,652 files**, including 119,673 lines under test, check and benchmark directories. Those physical line counts include comments, blank lines and embedded source. The installed package test checks **3,246 Rust functions and 43 registration tables** in the linked host.
+At the [first Mac host checkpoint](https://github.com/mstits/FEONX2APPLE/tree/927afecaefbb55b6ea99e6ce6666d25c6a5e0878), the fork tracked 40,476 lines of Rust and checked 147 linked Rust functions. The current tree tracks **673,302 lines of Rust in 1,654 files**, including 120,029 lines under test, check and benchmark directories. Those physical line counts include comments, blank lines and embedded source. The installed package test checks **3,246 Rust functions and 43 registration tables** in the linked host.
 
 The table measures the Mac build produced by setup. It excludes the separate engine checkout. The Metal row is part of the C-family total.
 
 | Mac build | [PR #23](https://github.com/mstits/FEONX2APPLE/pull/23) | [PR #26](https://github.com/mstits/FEONX2APPLE/pull/26) | Current |
 | --- | ---: | ---: | ---: |
 | First-party C-family files linked | 8 | 5 | 5 |
-| Lines in those files | 53,103 | 24,457 | **23,978** |
+| Lines in those files | 53,103 | 24,457 | **23,989** |
 | Metal driver Objective-C lines | 39,027 | 18,317 | **17,838** |
 | Staged Python lines | 84,578 | 81,900 | **81,695** |
 | Staged C# lines | 27,085 | 0 | **0** |
@@ -99,6 +99,8 @@ These are short samples from the same game at the same frame cap. The scenes wer
 
 **A hitch on the next launch.** With local runtime data available, pipeline preparation took 0.06 s. Of the 19 windows from frame 301 through 6,000, 18 averaged 59.6–60.2 FPS. Frames 2,101–2,400 averaged **33.3 FPS**. The longest interval was **1,113 ms**. The next window returned to 60.0 FPS. The submission thread spent 3,014 ms on pipelines during the slow window. Direct archive lookups across threads took 2,295 ms in total. These counters can overlap. They suggest where to profile next. Developer tests were running concurrently.
 
+Over the longer session, 70 of 77 consecutive 300-frame windows reached at least 59 FPS. The median was 60.0 FPS. Including stalls, the estimated rate was **57.9 FPS** across 23,100 frames. This estimate divides the frame count by the summed durations inferred from the rounded window rates. Seven windows contained an interval above 100 ms. A 60 FPS counter can hide short pauses.
+
 **Upscaling.** The first two runs enabled MetalFX but reported bilinear presentation in the sampled windows. The next launch confirmed MetalFX presentation. Median GPU time for the presentation command buffer ranged from 0.595 to 0.971 ms across ten groups of 600 presents. The host also tried replacing individual game shaders and kept the originals for unsupported resource layouts. A quality or frame rate comparison still needs matched captures with scaling on and off.
 
 **Sharing results.** Share the commit, Mac model, display settings, cache policy and aggregate timings. Keep generated game apps private. They contain the game itself. The launcher is separate and signed locally. Build it on the target Mac. Cross-Mac game app compatibility has not been tested.
@@ -150,7 +152,19 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 native/checks/vk_metal.sh
 1. Choose build options first. **Precompile Metal pipelines** prepares supported pipeline archives ahead of time. **Keep build cache for reuse** is off by default. Enable it to keep extracted files, shaders and pipeline data between builds. A single game's cache can occupy tens of gigabytes.
 2. Choose **Build from NUP or Folder** and select a trusted game you own. Select a complete, unencrypted NUP v1 file, a folder containing a single NUP, or an extracted game folder. Extracted games need nonempty `exefs/main` and `exefs/main.npdm` files plus a `romfs/` directory, directly or under `base/`. The launcher has no encrypted package or key import workflow.
 3. The launcher acknowledges the selection, changes the button to **Building…** and shows elapsed time, stage and any reported step percentage. The stage count can grow as the driver discovers work. A second launcher can follow the active build. Only the window that started the build can cancel it. **Open Games** shows the timestamped build folders and their private logs.
-4. Choose **Play** and select the built app. The status distinguishes signature verification from launch. macOS can accept a request before the game window appears. Quit a running game before changing mute or Metal HUD options. **Refresh** reads the default CoreAudio output and GPU. The displayed buffer time covers one buffer. Total output latency also depends on the device and game.
+4. Choose **Play** and select the built app. The status distinguishes signature verification from launch. macOS can accept a request before the game window appears. Quit the game before changing the launcher’s play options. **Refresh** reads the default CoreAudio output and GPU. The displayed buffer time covers one buffer. Total output latency also depends on the device and game.
+
+### Playing through Steam
+
+Add the built game app to Steam as a non-Steam game and start it there to use Steam Input. The game's **Settings**, **Controllers** and **Controls** menus work when the launcher is closed.
+
+- **Settings → Host FPS cap** (⇧⌘L) switches between the configured target and the game's own timing while playing. You can bind that shortcut to a Steam Input button. The change lasts for this session. It applies at the next presented frame on games with a supported frame step and target. It doesn't force a higher rate. Movies, thermal limits and the game itself may still limit FPS.
+- **Controllers → Button Mapping** lists controllers that are waiting for input as well as assigned players. Press a button to join before editing a mapping. Use **Controls → Reassign Players** to change the order.
+- **Refresh** in the launcher reports devices visible to macOS. A virtual Xbox-compatible gamepad can be present even when Steam is not forwarding input to this game. For supported physical Xbox, DualShock 4 and DualSense controllers, the host waits two seconds for a usable GameController profile before trying HID directly. A matching profile can take over later.
+
+The launcher's **Host FPS cap** starts checked. Turn it off before choosing **Play** to pass `DM_FPS_TARGET=0` for that launch. This leaves saved settings intact. Apps built with earlier hosts need the updated host for the in-game controls.
+
+### Build storage
 
 **Disk space and cancellation.** By default, the launcher creates a temporary workspace inside the new build folder. After the driver exits, the launcher removes that workspace on success, failure or cancellation. Existing caches stay intact. Cancellation signals the build process group and allows two seconds for cleanup before stopping remaining processes. Logs and any partial output outside the workspace remain. A forced quit can leave temporary files behind.
 

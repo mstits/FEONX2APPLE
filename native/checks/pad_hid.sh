@@ -19,6 +19,11 @@ sed -E -e '/^#define LOG/d' -e '/^#define HIDPAD_NIN_/,$d' \
     -e '/^static .*( test_[a-z_]+| advance_timers|\*elem)\(/s/^static //' \
     -e '/^static .* (opens|timer_now|nouts|ngets|nfeats|ntimers|g_supports)[,; =]/s/static //g' \
     -e 's@#include "../@#include "@' "$mock" > "$work/fakes.m"
+cat >> "$work/fakes.m" <<'EOF'
+NSString *const GCProductCategoryDualSense = @"Synthetic DualSense";
+NSString *const GCProductCategoryDualShock4 = @"Synthetic DualShock";
+NSString *const GCProductCategoryXboxOne = @"Synthetic Xbox";
+EOF
 
 # Expose the pin's static functions to Rust, including the two readers shared
 # by pad_steam.h and pad_ds3.h. Both headers must see the same pad_hid.h.
@@ -88,6 +93,10 @@ check() {
             run DM_PAD_LETTERS=1 DM_HID_LOG=1 DM_STICK_DEADZONE_L=0 DM_STICK_DEADZONE_R=17
         ) > "$work/$side.out"
         test "$(grep -c '^session ' "$work/$side.out")" -eq 512
+        if [ "$side" = rust ]; then
+            (cd "$work/$side-home" && run FEO_HID_PHYSICAL=1 SDL_GAMECONTROLLER_IGNORE_DEVICES=0x054c/0x05c4) > "$work/physical.out"
+            test "$(grep -c '^physical ' "$work/physical.out")" -eq 240
+        fi
     done
     cmp "$work/reference.out" "$work/rust.out"
 }
@@ -101,3 +110,4 @@ else
     check ""
 fi
 echo 'Raw HID matched 512 synthetic sessions with generic, Nintendo, Steam and DualShock devices, fallback, twin arbitration, motion, vibration and teardown'
+echo 'Rust passed 240 synthetic physical controller fallback cases'

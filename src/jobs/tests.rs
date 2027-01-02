@@ -112,8 +112,52 @@ fn unsigned_or_unrelated_app_refused() {
     fs::write(app.join("Contents/MacOS/nxnative"), b"fake").unwrap();
     assert!(verify(&app).is_err());
     let progress = Progress(Arc::new(Mutex::new(Phase::Verifying)));
-    assert!(play(&app, false, false, &progress).is_err());
+    for host_cap in [true, false] {
+        let options = PlayOptions {
+            hud: false,
+            mute: false,
+            host_cap,
+        };
+        assert!(play(&app, options, &progress).is_err());
+    }
     assert!(*progress.0.lock().unwrap() == Phase::Verifying);
+}
+
+#[test]
+fn frame_cap_override_is_scoped_to_the_selected_launch() {
+    for i in 0..256 {
+        let app = PathBuf::from(format!("/Example {i} & test.app"));
+        let hud = i & 1 != 0;
+        let mute = i & 2 != 0;
+        for host_cap in [true, false, true] {
+            let cmd = play_command(
+                &app,
+                PlayOptions {
+                    hud,
+                    mute,
+                    host_cap,
+                },
+            );
+            assert_eq!(cmd.get_program(), "/usr/bin/open");
+            let mut args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+            assert_eq!(args.pop(), app.to_str());
+            let (pairs, rest) = args.as_chunks::<2>();
+            assert!(rest.is_empty());
+            assert!(pairs.iter().all(|[flag, _]| *flag == "--env"));
+            let settings: Vec<_> = pairs.iter().map(|[_, s]| *s).collect();
+            assert!(settings.contains(&format!("DM_METAL_HUD={}", u8::from(hud)).as_str()));
+            assert!(settings.contains(&format!("DM_AUDIO_MUTE={}", u8::from(mute)).as_str()));
+            let overrides: Vec<_> = settings
+                .into_iter()
+                .filter(|s| s.starts_with("DM_FPS_TARGET="))
+                .collect();
+            if host_cap {
+                assert!(overrides.is_empty());
+            } else {
+                assert_eq!(overrides, ["DM_FPS_TARGET=0"]);
+            }
+        }
+    }
 }
 #[test]
 fn build_exit_handling() {

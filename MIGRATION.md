@@ -18,9 +18,11 @@ The package test counts linked first-party C-family files and all staged Python 
 
 | Installed source | [PR #23](https://github.com/mstits/FEONX2APPLE/pull/23) lines | Current lines | Lines removed, net |
 | --- | ---: | ---: | ---: |
-| Linked C-family, 8 files → 5 | 53,103 | 23,978 | 29,125 |
+| Linked C-family, 8 files → 5 | 53,103 | 23,989 | 29,114 |
 | Python, 273 files → 270 | 84,578 | 81,695 | 2,883 |
 | C#, 194 files → 0 | 27,085 | 0 | 27,085 |
+
+The live frame cap adds 11 net lines to the generated NVN C bridge. It resets private pacing records when the Rust presentation code changes modes.
 
 Objective-C accounted for 47,050 lines in five linked files at PR #23. It now accounts for 17,925 lines, a 61.9% reduction. The Metal renderer accounts for 17,838 of those lines. The other 87 lines handle Core Haptics exceptions.
 

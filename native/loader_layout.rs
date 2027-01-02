@@ -305,6 +305,7 @@ static mut STEP_120: bool = false;
 pub(super) static mut g_fps_cut_active: i32 = 0;
 
 pub(super) unsafe fn reset() {
+    crate::frame_cap::reset();
     unsafe {
         dm_fps_state = ptr::null_mut();
         dm_fps_step_max = 0;
@@ -452,6 +453,7 @@ unsafe extern "C" fn dm_fps_state_apply() {
     // guest or renderer uses these pages. Each mapping lasts until teardown.
     unsafe {
         g_fps_cut_active = 0;
+        crate::frame_cap::reset();
         let env = getenv(c"DM_FPS_TARGET".as_ptr());
         let (mut target, source) = if env.is_null() {
             ((*dm_game_cur()).fps_target, c"game profile fps_target")
@@ -485,6 +487,7 @@ unsafe extern "C" fn dm_fps_state_apply() {
             }
         }
         AtomicU32::from_ptr(page.cast()).store((target as f32).to_bits(), Relaxed);
+        crate::frame_cap::configure(target, (*dm_game_cur()).fps_target, ticks);
         page.add(SCALE_OFF).cast::<f32>().write(render_scale());
         page.add(DYNAMIC_OFF)
             .cast::<u32>()

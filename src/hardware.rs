@@ -1,4 +1,6 @@
 use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
+mod controllers;
+
 #[repr(C)]
 struct Address {
     selector: u32,
@@ -65,9 +67,10 @@ pub fn summary() -> String {
         .map(|d| d.name().to_string())
         .unwrap_or_else(|| "Unavailable".into());
     format!(
-        "Metal     {gpu}      ·      {}\nCoreAudio     {}",
+        "Metal     {gpu}      ·      {}\nCoreAudio     {}\nControllers     {}",
         crate::jobs::runtime_label(),
-        audio().unwrap_or_else(|| "Default output unavailable".into())
+        audio().unwrap_or_else(|| "Default output unavailable".into()),
+        controllers::status()
     )
 }
 #[cfg(test)]

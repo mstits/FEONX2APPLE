@@ -11,6 +11,10 @@ type Text = *const c_char;
 type Ptr = *mut c_void;
 
 #[cfg(not(reference))]
+#[allow(dead_code)]
+#[path = "../frame_cap.rs"]
+mod frame_cap;
+#[cfg(not(reference))]
 #[path = "../loader.rs"]
 mod loader;
 #[cfg(not(reference))]

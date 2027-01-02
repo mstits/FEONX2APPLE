@@ -706,7 +706,7 @@ mod registry {
     }
     #[unsafe(no_mangle)]
     extern "C" fn controller_panel_count() -> usize {
-        DEVICES.with_borrow(|v| v.iter().filter(|d| d.slot >= 0).count())
+        DEVICES.with_borrow(Vec::len)
     }
     #[unsafe(no_mangle)]
     unsafe extern "C" fn controller_panel_pad(
@@ -719,13 +719,17 @@ mod registry {
         gyro: *mut i32,
     ) -> Id {
         DEVICES.with_borrow(|v| {
-            let Some(d) = v.iter().filter(|d| d.slot >= 0).nth(index) else {
+            let Some(d) = v.get(index) else {
                 return NIL;
             };
             unsafe {
                 *name = d.name.as_ptr();
                 *model = d.model.as_ptr();
-                *player = if MERGE.get() { 0 } else { d.slot };
+                *player = if MERGE.get() && d.slot >= 0 {
+                    0
+                } else {
+                    d.slot
+                };
                 map.cast::<[i32; PHYSICAL]>().write(d.map);
                 pads.cast::<[i32; 2]>().write(d.pads);
                 *gyro = d.gyro;
@@ -776,6 +780,21 @@ mod registry {
             }
         });
     }
+    // The pin lists joined players only. Check every additional waiting row
+    // independently, then compare all player titles and indexes with the pin.
+    pub(super) fn check_waiting(titles: Id) -> Id {
+        DEVICES.with_borrow(|v| {
+            assert_eq!(count(titles), v.len());
+            let assigned = v.iter().filter(|d| d.slot >= 0).count();
+            for (i, d) in v.iter().filter(|d| d.slot < 0).enumerate() {
+                assert_eq!(
+                    text(at(titles, assigned + i)),
+                    format!("Waiting · {}", d.name.to_string_lossy())
+                );
+            }
+            array(&objects(titles).take(assigned).collect::<Vec<_>>())
+        })
+    }
 }
 
 fn control(action: &CStr, tag: isize) -> Id {
@@ -824,8 +843,15 @@ fn describe(v: Id, verbose: bool) {
         if unsafe { send!(v, c"isKindOfClass:", Id => class(c"NSPopUpButton"); bool) } {
             print!(".{}", f.selected);
             if verbose || f.action == sel(c"selectDevice:") {
+                let entries = items(v);
+                #[cfg(not(reference))]
+                let entries = if f.action == sel(c"selectDevice:") && !verbose {
+                    registry::check_waiting(entries)
+                } else {
+                    entries
+                };
                 let titles =
-                    unsafe { send!(items(v), c"componentsJoinedByString:", Id => ns(c"|"); Id) };
+                    unsafe { send!(entries, c"componentsJoinedByString:", Id => ns(c"|"); Id) };
                 print!("({})", text(titles));
             }
         }
@@ -991,6 +1017,85 @@ fn legacy_models() -> Id {
     ])
 }
 
+#[cfg(not(reference))]
+fn waiting_sessions() {
+    use registry::{device, refresh, remove, reset, set_slot};
+    let popup = control(c"selectDevice:", 0);
+    let note = at(children(content()), 1);
+    let title = |i| text(at(items(popup), i));
+    let effects = || {
+        (
+            SYNCS.load(Relaxed),
+            PUBLISHED.load(Relaxed),
+            RESETS.load(Relaxed),
+        )
+    };
+    for i in 0..256 {
+        let _pool = Pool::new();
+        reset();
+        refresh();
+        let merged = i & 128 != 0;
+        registry::merge(merged);
+        assert_eq!(count(items(popup)), 1);
+        assert!(title(0).starts_with("Connect a controller"));
+        let name = [c"Steam Controller", c"Éast", c"Xbox", c"Joy-Con"][i % 4];
+        let model = [c"Valve Triton", c"Model X", c"Model Y", c"USB / Xbox"][i / 4 % 4];
+        let first = device(name, model, -1);
+        let second = device(name, model, -1);
+        refresh();
+        assert_eq!(count(items(popup)), 2);
+        assert_eq!(title(0), format!("Waiting · {}", name.to_string_lossy()));
+        assert_eq!(title(1), format!("{} (2)", title(0)));
+        assert!(text(property(note, c"setStringValue:")).starts_with("Press a button"));
+        let before = effects();
+        let button = control(c"mapButton:", 16 + (i % 8) as isize);
+        for action in [
+            button,
+            control(c"mapButton:", (i % 16) as isize),
+            control(c"mapPad:", (i % 2) as isize),
+            control(c"preset:", (i % 2) as isize),
+            control(c"importPrevious:", 0),
+            control(c"mapGyro:", 0),
+            control(c"recenterGyro:", 0),
+        ] {
+            assert!(fields(action).disabled);
+            fire(action);
+        }
+        assert_eq!(before, effects());
+
+        let slot = (i / 16 % 8) as i32;
+        set_slot(second, slot);
+        refresh();
+        let player = if merged { 1 } else { slot + 1 };
+        assert_eq!(
+            title(0),
+            format!("Player {player}: {}", name.to_string_lossy())
+        );
+        assert_eq!(fields(popup).selected, 0);
+        assert!(!fields(button).disabled);
+        choose(c"selectDevice:", 0, 1);
+        assert!(fields(button).disabled);
+        refresh();
+        assert_eq!(fields(popup).selected, 1);
+        set_slot(first, (slot + 1) % 8);
+        refresh();
+        assert_eq!(fields(popup).selected, 0);
+        assert!(!fields(button).disabled);
+        assert_ne!(title(0), title(1));
+        set_slot(first, -1);
+        refresh();
+        assert_eq!(fields(popup).selected, 0);
+        assert!(!fields(button).disabled);
+        remove(second);
+        refresh();
+        assert!(fields(button).disabled);
+        assert!(title(0).starts_with("Waiting · "));
+        remove(first);
+        refresh();
+        assert!(title(0).starts_with("Connect a controller"));
+    }
+}
+
 fn main() {
     use registry::{device, refresh};
     let _pool = Pool::new();
@@ -1078,5 +1183,7 @@ fn main() {
     assert!(unsafe { send!(models, c"isEqual:", Id => original; bool) });
     assert!(ALERTS.load(Relaxed) > 0 && PUBLISHED.load(Relaxed) > 0);
     assert!(KEEPALIVE.load(Relaxed) > 0 && VIEWS.load(Relaxed) > 200);
+    #[cfg(not(reference))]
+    waiting_sessions();
     use_preferences(NIL);
 }

@@ -431,9 +431,19 @@ fn verify(app: &Path) -> Result<()> {
     Ok(())
 }
 const LAUNCH_ACCEPTED: &str = "Launch request accepted by macOS.";
-fn play(app: &Path, hud: bool, mute: bool, progress: &Progress) -> Result<String> {
-    verify(app)?;
-    progress.advance(Phase::Opening)?;
+#[derive(Clone, Copy)]
+pub struct PlayOptions {
+    pub hud: bool,
+    pub mute: bool,
+    pub host_cap: bool,
+}
+
+fn play_command(app: &Path, options: PlayOptions) -> Command {
+    let PlayOptions {
+        hud,
+        mute,
+        host_cap,
+    } = options;
     let mut cmd = Command::new("/usr/bin/open");
     for setting in [
         "DM_LAUNCHER=0",
@@ -456,7 +466,19 @@ fn play(app: &Path, hud: bool, mute: bool, progress: &Progress) -> Result<String
     ] {
         cmd.arg("--env").arg(setting);
     }
-    if !cmd.arg(app).status()?.success() {
+    // Leave the configured target alone when enabled. Zero returns timing
+    // to the game. It does not ask the host for an unsupported higher rate.
+    if !host_cap {
+        cmd.args(["--env", "DM_FPS_TARGET=0"]);
+    }
+    cmd.arg(app);
+    cmd
+}
+
+fn play(app: &Path, options: PlayOptions, progress: &Progress) -> Result<String> {
+    verify(app)?;
+    progress.advance(Phase::Opening)?;
+    if !play_command(app, options).status()?.success() {
         return Err(Error::other("macOS declined the launch"));
     }
     Ok(LAUNCH_ACCEPTED.into())
@@ -468,7 +490,7 @@ pub enum Job {
         prebake: bool,
         keep_cache: bool,
     },
-    Play(PathBuf, bool, bool),
+    Play(PathBuf, PlayOptions),
 }
 // One replaceable snapshot per job. No queue of log updates can accumulate
 // while the UI is paused, and the mutex never covers I/O or an AppKit call.
@@ -553,7 +575,7 @@ impl Job {
                         prebake,
                         keep_cache,
                     } => build(&source, prebake, keep_cache, rx, &worker),
-                    Self::Play(path, hud, mute) => play(&path, hud, mute, &worker),
+                    Self::Play(path, options) => play(&path, options, &worker),
                 };
                 let _ = tx.send((outcome, started.elapsed()));
             })?;

@@ -1,6 +1,9 @@
 // Compile all NVN import targets together to check for duplicate exports
 // and mismatched declarations across modules.
 #[allow(dead_code)]
+#[path = "../frame_cap.rs"]
+mod frame_cap;
+#[allow(dead_code)]
 #[path = "../layout.rs"]
 mod layout;
 #[path = "../metal_library.rs"]

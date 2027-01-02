@@ -3,14 +3,26 @@
 // state. Capture all callbacks in order, including their view of the FPS page.
 #include <assert.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include "nvn_obj.h"
 #include "nvn_fstep.h"
 
 extern void check_begin(void *window, uint64_t presents);
 extern void check_finish(void *queue);
+extern void check_configure(int target, int profile, int ticks);
+extern int check_toggle(void);
+
+static nvn_fstep g_fs;
+static nvn_fgpu g_fg;
+static nvn_fstep_screen g_fscr;
+static _Atomic int g_fs_k, g_fs_fine, g_hz, feo_auto_hz;
+static int live, fine, resets, last_rate;
+static void mtl_set_fstep_fine(int on) { fine = on; }
+void fixture_restart_sample(void) { ++resets; }
 
 static unsigned round_id, frame;
 static int high, movie, cap, thermal, has_window, screen, t120;
@@ -21,7 +33,7 @@ uint8_t *dm_fps_state;
 static char long_reason[432];
 
 typedef struct {
-    uint32_t words[16];
+    uint32_t words[17];
     uint64_t sequence;
     char callbacks[4096];
     size_t used;
@@ -42,6 +54,7 @@ void dm_log(const char *format, ...) {
 
 void dm_ue_cvar_tick(void) { dm_log("tick"); }
 void dm_movie_present(uint64_t sequence, int target) {
+    last_rate = target;
     dm_log("movie %llu target %d", sequence, target);
 }
 int dm_movie_hz(void) { dm_log("hz"); return movie; }
@@ -64,6 +77,7 @@ int usleep(useconds_t micros) {
 int fps_high(void) { dm_log("high"); return high; }
 void high_cap_tick(void) { dm_log("high cap"); }
 int fps_step_cap(void) {
+    if (live) cap = nvn_fstep_cap(last_rate, movie, thermal);
     dm_log("cap %d marker %#x", cap, active->words[1]);
     return cap;
 }
@@ -77,6 +91,16 @@ int fstep_kmax(int value, const char **why) {
 int fstep_t120(void) { dm_log("unit"); return t120; }
 void fstep_tick(const win_t *o, int value) {
     assert(o == &window && value == cap && value != 0);
+    if (live) {
+        // Only an actual transition into capped mode reaches this tick.
+        assert(!g_fs.k && !g_fs.debt && !g_fs_k && !active->words[8]);
+        g_fs.t120 = t120;
+        int min = (t120 ? 120 : 60) / value;
+        int n = nvn_fstep_next(&g_fs, 5000, 5000, min, min, 0, 0);
+        assert(n == min);
+        active->words[8] = (uint32_t)n;
+        g_fs_k = g_fs.k;
+    }
     dm_log("step %d", value);
 }
 void present_cfg(const win_t *o) {
@@ -168,11 +192,65 @@ static void test_frame(void) {
     }
 }
 
+static void test_live(void) {
+    // Each process exercises a different launch policy, display clock,
+    // movie cadence and initial mode across four live switches.
+    live = 1;
+    high = 0;
+    t120 = (round_id & 1) != 0;
+    int automatic = (round_id & 2) != 0;
+    int clock = (int[]){0, 60, 90, 120}[(round_id >> 2) % 4];
+    int profile = (int[]){30, 40, 60, 60}[(round_id >> 4) % 4];
+    int restore = profile == 40 && !t120 ? 30 : profile;
+    int initial = round_id & 64 ? restore : 0;
+    feo_auto_hz = automatic;
+    g_hz = automatic ? (initial && t120 ? 120 : 60) : clock;
+    check_configure(initial, profile, t120);
+    active = &traces[1];
+    memset(active, 0, sizeof(*active));
+    dm_fps_state = (uint8_t *)active->words;
+    nvn_fstep_target_put(dm_fps_state, (float)initial);
+    for (unsigned i = 2; i < 17; ++i) active->words[i] = 1000 + i + round_id;
+    active->words[FSTEP_UNIT_OFF / 4] = t120 ? 120 : 0;
+    for (int i = 0; i < 4; ++i) {
+        int expected = check_toggle() ? restore : 0;
+        assert(expected == (i % 2 ? initial : initial ? 0 : restore));
+        movie = (int[]){0, 24, 60, 0}[(round_id + i) % 4];
+        thermal = (round_id & 128) && i == 1;
+        window.pace = 888;
+        window.ticket[0] = 777;
+        window.avail[0] = 666;
+        g_fs.k = g_fs_k = 3;
+        g_fs.debt = 42;
+        g_fg.fail = g_fscr.slow_bits = 7;
+        g_fs_fine = fine = 1;
+        active->words[8] = 99;
+        active->used = 0;
+        uint64_t seq = g_movie_presents;
+        check_begin(&window, ++window.presents);
+        assert(g_movie_presents == seq + 1 && last_rate == expected);
+        assert(nvn_fstep_target(dm_fps_state) == expected && resets == i + 1);
+        assert(g_hz == (automatic ? (expected && t120 ? 120 : 60) : clock));
+        assert(!g_fs_fine && !fine && !g_fg.fail && !g_fscr.slow_bits && !g_fs.debt);
+        assert(!window.pace && window.ticket[0] == 777 && window.avail[0] == 666);
+        int effective = nvn_fstep_cap((float)expected, movie, thermal);
+        int step = effective ? (t120 ? 120 : 60) / effective : 0;
+        assert(g_fs_k == step && active->words[8] == (uint32_t)step);
+        assert(active->words[1] == (uint32_t)(movie != 0));
+        for (unsigned j = 2; j < 17; ++j) {
+            if (j == 8) continue;
+            if (j == FSTEP_UNIT_OFF / 4) assert(active->words[j] == (t120 ? 120u : 0u));
+            else assert(active->words[j] == 1000 + j + round_id);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     round_id = (unsigned)atoi(argv[1]);
     memset(long_reason, 'a', sizeof(long_reason) - 1);
     configure();
     for (frame = 0; frame < 64; ++frame) test_frame();
+    test_live();
     return 0;
 }
